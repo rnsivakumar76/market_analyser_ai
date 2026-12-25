@@ -95,7 +95,7 @@ export class MarkdownPipe implements PipeTransform {
 
     const html = out.join('\n')
       .replace(/<p>\s*<\/p>/g, '')
-      .replace(/(<\/(ul|ol|table|h\d|hr|p)>)\n+(<)/g, '$1$2')
+      .replace(/(<\/(?:ul|ol|table|h\d|p)>|<hr>)\n+(<)/g, '$1$2')
       .replace(/\n{3,}/g, '\n\n');
     return this.sanitizer.bypassSecurityTrustHtml(html);
   }

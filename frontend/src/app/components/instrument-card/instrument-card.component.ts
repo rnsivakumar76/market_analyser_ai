@@ -1,14 +1,13 @@
 import { Component, Input, Output, EventEmitter, inject, OnChanges, SimpleChanges, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { InstrumentAnalysis, MarketAnalyzerService, ChartData, NewsItem, IntradaySignal } from '../../services/market-analyzer.service';
-import { InstrumentChartComponent } from '../instrument-chart/instrument-chart.component';
 import { MultiTimeframeOverlayComponent } from '../multi-timeframe-overlay/multi-timeframe-overlay.component';
 import { TradeJournalComponent } from '../trade-journal/trade-journal.component';
 
 @Component({
   selector: 'app-instrument-card',
   standalone: true,
-  imports: [CommonModule, InstrumentChartComponent, MultiTimeframeOverlayComponent, TradeJournalComponent],
+  imports: [CommonModule, MultiTimeframeOverlayComponent, TradeJournalComponent],
   template: `
     <div class="instrument-terminal">
       <div class="terminal-body" [class]="getCardClass()">
@@ -213,12 +212,6 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
                     <div><span>S1</span><strong>{{ pivots.s1 | number:'1.2-2' }}</strong></div>
                   </div>
                 } @else { <p>Pivot data unavailable.</p> }
-              </section>
-              <section class="summary-tile summary-chart" data-section="16">
-                <h3>Price chart</h3>
-                @if (chartData.length) {
-                  <app-instrument-chart [data]="chartData" [symbol]="analysis.symbol" [overlayLevels]="getChartOverlays()"></app-instrument-chart>
-                } @else { <p>{{ isLoadingChart ? 'Loading price chart…' : 'Chart data unavailable. Refresh analysis to retry.' }}</p> }
               </section>
               <section class="summary-tile" data-section="17">
                 <h3>AI read</h3>
@@ -810,15 +803,6 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
               </div>
 
               <!-- Chart Area in Performance tab -->
-              <div class="perf-chart-area">
-                <div class="tile-header">📉 PRICE CHART</div>
-                <div class="terminal-chart-area">
-                  <app-instrument-chart [data]="chartData" [symbol]="analysis.symbol" [overlayLevels]="getChartOverlays()" *ngIf="chartData.length > 0"></app-instrument-chart>
-                  @if (!chartData.length) {
-                    <div class="chart-placeholder">Chart data loading — click Refresh 🔄</div>
-                  }
-                </div>
-              </div>
             </div>
           </section>
           </div>
@@ -2064,8 +2048,9 @@ export class InstrumentCardComponent implements OnChanges {
 
   ngOnChanges(changes: SimpleChanges) {
     if (changes['analysis']) {
+      this.chartRequest++;
       this.chartData = [];
-      this.fetchChartData();
+      this.isLoadingChart = false;
     }
   }
 

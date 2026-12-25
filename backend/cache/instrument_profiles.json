@@ -1,0 +1,27 @@
+{
+ "XAU": {
+  "regime_counts": {
+   "TRENDING_BULL": 0,
+   "TRENDING_BEAR": 0,
+   "RANGING": 1,
+   "ELEVATED_VOL": 0,
+   "ABNORMAL": 0,
+   "UNKNOWN": 0
+  },
+  "sample_count": 1,
+  "trade_worthy_count": 0,
+  "quality_score_sum": 35.0,
+  "quality_scored_count": 1,
+  "directional_count": 1,
+  "first_seen": "2026-12-25T15:28:55.421575+00:00",
+  "last_seen": "2026-12-25T15:28:55.421575+00:00",
+  "model_version": "profile-rules-v1",
+  "recent_observations": [
+   [
+    "RANGING",
+    35,
+    false
+   ]
+  ]
+ }
+}

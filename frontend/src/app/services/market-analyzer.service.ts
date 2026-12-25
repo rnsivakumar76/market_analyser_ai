@@ -443,7 +443,24 @@ export interface PositionExitAnalysis {
   factors: string[];
 }
 
+export interface TradePlan {
+  direction: string;
+  entry: number;
+  stop_loss: number;
+  take_profit_1: number;
+  take_profit_2: number;
+  take_profit_3: number;
+  risk_reward: number;
+  is_actionable: boolean;
+  entry_basis: string;
+  stop_basis: string;
+  target_basis: string;
+  invalidation?: number | null;
+  narrative: string;
+}
+
 export interface InstrumentAnalysis {
+  trade_plan?: TradePlan | null;
   symbol: string;
   name: string;
   current_price: number;
