@@ -48,6 +48,18 @@ def is_dynamo_enabled() -> bool:
     return bool(os.environ.get('DYNAMODB_TABLE'))
 
 
+def dynamo_to_native(value: Any) -> Any:
+    """Recursively convert DynamoDB Decimals back to int/float for app use."""
+    from decimal import Decimal
+    if isinstance(value, Decimal):
+        return int(value) if value == value.to_integral_value() else float(value)
+    if isinstance(value, dict):
+        return {k: dynamo_to_native(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [dynamo_to_native(v) for v in value]
+    return value
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Trade Journal Operations
 # ──────────────────────────────────────────────────────────────────────────────

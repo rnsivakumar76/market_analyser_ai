@@ -22,7 +22,10 @@ from domain.ai.profile import ProfileSnapshot, empty_profile, merge_snapshot
 logger = logging.getLogger(__name__)
 
 RECORD_MIN_INTERVAL_MINUTES = 15
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
+if os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
+    _CACHE_DIR = '/tmp/market_analyser_cache'
+else:
+    _CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
 _FALLBACK_PATH = os.path.join(_CACHE_DIR, 'instrument_profiles.json')
 _lock = threading.Lock()
 
@@ -51,8 +54,9 @@ def _to_item(symbol: str, p: ProfileSnapshot) -> dict:
 
 
 def _from_item(symbol: str, item: dict) -> ProfileSnapshot:
+    from . import db as nexus_db
     return ProfileSnapshot(
-        regime_counts=item.get('regime_counts') or {},
+        regime_counts=nexus_db.dynamo_to_native(item.get('regime_counts') or {}),
         sample_count=int(item.get('sample_count') or 0),
         trade_worthy_count=int(item.get('trade_worthy_count') or 0),
         quality_score_sum=float(item.get('quality_score_sum') or 0.0),
@@ -61,7 +65,7 @@ def _from_item(symbol: str, item: dict) -> ProfileSnapshot:
         first_seen=item.get('first_seen'),
         last_seen=item.get('last_seen'),
         model_version=item.get('model_version') or 'profile-rules-v1',
-        recent_observations=item.get('recent_observations') or [],
+        recent_observations=nexus_db.dynamo_to_native(item.get('recent_observations') or []),
     )
 
 
@@ -87,7 +91,7 @@ def _dynamo_put(symbol: str, p: ProfileSnapshot) -> None:
         return
     try:
         table = nexus_db._get_table()
-        table.put_item(Item=_to_item(symbol, p))
+        table.put_item(Item=nexus_db._convert_value(_to_item(symbol, p)))
     except Exception as e:
         logger.warning(f"Profile DynamoDB write failed for {symbol}: {e}")
 

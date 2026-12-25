@@ -27,7 +27,10 @@ from domain.constants import EXEC_MAX_RISK_PCT_TRADE
 logger = logging.getLogger(__name__)
 
 MAX_DECISIONS_KEPT = 200
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
+if os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
+    _CACHE_DIR = '/tmp/market_analyser_cache'
+else:
+    _CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
 _FALLBACK_PATH = os.path.join(_CACHE_DIR, 'execution_decisions.json')
 _lock = threading.Lock()
 
@@ -272,12 +275,12 @@ def _record_decision(decision: dict) -> None:
     ts = decision.get('evaluated_at', datetime.now(timezone.utc).isoformat())
     if nexus_db.is_dynamo_enabled():
         try:
-            nexus_db._get_table().put_item(Item={
+            nexus_db._get_table().put_item(Item=nexus_db._convert_value({
                 'PK': f"EXECUTION#{symbol}",
                 'SK': f"DECISION#{ts}",
                 'entity_type': 'execution_decision',
                 **{k: v for k, v in decision.items() if v is not None},
-            })
+            }))
             return
         except Exception as e:
             logger.warning(f"Execution decision write (Dynamo) failed: {e}")
@@ -305,7 +308,7 @@ def list_decisions(symbol: Optional[str] = None, limit: int = 20) -> list:
                     KeyConditionExpression='PK = :pk',
                     ExpressionAttributeValues={':pk': f"EXECUTION#{symbol.upper()}"},
                     ScanIndexForward=False, Limit=limit)
-                return [{k: v for k, v in i.items() if k not in ('PK', 'SK')}
+                return [nexus_db.dynamo_to_native({k: v for k, v in i.items() if k not in ('PK', 'SK')})
                         for i in resp.get('Items', [])]
         except Exception as e:
             logger.warning(f"Execution decisions query failed: {e}")

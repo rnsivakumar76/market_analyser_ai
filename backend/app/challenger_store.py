@@ -28,7 +28,10 @@ logger = logging.getLogger(__name__)
 SHADOW_MIN_INTERVAL_MINUTES = 15   # min gap between logged decisions per (challenger, symbol)
 MAX_FALLBACK_DECISIONS = 500       # per challenger in JSON fallback
 
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
+if os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
+    _CACHE_DIR = '/tmp/market_analyser_cache'
+else:
+    _CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
 _FALLBACK_PATH = os.path.join(_CACHE_DIR, 'challengers.json')
 _lock = threading.Lock()
 
@@ -75,12 +78,13 @@ def _registry_item(c: dict) -> dict:
 
 
 def _from_registry(item: dict) -> dict:
+    from . import db as nexus_db
     return {
         'challenger_id': item.get('challenger_id'),
         'name': item.get('name'),
         'description': item.get('description', ''),
         'status': item.get('status', 'SHADOW'),
-        'overrides': item.get('overrides') or {},
+        'overrides': nexus_db.dynamo_to_native(item.get('overrides') or {}),
         'created_at': item.get('created_at'),
         'updated_at': item.get('updated_at'),
         'model_version': item.get('model_version', CHALLENGER_MODEL_VERSION),
@@ -141,7 +145,8 @@ def create_challenger(name: str, overrides: dict, description: str = "") -> dict
     }
     if _dynamo_enabled():
         try:
-            _dynamo_table().put_item(Item=_registry_item(c))
+            from . import db as nexus_db
+            _dynamo_table().put_item(Item=nexus_db._convert_value(_registry_item(c)))
             return c
         except Exception as e:
             logger.warning(f"Challenger create (Dynamo) failed: {e}")
@@ -189,7 +194,8 @@ def set_status(cid: str, status: str) -> Optional[dict]:
     c['updated_at'] = datetime.now(timezone.utc).isoformat()
     if _dynamo_enabled():
         try:
-            _dynamo_table().put_item(Item=_registry_item(c))
+            from . import db as nexus_db
+            _dynamo_table().put_item(Item=nexus_db._convert_value(_registry_item(c)))
             return c
         except Exception as e:
             logger.warning(f"Challenger status update (Dynamo) failed: {e}")
@@ -252,17 +258,19 @@ def record_decision(cid: str, symbol: str, decision: dict) -> None:
     if _dynamo_enabled():
         try:
             table = _dynamo_table()
+            from . import db as nexus_db
+            safe_row = nexus_db._convert_value(row)
             table.put_item(Item={
                 'PK': _pk(cid),
                 'SK': f"DECISION#{now}#{symbol}",
                 'entity_type': 'challenger_decision',
-                **row,
+                **safe_row,
             })
             table.put_item(Item={
                 'PK': _pk(cid),
                 'SK': _latest_key(cid, symbol),
                 'entity_type': 'challenger_latest',
-                **row,
+                **safe_row,
             })
             return
         except Exception as e:
@@ -290,7 +298,8 @@ def query_decisions(cid: str, limit: int = 100) -> list:
                 ScanIndexForward=False,
                 Limit=limit,
             )
-            return [{k: v for k, v in i.items() if k not in ('PK', 'SK')}
+            from . import db as nexus_db
+            return [nexus_db.dynamo_to_native({k: v for k, v in i.items() if k not in ('PK', 'SK')})
                     for i in resp.get('Items', [])]
         except Exception as e:
             logger.warning(f"Challenger decisions query (Dynamo) failed: {e}")

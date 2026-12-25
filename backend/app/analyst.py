@@ -25,7 +25,10 @@ ANALYST_MODEL_VERSION = "analyst-v1"
 DEFAULT_BEDROCK_MODEL = "us.anthropic.claude-3-5-haiku-20241022-v1:0"
 MAX_REPORTS_KEPT = 26  # ~6 months of weekly reports in fallback file
 
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
+if os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
+    _CACHE_DIR = '/tmp/market_analyser_cache'
+else:
+    _CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
 _FALLBACK_PATH = os.path.join(_CACHE_DIR, 'weekly_reports.json')
 _lock = threading.Lock()
 
@@ -202,14 +205,15 @@ def _to_item(r: dict) -> dict:
 
 
 def _from_item(item: dict) -> dict:
-    return {k: v for k, v in item.items() if k not in ('PK', 'SK')}
+    from . import db as nexus_db
+    return {k: nexus_db.dynamo_to_native(v) for k, v in item.items() if k not in ('PK', 'SK')}
 
 
 def store_report(report: dict) -> None:
     from . import db as nexus_db
     if nexus_db.is_dynamo_enabled():
         try:
-            nexus_db._get_table().put_item(Item=_to_item(report))
+            nexus_db._get_table().put_item(Item=nexus_db._convert_value(_to_item(report)))
             return
         except Exception as e:
             logger.warning(f"Report DynamoDB write failed: {e}")

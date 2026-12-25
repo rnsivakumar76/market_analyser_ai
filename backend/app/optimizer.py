@@ -26,7 +26,10 @@ from domain.ai.optimize import (
 logger = logging.getLogger(__name__)
 
 MAX_RUNS_KEPT = 20
-_CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
+if os.environ.get('AWS_LAMBDA_FUNCTION_NAME'):
+    _CACHE_DIR = '/tmp/market_analyser_cache'
+else:
+    _CACHE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'cache')
 _FALLBACK_PATH = os.path.join(_CACHE_DIR, 'optimization_runs.json')
 _lock = threading.Lock()
 
@@ -60,12 +63,12 @@ def store_run(symbol: str, run: dict) -> None:
     from . import db as nexus_db
     if nexus_db.is_dynamo_enabled():
         try:
-            nexus_db._get_table().put_item(Item={
+            nexus_db._get_table().put_item(Item=nexus_db._convert_value({
                 'PK': f"OPTIMIZATION#{symbol}",
                 'SK': f"RUN#{run['started_at']}",
                 'entity_type': 'optimization_run',
                 **{k: v for k, v in run.items() if v is not None},
-            })
+            }))
             return
         except Exception as e:
             logger.warning(f"Optimizer run write (Dynamo) failed: {e}")
@@ -97,7 +100,7 @@ def list_runs(symbol: Optional[str] = None, limit: int = 10) -> list:
                     ExpressionAttributeValues={':et': 'optimization_run'},
                     Limit=limit * 4)
                 items = resp.get('Items', [])
-            runs = [{k: v for k, v in i.items() if k not in ('PK', 'SK')}
+            runs = [nexus_db.dynamo_to_native({k: v for k, v in i.items() if k not in ('PK', 'SK')})
                     for i in items]
         except Exception as e:
             logger.warning(f"Optimizer runs query (Dynamo) failed: {e}")

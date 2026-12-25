@@ -58,7 +58,7 @@ def save_signal(signal: IntradaySignal) -> bool:
         return False
     try:
         table = nexus_db._get_table()
-        item  = _to_dynamo(signal)
+        item  = nexus_db._convert_value(_to_dynamo(signal))
         table.put_item(
             Item=item,
             ConditionExpression="attribute_not_exists(PK)",  # dedup
