@@ -104,7 +104,11 @@ jobs:
       - name: Build and push
         run: |
           TAG=${{ needs.setup.outputs.image_tag }}
-          docker build -t $ECR_BACKEND:$TAG ./backend
+          # --provenance=false --sbom=false: buildx adds OCI attestations by
+          # default on newer runners, producing an image index that Lambda
+          # rejects ("media type not supported"). Disable them for a plain
+          # single-platform manifest.
+          docker build --provenance=false --sbom=false -t $ECR_BACKEND:$TAG ./backend
           docker push $ECR_BACKEND:$TAG
 
   # ─── Build Frontend ────────────────────────────────────────────────────────
