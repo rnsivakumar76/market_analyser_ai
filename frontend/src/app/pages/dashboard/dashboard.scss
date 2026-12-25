@@ -1388,6 +1388,66 @@ app-ai-copilot     { display: block; }
   }
 }
 
+// Instrument switcher strip — replaces the heatmap/ORB sidebar
+.instrument-switcher {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border-primary);
+  background: var(--bg-tertiary);
+  position: sticky;
+  top: 0;
+  z-index: 15;
+
+  .back-to-overview-btn {
+    width: auto;
+    flex-shrink: 0;
+    border-bottom: none;
+    border-radius: 6px;
+    padding: 7px 12px;
+    background: var(--bg-quaternary, rgba(255,255,255,0.04));
+  }
+
+  .switcher-pills {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
+  }
+
+  .switcher-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    padding: 6px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border-primary);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.15s ease;
+
+    .sp-score { font-weight: 700; opacity: 0.8; }
+
+    &.bullish .sp-score { color: #86efac; }
+    &.bearish .sp-score { color: #f87171; }
+
+    &:hover { border-color: var(--accent-primary); color: var(--text-primary); }
+
+    &.active {
+      background: var(--accent-primary);
+      border-color: var(--accent-primary);
+      color: #fff;
+      .sp-score { color: #fff; opacity: 1; }
+    }
+  }
+}
+
 .split-view-container {
   display: flex;
   height: calc(100vh - 146px);

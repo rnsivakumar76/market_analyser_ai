@@ -28,50 +28,6 @@
     </button>
   </div>
 
-  <!-- Bottom Status Bar -->
-  <div class="bottom-bar">
-    <div class="bottom-bar-left">
-      @if (lastUpdated()) {
-      <span [class]="'last-updated ' + dataFreshnessClass()">🕐 {{ lastUpdated() }}</span>
-      <span class="next-update" [class.syncing]="loading()">
-        @if (loading()) { Refreshing... }
-        @else { Next: {{ nextRefreshCountdown() }} }
-        @if (servedFromCache() && !loading()) { <span class="cache-badge">CACHED</span> }
-      </span>
-      }
-      <div class="bar-divider"></div>
-      <span class="stat">{{ instruments().length }} instruments</span>
-      <span class="stat bullish">▲ {{ bullishCount }} bullish</span>
-      <span class="stat bearish">▼ {{ bearishCount }} bearish</span>
-      <span class="stat highlight">⚡ {{ tradeWorthyCount }} trade-worthy</span>
-    </div>
-
-    @if (weeklyPerformance(); as perf) {
-    <div class="bottom-perf" [class.positive]="perf.total_pnl_percent > 0">
-      <div class="perf-divider">WEEKLY PNL</div>
-      <span class="perf-value">{{ perf.total_pnl_percent > 0 ? '+' : '' }}{{ perf.total_pnl_percent }}%</span>
-      <div class="bar-divider"></div>
-      <div class="perf-mini">
-        <span class="pm-label">SETUPS</span>
-        <span class="pm-value">{{ perf.total_trades }}</span>
-      </div>
-      <div class="perf-mini">
-        <span class="pm-label">WIN RATE</span>
-        <span class="pm-value">{{ perf.win_rate }}%</span>
-      </div>
-      <div class="bar-divider"></div>
-      <div class="perf-mini">
-        <span class="pm-label">BEST ({{ perf.best_trade_symbol }})</span>
-        <span class="pm-value good">+{{ perf.best_trade_pnl }}%</span>
-      </div>
-      <div class="perf-mini">
-        <span class="pm-label">WORST ({{ perf.worst_trade_symbol }})</span>
-        <span class="pm-value bad">{{ perf.worst_trade_pnl }}%</span>
-      </div>
-    </div>
-    }
-  </div>
-
   @if (error()) {
   <div class="error-banner">
     <span>{{ error() }}</span>
@@ -306,41 +262,25 @@
   <main class="split-view-container" [class.restricted]="psychologicalGuardrail()?.status === 'restricted'">
     <!-- Mobile panel switcher (visible only on small screens) -->
     <div class="dash-mobile-tabs">
-      <button class="dmt-tab" [class.active]="mobileTab() === 'watchlist'" (click)="mobileTab.set('watchlist')">📋 Watchlist</button>
       <button class="dmt-tab" [class.active]="mobileTab() === 'analysis'" (click)="mobileTab.set('analysis')">📊 Analysis</button>
       <button class="dmt-tab" [class.active]="mobileTab() === 'context'" (click)="mobileTab.set('context')">🌐 Context</button>
     </div>
 
-    <button class="panel-toggle left-toggle" (click)="toggleLeftPanel()" [class.collapsed]="!leftPanelOpen()" title="Toggle watchlist">
-      {{ leftPanelOpen() ? '‹' : '›' }}
-    </button>
-
-    <div class="sidebar-panel" [class.collapsed]="!leftPanelOpen()" [class.mobile-hidden]="mobileTab() !== 'watchlist'" [class.mobile-active-panel]="mobileTab() === 'watchlist'">
-      <button class="back-to-overview-btn" (click)="backToOverview()">‹ Back to Opportunities</button>
-      <!-- Sidebar Tab Bar -->
-      <div class="sidebar-tabs">
-        <button class="stab" [class.active]="sidebarTab() === 'heatmap'" (click)="sidebarTab.set('heatmap')">
-          <span class="stab-icon">🟩</span> HEATMAP
-        </button>
-        <button class="stab" [class.active]="sidebarTab() === 'orb'" (click)="sidebarTab.set('orb')">
-          <span class="stab-icon">⏰</span> ORB MONITOR
-        </button>
+    <div class="detail-panel" [class.mobile-hidden]="mobileTab() !== 'analysis'">
+      <!-- Instrument switcher strip (replaces heatmap/ORB sidebar) -->
+      <div class="instrument-switcher">
+        <button class="back-to-overview-btn" (click)="backToOverview()">‹ Opportunities</button>
+        <div class="switcher-pills">
+          @for (inst of instruments(); track inst.symbol) {
+          <button class="switcher-pill" [class.active]="selectedInstrument()?.symbol === inst.symbol"
+            [class]="inst.trade_signal.recommendation" (click)="selectedInstrument.set(inst)">
+            <span class="sp-symbol">{{ inst.symbol }}</span>
+            <span class="sp-score">{{ inst.trade_signal.score > 0 ? '+' : '' }}{{ inst.trade_signal.score }}</span>
+          </button>
+          }
+        </div>
       </div>
 
-      @if (sidebarTab() === 'heatmap') {
-        <app-watchlist-heatmap [instruments]="instruments()" [selectedSymbol]="selectedInstrument()?.symbol || null" [signals]="signals()"
-          [scanning]="scanning()" [scanDiagnostics]="scanDiagnostics()"
-          (select)="selectedInstrument.set($event)" (scan)="runSignalScan()">
-        </app-watchlist-heatmap>
-      }
-      @if (sidebarTab() === 'orb') {
-        <app-orb-dashboard [instruments]="instruments()"
-          (select)="selectedInstrument.set($event)">
-        </app-orb-dashboard>
-      }
-    </div>
-
-    <div class="detail-panel" [class.mobile-hidden]="mobileTab() !== 'analysis'">
       @if (selectedInstrument()) {
       <div class="detail-view-inner">
         <app-instrument-card [analysis]="selectedInstrument()!"
@@ -353,7 +293,7 @@
       <div class="empty-state">
         <div class="empty-icon">📊</div>
         <h2>Select an Instrument</h2>
-        <p>Choose an instrument from the left panel to view its complete intelligence briefing.</p>
+        <p>Choose an instrument above to view its complete intelligence briefing.</p>
       </div>
       }
     </div>
@@ -406,7 +346,7 @@
         </div>
         <p class="ctx-sentiment-summary">{{ inst.news_sentiment?.sentiment_summary }}</p>
         <div class="ctx-news-cards">
-          @for (item of inst.news_sentiment?.news_items?.slice(0, 4); track item.title) {
+          @for (item of inst.news_sentiment?.news_items?.slice(0, 3); track item.title) {
           <a class="ctx-news-card" [href]="item.url" target="_blank" rel="noopener noreferrer">
             <div class="ctx-news-card-top">
               <span class="ctx-news-source">{{ item.source }}</span>
@@ -419,22 +359,6 @@
           </a>
           }
         </div>
-        @if ((inst.news_sentiment?.news_items?.length ?? 0) > 4) {
-        <div class="ctx-more-news">
-          <div class="ctx-more-news-header">MORE HEADLINES</div>
-          @for (item of inst.news_sentiment?.news_items?.slice(4, 8); track item.title) {
-          <a class="ctx-news-link" [href]="item.url" target="_blank" rel="noopener noreferrer">
-            <span class="ctx-nl-source">{{ item.source }}
-              @if (formatNewsAge(item.published_at)) {
-              <span class="ctx-nl-age" [class.ctx-news-age--stale]="isStaleNews(item.published_at)">{{ formatNewsAge(item.published_at) }}</span>
-              }
-            </span>
-            <span class="ctx-nl-title">{{ item.title }}</span>
-            <span class="ctx-nl-tag" [class]="item.sentiment_label.toLowerCase()">{{ item.sentiment_label }}</span>
-          </a>
-          }
-        </div>
-        }
       </div>
       }
       }

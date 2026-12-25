@@ -3,8 +3,6 @@ import { CommonModule } from '@angular/common';
 import { MarketDataStore } from '../../services/market-data.store';
 import { InstrumentAnalysis, StrategyMode } from '../../services/market-analyzer.service';
 import { InstrumentCardComponent } from '../../components/instrument-card/instrument-card.component';
-import { WatchlistHeatmapComponent } from '../../components/watchlist-heatmap/watchlist-heatmap.component';
-import { OrbDashboardComponent } from '../../components/orb-dashboard/orb-dashboard.component';
 import { OpportunitiesOverviewComponent } from '../../components/opportunities-overview/opportunities-overview.component';
 import { AiCopilotComponent } from '../../components/ai-copilot/ai-copilot.component';
 
@@ -16,7 +14,7 @@ import { AiCopilotComponent } from '../../components/ai-copilot/ai-copilot.compo
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, InstrumentCardComponent, WatchlistHeatmapComponent, OrbDashboardComponent, OpportunitiesOverviewComponent, AiCopilotComponent],
+  imports: [CommonModule, InstrumentCardComponent, OpportunitiesOverviewComponent, AiCopilotComponent],
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss'
 })
@@ -47,11 +45,9 @@ export class DashboardPageComponent implements OnInit {
   readonly lastErrorInfo = this.store.lastErrorInfo;
 
   // ── View-local state ─────────────────────────────────────────────────
-  mobileTab = signal<'watchlist' | 'analysis' | 'context'>('watchlist');
+  mobileTab = signal<'analysis' | 'context'>('analysis');
   viewMode = signal<'overview' | 'detail'>('overview');
   contextPanelTab = signal<'context' | 'chat'>('context');
-  sidebarTab = signal<'heatmap' | 'orb'>('heatmap');
-  leftPanelOpen = signal(true);
   rightPanelOpen = signal(true);
 
   ngOnInit() {
@@ -83,12 +79,8 @@ export class DashboardPageComponent implements OnInit {
 
   backToOverview() {
     this.viewMode.set('overview');
-    this.mobileTab.set('watchlist');
+    this.mobileTab.set('analysis');
     this.store.selectedInstrument.set(null);
-  }
-
-  toggleLeftPanel() {
-    this.leftPanelOpen.update(open => !open);
   }
 
   toggleRightPanel() {

@@ -28,10 +28,6 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
               <span class="th-badge strategy" [class]="analysis.strategy_mode">
                 {{ analysis.strategy_mode === 'long_term' ? '📈' : analysis.strategy_mode === 'short_term' ? '⚡' : '🔥' }}
               </span>
-              <div class="th-clocks">
-                <span class="th-clock session" [class]="getCurrentSession().toLowerCase().replace(' ', '-')">{{ getCurrentSession() }}</span>
-                <span class="th-clock event" [class.impact]="analysis.fundamentals.has_high_impact_events">{{ getNextEvent() }}</span>
-              </div>
             </div>
           </div>
 
@@ -48,16 +44,6 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
           </div>
         </header>
 
-        <!-- TOP-3 SIGNAL REASONS (compact) -->
-        <div class="signal-reasons-strip signal-reasons-compact">
-          @for (reason of getTopReasons(); track reason) {
-            <span class="syn-tag" [class]="getReasonImpactClass(reason)">{{ reason }}</span>
-          }
-          @if (getRemainingReasonCount() > 0) {
-            <span class="syn-tag syn-more">+{{ getRemainingReasonCount() }} more</span>
-          }
-        </div>
-
         <!-- TRADE VERDICT — SINGLE DECISIVE INSTRUCTION (hero) -->
         @if (analysis.trade_signal.trade_verdict; as verdict) {
         <div class="trade-verdict" [class]="'tv-' + verdict.color">
@@ -65,6 +51,18 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
           <div class="tv-detail">{{ verdict.detail }}</div>
         </div>
         }
+
+        <!-- WHY — reasons aligned with the call (expand for full list) -->
+        <div class="signal-reasons-strip signal-reasons-compact">
+          @for (reason of getAlignedReasons(); track reason) {
+            <span class="syn-tag" [class]="getReasonImpactClass(reason)">{{ reason }}</span>
+          }
+          @if (getHiddenReasonCount() > 0) {
+            <button class="syn-tag syn-more" (click)="showAllReasons.set(true)">+{{ getHiddenReasonCount() }} more</button>
+          } @else if (showAllReasons()) {
+            <button class="syn-tag syn-more" (click)="showAllReasons.set(false)">show less</button>
+          }
+        </div>
 
         <!-- INTRADAY SIGNALS — Day trading specific signals (shown in intraday mode) -->
         @if (analysis.strategy_mode === 'intraday' && getActiveIntradaySignals().length > 0) {
@@ -111,53 +109,25 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
         </div>
         }
 
-        <!-- EXECUTION CHECK CARD — DECISION HERO (Zone B) -->
+        <!-- EXECUTION CHECK — only what is blocking the call (Zone B) -->
         <div class="exec-check-card">
           <div class="ec-header">
             <span class="ec-title">⚡ EXECUTION CHECK</span>
             <span class="ec-score">{{ getExecPassCount() }}/{{ analysis.strategy_mode === 'intraday' ? '7' : '5' }} GATES PASSED</span>
           </div>
+          @if (getBlockingGates().length > 0) {
           <div class="ec-rows">
+            @for (gate of getBlockingGates(); track gate.label) {
             <div class="ec-row">
-              <span class="ec-gate-label">BIAS</span>
-              <span class="ec-gate-src">Multi-Timeframe Alignment</span>
-              <span [class]="getExecChipClass(getExecBiasStatus())">{{ getExecBiasStatus() }}</span>
-            </div>
-            <div class="ec-row">
-              <span class="ec-gate-label">LOCATION</span>
-              <span class="ec-gate-src">Liquidity / Levels / VWAP</span>
-              <span [class]="getExecChipClass(getExecLocationStatus())">{{ getExecLocationStatus() }}</span>
-            </div>
-            <div class="ec-row">
-              <span class="ec-gate-label">TRIGGER</span>
-              <span class="ec-gate-src">Pullback &amp; Trap / Tactical</span>
-              <span [class]="getExecChipClass(getExecTriggerStatus())">{{ getExecTriggerStatus() }}</span>
-            </div>
-            <div class="ec-row">
-              <span class="ec-gate-label">CONFIRM</span>
-              <span class="ec-gate-src">Volume</span>
-              <span [class]="getExecChipClass(getExecConfirmationStatus())">{{ getExecConfirmationStatus() }}</span>
-            </div>
-            <div class="ec-row">
-              <span class="ec-gate-label">RISK</span>
-              <span class="ec-gate-src">Stop + R:R ≥1.8 + Sizing</span>
-              <span [class]="getExecChipClass(getExecRiskStatus())">{{ getExecRiskStatus() }}</span>
-            </div>
-            @if (analysis.strategy_mode === 'intraday') {
-            <div class="ec-row intraday-gate">
-              <span class="ec-gate-label">SESSION</span>
-              <span class="ec-gate-src">London/NY Overlap Timing</span>
-              <span [class]="getExecChipClass(getExecSessionStatus())">{{ getExecSessionStatus() }}</span>
-            </div>
-            <div class="ec-row intraday-gate">
-              <span class="ec-gate-label">VOLUME</span>
-              <span class="ec-gate-src">Session Range Activity</span>
-              <span [class]="getExecChipClass(getExecVolumeStatus())">{{ getExecVolumeStatus() }}</span>
+              <span class="ec-gate-label">{{ gate.label }}</span>
+              <span class="ec-gate-src">{{ gate.src }}</span>
+              <span [class]="getExecChipClass(gate.status)">{{ gate.status }}</span>
             </div>
             }
           </div>
-          <div class="ec-decision" [class]="getExecDecision().cssClass">{{ getExecDecision().label }}</div>
-          <div class="ec-microcopy">Verdict above = directional thesis · gates here = is it executable right now. Best entries have all 5 aligned.</div>
+          } @else {
+          <div class="ec-all-clear">✓ All gates aligned — setup is executable</div>
+          }
         </div>
 
         <!-- ZONE C: THE PLAN — always visible (entry/stop/target, R:R, scaling) -->
@@ -177,9 +147,6 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
             <div class="lvl-box sl"><span class="ll">STOP</span><span class="lv bearish">\${{ analysis.volatility_risk.stop_loss.toFixed(2) }}</span></div>
             <div class="lvl-box tp"><span class="ll">TARGET</span><span class="lv bullish">\${{ analysis.volatility_risk.take_profit.toFixed(2) }}</span></div>
           </div>
-          @if (getExecPassCount() < 5) {
-            <div class="levels-pending">{{ 5 - getExecPassCount() }} execution gate{{ (5 - getExecPassCount()) !== 1 ? 's' : '' }} still pending ({{ getExecPassCount() }}/5) — size down until all align.</div>
-          }
           } @else {
             <div class="levels-dormant">⏸ No directional edge yet — trade levels activate once the bias is confirmed (currently stand-aside).</div>
           }
@@ -1065,6 +1032,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .ec-yes { background: rgba(166,227,161,0.15); color: #86efac; border: 1px solid rgba(166,227,161,0.3); }
     .ec-weak { background: rgba(249,226,175,0.12); color: #fcd34d; border: 1px solid rgba(249,226,175,0.3); }
     .ec-no { background: rgba(243,139,168,0.12); color: #f87171; border: 1px solid rgba(243,139,168,0.3); }
+    .ec-all-clear { text-align: center; font-size: 0.82rem; font-weight: 800; color: #86efac; background: rgba(166,227,161,0.08); border: 1px solid rgba(166,227,161,0.3); border-radius: 5px; padding: 8px 12px; }
     .ec-decision { text-align: center; font-size: 0.82rem; font-weight: 950; letter-spacing: 2px; padding: 7px 12px; border-radius: 5px; margin-bottom: 6px; text-transform: uppercase; }
     .exec-go { background: rgba(166,227,161,0.15); color: #86efac; border: 1px solid rgba(166,227,161,0.3); }
     .exec-tactical { background: rgba(249,226,175,0.12); color: #fcd34d; border: 1px solid rgba(249,226,175,0.3); }
@@ -2037,6 +2005,42 @@ export class InstrumentCardComponent implements OnChanges {
   toggleDrawer(name: string): void { this.drawerOpen[name] = !this.drawerOpen[name]; }
   getTopReasons(): string[] { return (this.analysis.trade_signal.reasons ?? []).slice(0, 3); }
   getRemainingReasonCount(): number { return Math.max(0, (this.analysis.trade_signal.reasons ?? []).length - 3); }
+
+  showAllReasons = signal(false);
+
+  // Reasons aligned with the AI call's direction; everything else sits behind "+N more".
+  getAlignedReasons(): string[] {
+    const all = this.analysis.trade_signal.reasons ?? [];
+    if (this.showAllReasons()) return all;
+    const rec = this.analysis.trade_signal.recommendation;
+    const want = rec === 'bullish' ? 'positive' : rec === 'bearish' ? 'negative' : null;
+    const aligned = want ? all.filter(r => this.getReasonImpactClass(r) === want) : all;
+    return (aligned.length ? aligned : all).slice(0, 3);
+  }
+
+  getHiddenReasonCount(): number {
+    const total = (this.analysis.trade_signal.reasons ?? []).length;
+    return this.showAllReasons() ? 0 : Math.max(0, total - this.getAlignedReasons().length);
+  }
+
+  getExecGates(): { label: string; src: string; status: string }[] {
+    const gates = [
+      { label: 'BIAS', src: 'Multi-Timeframe Alignment', status: this.getExecBiasStatus() },
+      { label: 'LOCATION', src: 'Liquidity / Levels / VWAP', status: this.getExecLocationStatus() },
+      { label: 'TRIGGER', src: 'Pullback & Trap / Tactical', status: this.getExecTriggerStatus() },
+      { label: 'CONFIRM', src: 'Volume', status: this.getExecConfirmationStatus() },
+      { label: 'RISK', src: 'Stop + R:R ≥1.8 + Sizing', status: this.getExecRiskStatus() },
+    ];
+    if (this.analysis.strategy_mode === 'intraday') {
+      gates.push({ label: 'SESSION', src: 'London/NY Overlap Timing', status: this.getExecSessionStatus() });
+      gates.push({ label: 'VOLUME', src: 'Session Range Activity', status: this.getExecVolumeStatus() });
+    }
+    return gates;
+  }
+
+  getBlockingGates(): { label: string; src: string; status: string }[] {
+    return this.getExecGates().filter(g => g.status !== 'YES');
+  }
   getRiskDrawerBadge(): string {
     const warns = [this.getVolatilityCheck(), this.getVolumeCheck(), this.getSupportResistanceCheck(), this.getVolatilityRegimeCheck()]
       .filter(c => c === 'warn' || c === 'fail').length;
