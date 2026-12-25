@@ -52,8 +52,8 @@ import { CorrelationData } from '../../services/market-analyzer.service';
   `,
     styles: [`
     .heatmap-container {
-      background: #1e1e2e;
-      border: 1px solid #313244;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 24px;
       margin-bottom: 32px;
@@ -61,12 +61,12 @@ import { CorrelationData } from '../../services/market-analyzer.service';
 
     .heatmap-header h3 {
       margin: 0;
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 1.25rem;
     }
 
     .heatmap-header p {
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-size: 0.85rem;
       margin: 4px 0 20px 0;
     }
@@ -126,14 +126,14 @@ import { CorrelationData } from '../../services/market-analyzer.service';
       gap: 20px;
       margin-top: 20px;
       font-size: 0.75rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .legend-item { display: flex; align-items: center; gap: 6px; }
     .box { width: 12px; height: 12px; border-radius: 2px; }
-    .box.high { background: #a6e3a1; }
-    .box.mid { background: #89b4fa; }
-    .box.low { background: #f38ba8; }
+    .box.high { background: var(--success); }
+    .box.mid { background: var(--accent-primary); }
+    .box.low { background: var(--danger); }
   `]
 })
 export class CorrelationHeatmapComponent {

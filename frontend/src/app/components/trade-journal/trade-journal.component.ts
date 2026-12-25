@@ -150,8 +150,8 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .journal-modal {
-      background: #1e1e2e;
-      border: 1px solid #313244;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
       border-radius: 16px;
       width: 100%;
       max-width: 880px;
@@ -172,24 +172,24 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       justify-content: space-between;
       align-items: center;
       padding: 20px 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
     }
 
     .modal-title-area h2 {
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 1.2rem;
       margin: 0;
     }
 
     .trade-count {
       font-size: 0.75rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .close-btn {
       background: none;
       border: none;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-size: 1.2rem;
       cursor: pointer;
       padding: 4px 8px;
@@ -197,17 +197,17 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       transition: all 0.2s;
     }
 
-    .close-btn:hover { background: #313244; color: #cdd6f4; }
+    .close-btn:hover { background: var(--border-color); color: var(--text-primary); }
 
     .add-trade-section {
       padding: 12px 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
     }
 
     .add-trade-toggle {
       background: transparent;
-      border: 1px dashed #45475a;
-      color: #89b4fa;
+      border: 1px dashed var(--border-subtle);
+      color: var(--accent-primary);
       font-size: 0.82rem;
       font-weight: 700;
       padding: 8px 16px;
@@ -217,7 +217,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       transition: all 0.2s;
     }
 
-    .add-trade-toggle:hover { border-color: #89b4fa; }
+    .add-trade-toggle:hover { border-color: var(--accent-primary); }
 
     .trade-form {
       margin-top: 14px;
@@ -241,20 +241,20 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
       label {
         font-size: 0.65rem;
-        color: #6c7086;
+        color: var(--text-tertiary);
         font-weight: 700;
         text-transform: uppercase;
       }
 
       input, select {
-        background: #11111b;
-        border: 1px solid #313244;
-        color: #cdd6f4;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
         padding: 8px 10px;
         border-radius: 6px;
         font-size: 0.85rem;
 
-        &:focus { outline: none; border-color: #89b4fa; }
+        &:focus { outline: none; border-color: var(--accent-primary); }
       }
 
       &.full { flex: 2; }
@@ -271,12 +271,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       font-weight: 700;
     }
 
-    .pnl-preview.positive { color: #a6e3a1; }
-    .pnl-preview.negative { color: #f38ba8; }
+    .pnl-preview.positive { color: var(--success); }
+    .pnl-preview.negative { color: var(--danger); }
 
     .submit-btn {
-      background: #89b4fa;
-      color: #11111b;
+      background: var(--accent-primary);
+      color: var(--bg-primary);
       border: none;
       padding: 8px 20px;
       border-radius: 8px;
@@ -292,7 +292,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       display: flex;
       gap: 20px;
       padding: 14px 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
       background: rgba(17,17,27,0.3);
       flex-wrap: wrap;
     }
@@ -306,16 +306,16 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .jstat-label {
       font-size: 0.6rem;
       font-weight: 700;
-      color: #6c7086;
+      color: var(--text-tertiary);
       text-transform: uppercase;
     }
 
     .jstat-value {
       font-size: 0.95rem;
       font-weight: 700;
-      color: #cdd6f4;
-      &.good { color: #a6e3a1; }
-      &.bad { color: #f38ba8; }
+      color: var(--text-primary);
+      &.good { color: var(--success); }
+      &.bad { color: var(--danger); }
     }
 
     .trades-list {
@@ -334,12 +334,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       padding: 10px 14px;
       background: rgba(17,17,27,0.4);
       border-radius: 8px;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       position: relative;
       flex-wrap: wrap;
 
-      &.long { border-left: 3px solid #a6e3a1; }
-      &.short { border-left: 3px solid #f38ba8; }
+      &.long { border-left: 3px solid var(--success); }
+      &.short { border-left: 3px solid var(--danger); }
     }
 
     .trade-main {
@@ -350,7 +350,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .trade-symbol {
       font-weight: 800;
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 0.95rem;
     }
 
@@ -359,13 +359,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       font-weight: 800;
       padding: 2px 6px;
       border-radius: 3px;
-      &.long { background: rgba(166,227,161,0.15); color: #a6e3a1; }
-      &.short { background: rgba(243,139,168,0.15); color: #f38ba8; }
+      &.long { background: rgba(166,227,161,0.15); color: var(--success); }
+      &.short { background: rgba(243,139,168,0.15); color: var(--danger); }
     }
 
     .trade-date {
       font-size: 0.75rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .trade-prices {
@@ -377,13 +377,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .tp-label {
       font-size: 0.65rem;
-      color: #585b70;
+      color: var(--text-muted);
       text-transform: uppercase;
     }
 
     .tp-value {
       font-size: 0.85rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-weight: 600;
     }
 
@@ -392,15 +392,15 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       font-size: 0.9rem;
       padding: 2px 8px;
       border-radius: 4px;
-      &.good { background: rgba(166,227,161,0.1); color: #a6e3a1; }
-      &.bad { background: rgba(243,139,168,0.1); color: #f38ba8; }
+      &.good { background: rgba(166,227,161,0.1); color: var(--success); }
+      &.bad { background: rgba(243,139,168,0.1); color: var(--danger); }
     }
 
     .tp-open {
       font-size: 0.65rem;
       font-weight: 800;
       padding: 2px 6px;
-      color: #f9e2af;
+      color: var(--warning);
       background: rgba(249,226,175,0.15);
       border-radius: 3px;
     }
@@ -408,10 +408,10 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .trade-notes {
       width: 100%;
       font-size: 0.75rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
       font-style: italic;
       padding-top: 4px;
-      border-top: 1px dashed #313244;
+      border-top: 1px dashed var(--border-color);
     }
 
     .trade-delete {
@@ -431,7 +431,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .loading-msg, .empty-journal {
       text-align: center;
       padding: 40px;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .ej-icon { font-size: 2.5rem; margin-bottom: 12px; display: block; }
@@ -447,7 +447,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .error-banner {
       background: rgba(243,139,168,0.1);
       border: 1px solid rgba(243,139,168,0.3);
-      color: #f38ba8;
+      color: var(--danger);
       padding: 8px 12px;
       border-radius: 6px;
       font-size: 0.8rem;

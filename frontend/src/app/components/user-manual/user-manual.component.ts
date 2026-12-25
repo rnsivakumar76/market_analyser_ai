@@ -65,7 +65,7 @@ export class UserManualComponent {
           <li><strong>ATR Compression (1 pt):</strong> volatility is squeezed, often a precursor to a sharp reversal or expansion.</li>
           <li><strong>Bollinger Re-entry (1 pt):</strong> price fails to sustain a move outside the bands and drifts back in.</li>
           <li><strong>Structure Break (3 pts):</strong> failing to make a new high and breaking a previous minor low.</li>
-          <li style="color: #fab387;"><em>Signals with a score ≥ 3 trigger an immediate "Pullback Warning" and penalize the overall Conviction Score by -20 points.</em></li>
+          <li style="color: var(--warning);"><em>Signals with a score ≥ 3 trigger an immediate "Pullback Warning" and penalize the overall Conviction Score by -20 points.</em></li>
         </ul>
       `
     },

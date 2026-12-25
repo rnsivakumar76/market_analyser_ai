@@ -396,7 +396,7 @@
 
   &.warning {
     background: linear-gradient(135deg, #fef3c7 0%, #fde68a 100%);
-    border-color: #fcd34d;
+    border-color: var(--warning);
   }
 
   .guidance-icon {

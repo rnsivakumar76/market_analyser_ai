@@ -35,19 +35,19 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
     }
 
     .modal-content {
-      background: #1e1e2e;
+      background: var(--card-bg);
       width: 100%;
       max-width: 900px;
       margin: 0 auto;
       border-radius: 16px;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
       overflow: hidden;
     }
 
     .modal-header {
       padding: 20px 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -56,13 +56,13 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
     .modal-header h2 {
       margin: 0;
       font-size: 1.25rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .close-btn {
       background: none;
       border: none;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-size: 2rem;
       cursor: pointer;
       line-height: 1;
@@ -81,7 +81,7 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
 
     .info-section h4 {
       margin: 0 0 12px 0;
-      color: #89b4fa;
+      color: var(--accent-primary);
       font-size: 0.9rem;
       text-transform: uppercase;
     }
@@ -89,7 +89,7 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
     .info-section ul {
       margin: 0;
       padding-left: 20px;
-      color: #a6adc8;
+      color: var(--text-secondary);
       font-size: 0.85rem;
     }
 

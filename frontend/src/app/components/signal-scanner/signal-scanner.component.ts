@@ -178,12 +178,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .scanner-header h2 {
       margin: 0;
       font-size: 1.2rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .scan-btn {
-      background: #89b4fa;
-      color: #11111b;
+      background: var(--accent-primary);
+      color: var(--bg-primary);
       border: none;
       padding: 8px 16px;
       border-radius: 6px;
@@ -206,7 +206,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       align-items: center;
       gap: 6px;
       font-size: 0.8rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
       cursor: pointer;
 
       input {
@@ -218,14 +218,14 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .empty-state {
       text-align: center;
       padding: 40px 20px;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .spinner {
       width: 40px;
       height: 40px;
-      border: 3px solid #313244;
-      border-top-color: #89b4fa;
+      border: 3px solid var(--border-color);
+      border-top-color: var(--accent-primary);
       border-radius: 50%;
       animation: spin 1s linear infinite;
       margin: 0 auto 16px;
@@ -246,11 +246,11 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       gap: 16px;
       padding: 12px 16px;
       background: rgba(17, 17, 27, 0.4);
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       border-radius: 8px;
       margin-bottom: 16px;
       font-size: 0.85rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
     }
 
     .signals-list {
@@ -261,13 +261,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .signal-card {
       background: rgba(17, 17, 27, 0.4);
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 16px;
 
-      &.signal-long { border-left: 4px solid #a6e3a1; }
-      &.signal-short { border-left: 4px solid #f38ba8; }
-      &.signal-wait { border-left: 4px solid #6c7086; }
+      &.signal-long { border-left: 4px solid var(--success); }
+      &.signal-short { border-left: 4px solid var(--danger); }
+      &.signal-wait { border-left: 4px solid var(--text-tertiary); }
     }
 
     .signal-header {
@@ -286,7 +286,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .signal-symbol {
       font-size: 1.1rem;
       font-weight: 800;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .signal-rec {
@@ -295,14 +295,14 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       padding: 4px 8px;
       border-radius: 4px;
 
-      &.rec-long { background: rgba(166, 227, 161, 0.2); color: #a6e3a1; }
-      &.rec-short { background: rgba(243, 139, 168, 0.2); color: #f38ba8; }
-      &.rec-wait { background: rgba(108, 112, 134, 0.2); color: #6c7086; }
+      &.rec-long { background: rgba(166, 227, 161, 0.2); color: var(--success); }
+      &.rec-short { background: rgba(243, 139, 168, 0.2); color: var(--danger); }
+      &.rec-wait { background: rgba(108, 112, 134, 0.2); color: var(--text-tertiary); }
     }
 
     .signal-confidence {
       font-size: 0.8rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
     }
 
     .signal-details {
@@ -319,12 +319,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .detail-label {
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-weight: 600;
     }
 
     .detail-value {
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-weight: 600;
     }
 
@@ -345,22 +345,22 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .level-label {
       font-size: 0.75rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-weight: 600;
     }
 
     .level-value {
       font-size: 0.85rem;
       font-weight: 700;
-      color: #cdd6f4;
+      color: var(--text-primary);
 
-      &.stop { color: #f38ba8; }
-      &.target { color: #a6e3a1; }
+      &.stop { color: var(--danger); }
+      &.target { color: var(--success); }
     }
 
     .signal-reason {
       font-size: 0.85rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
       margin-bottom: 8px;
       padding: 8px;
       background: rgba(137, 180, 250, 0.1);
@@ -369,7 +369,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .signal-violation {
       font-size: 0.8rem;
-      color: #f38ba8;
+      color: var(--danger);
       margin-bottom: 8px;
       padding: 8px;
       background: rgba(243, 139, 168, 0.1);
@@ -379,13 +379,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .signal-conditions {
       margin-top: 12px;
       padding-top: 12px;
-      border-top: 1px dashed #313244;
+      border-top: 1px dashed var(--border-color);
     }
 
     .conditions-title {
       font-size: 0.7rem;
       font-weight: 700;
-      color: #6c7086;
+      color: var(--text-tertiary);
       text-transform: uppercase;
       margin-bottom: 8px;
     }
@@ -404,12 +404,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .cond-name {
-      color: #a6adc8;
+      color: var(--text-secondary);
     }
 
     .cond-status {
       font-weight: 700;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .ai-explanation {
@@ -423,13 +423,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .ai-title {
       font-size: 0.8rem;
       font-weight: 700;
-      color: #89b4fa;
+      color: var(--accent-primary);
       margin-bottom: 8px;
     }
 
     .ai-summary {
       font-size: 0.85rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
       margin-bottom: 10px;
       padding: 8px;
       background: rgba(0, 0, 0, 0.2);
@@ -445,19 +445,19 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .ai-section-title {
       font-size: 0.7rem;
       font-weight: 700;
-      color: #6c7086;
+      color: var(--text-tertiary);
       text-transform: uppercase;
       margin-bottom: 4px;
     }
 
     .ai-content {
       font-size: 0.8rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
       line-height: 1.4;
 
       &.guidance {
         font-weight: 600;
-        color: #cdd6f4;
+        color: var(--text-primary);
       }
     }
 
@@ -465,7 +465,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       margin: 0;
       padding-left: 16px;
       font-size: 0.75rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
 
       li {
         margin-bottom: 2px;

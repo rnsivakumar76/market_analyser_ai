@@ -116,8 +116,8 @@ interface AlertLog {
     }
 
     .alerts-modal {
-      background: #1e1e2e;
-      border: 1px solid #313244;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
       border-radius: 16px;
       width: 100%;
       max-width: 700px;
@@ -138,11 +138,11 @@ interface AlertLog {
       justify-content: space-between;
       align-items: center;
       padding: 20px 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
     }
 
     .modal-title-area h2 {
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 1.2rem;
       margin: 0;
     }
@@ -152,37 +152,37 @@ interface AlertLog {
       font-weight: 700;
     }
 
-    .alert-status.on { color: #a6e3a1; }
-    .alert-status.off { color: #f38ba8; }
+    .alert-status.on { color: var(--success); }
+    .alert-status.off { color: var(--danger); }
 
     .close-btn {
       background: none;
       border: none;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-size: 1.2rem;
       cursor: pointer;
       padding: 4px 8px;
       border-radius: 4px;
     }
 
-    .close-btn:hover { background: #313244; color: #cdd6f4; }
+    .close-btn:hover { background: var(--border-color); color: var(--text-primary); }
 
     .enable-section {
       padding: 20px 24px;
       text-align: center;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
       background: rgba(243,139,168,0.05);
 
       p {
-        color: #a6adc8;
+        color: var(--text-secondary);
         font-size: 0.88rem;
         margin: 0 0 14px;
       }
     }
 
     .enable-btn {
-      background: linear-gradient(135deg, #cba6f7, #89b4fa);
-      color: #11111b;
+      background: linear-gradient(135deg, var(--accent-secondary), var(--accent-primary));
+      color: var(--bg-primary);
       border: none;
       padding: 10px 24px;
       border-radius: 8px;
@@ -195,7 +195,7 @@ interface AlertLog {
     }
 
     .https-warning {
-      color: #f9e2af;
+      color: var(--warning);
       font-size: 0.82rem;
       line-height: 1.5;
       margin: 0;
@@ -204,7 +204,7 @@ interface AlertLog {
 
     .rules-section, .history-section {
       padding: 16px 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
     }
 
     .section-header {
@@ -214,7 +214,7 @@ interface AlertLog {
       margin-bottom: 12px;
 
       h3 {
-        color: #cdd6f4;
+        color: var(--text-primary);
         font-size: 0.9rem;
         font-weight: 700;
         margin: 0;
@@ -223,15 +223,15 @@ interface AlertLog {
 
     .add-rule-btn, .clear-btn {
       background: transparent;
-      border: 1px dashed #45475a;
-      color: #89b4fa;
+      border: 1px dashed var(--border-subtle);
+      color: var(--accent-primary);
       font-size: 0.75rem;
       font-weight: 700;
       padding: 4px 12px;
       border-radius: 6px;
       cursor: pointer;
 
-      &:hover { border-color: #89b4fa; }
+      &:hover { border-color: var(--accent-primary); }
     }
 
     .rule-row {
@@ -241,7 +241,7 @@ interface AlertLog {
       padding: 8px 12px;
       background: rgba(17,17,27,0.4);
       border-radius: 8px;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       margin-bottom: 8px;
       transition: opacity 0.2s;
 
@@ -263,7 +263,7 @@ interface AlertLog {
       .toggle-slider {
         position: absolute;
         inset: 0;
-        background: #313244;
+        background: var(--border-color);
         border-radius: 20px;
         cursor: pointer;
         transition: background 0.2s;
@@ -274,7 +274,7 @@ interface AlertLog {
           width: 16px;
           height: 16px;
           border-radius: 50%;
-          background: #6c7086;
+          background: var(--text-tertiary);
           left: 2px;
           top: 2px;
           transition: all 0.2s;
@@ -282,10 +282,10 @@ interface AlertLog {
       }
 
       input:checked + .toggle-slider {
-        background: #89b4fa;
+        background: var(--accent-primary);
 
         &::before {
-          background: #11111b;
+          background: var(--bg-primary);
           transform: translateX(16px);
         }
       }
@@ -297,14 +297,14 @@ interface AlertLog {
       align-items: center;
 
       select, .threshold-input {
-        background: #11111b;
-        border: 1px solid #313244;
-        color: #cdd6f4;
+        background: var(--bg-primary);
+        border: 1px solid var(--border-color);
+        color: var(--text-primary);
         padding: 4px 8px;
         border-radius: 4px;
         font-size: 0.78rem;
 
-        &:focus { outline: none; border-color: #89b4fa; }
+        &:focus { outline: none; border-color: var(--accent-primary); }
       }
 
       .threshold-input { width: 60px; }
@@ -313,25 +313,25 @@ interface AlertLog {
     .rule-label {
       flex: 1;
       font-size: 0.72rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-style: italic;
     }
 
     .rule-delete {
       background: none;
       border: none;
-      color: #585b70;
+      color: var(--text-muted);
       cursor: pointer;
       font-size: 0.8rem;
       padding: 2px 6px;
       border-radius: 4px;
 
-      &:hover { background: rgba(243,139,168,0.1); color: #f38ba8; }
+      &:hover { background: rgba(243,139,168,0.1); color: var(--danger); }
     }
 
     .no-rules, .no-alerts {
       text-align: center;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-size: 0.85rem;
       padding: 16px 0;
     }
@@ -351,7 +351,7 @@ interface AlertLog {
       padding: 8px 12px;
       background: rgba(17,17,27,0.3);
       border-radius: 6px;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       cursor: pointer;
       transition: background 0.2s;
 
@@ -374,17 +374,17 @@ interface AlertLog {
     .alert-rule {
       font-size: 0.7rem;
       font-weight: 700;
-      color: #89b4fa;
+      color: var(--accent-primary);
     }
 
     .alert-message {
       font-size: 0.8rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .alert-time {
       font-size: 0.65rem;
-      color: #585b70;
+      color: var(--text-muted);
       white-space: nowrap;
     }
 

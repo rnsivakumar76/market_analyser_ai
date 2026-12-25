@@ -98,66 +98,66 @@
    LIGHT THEME STYLES
    ======================================== */
 
-/* Light Theme Base Colors */
+/* Light Theme Base Colors — Yahoo-Finance-inspired */
 :root.light-theme {
   /* Primary Colors */
   --bg-primary: #ffffff;
-  --bg-secondary: #f8fafc;
-  --bg-tertiary: #f1f5f9;
-  --bg-quaternary: #e2e8f0;
+  --bg-secondary: #f7f9fa;
+  --bg-tertiary: #f0f3f5;
+  --bg-quaternary: #e8edf1;
   
   /* Surface Colors */
   --surface-primary: #ffffff;
-  --surface-secondary: #f8fafc;
-  --surface-tertiary: #f1f5f9;
+  --surface-secondary: #f7f9fa;
+  --surface-tertiary: #f0f3f5;
   --surface-elevated: #ffffff;
   
   /* Text Colors */
-  --text-primary: #1e293b;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --text-quaternary: #94a3b8;
+  --text-primary: #232a31;
+  --text-secondary: #5b636a;
+  --text-tertiary: #828a93;
+  --text-quaternary: #9aa2ab;
   --text-inverse: #ffffff;
   
   /* Border Colors */
-  --border-primary: #e2e8f0;
-  --border-secondary: #cbd5e1;
-  --border-tertiary: #f1f5f9;
-  --border-focus: #3b82f6;
+  --border-primary: #e0e4e9;
+  --border-secondary: #c7cdd4;
+  --border-tertiary: #edf0f3;
+  --border-focus: #6001d2;
   
   /* Accent Colors */
-  --accent-primary: #3b82f6;
-  --accent-primary-hover: #2563eb;
-  --accent-primary-light: #dbeafe;
-  --accent-primary-lighter: #eff6ff;
+  --accent-primary: #6001d2;
+  --accent-primary-hover: #4c01a8;
+  --accent-primary-light: #f3ebfd;
+  --accent-primary-lighter: #faf6fe;
   
-  --accent-secondary: #64748b;
-  --accent-secondary-hover: #475569;
+  --accent-secondary: #0f69ff;
+  --accent-secondary-hover: #0c54cc;
   
   /* Status Colors */
-  --success: #10b981;
-  --success-light: #d1fae5;
-  --success-lighter: #ecfdf5;
+  --success: #00872e;
+  --success-light: #e6f4ea;
+  --success-lighter: #f2faf4;
   
-  --warning: #f59e0b;
-  --warning-light: #fef3c7;
-  --warning-lighter: #fffbeb;
+  --warning: #b45309;
+  --warning-light: #fef3e2;
+  --warning-lighter: #fffaf2;
   
-  --error: #ef4444;
-  --error-light: #fee2e2;
-  --error-lighter: #fef2f2;
+  --error: #d31e25;
+  --error-light: #fdecea;
+  --error-lighter: #fef6f5;
   
-  --info: #06b6d4;
-  --info-light: #cffafe;
-  --info-lighter: #f0fdfa;
+  --info: #0f69ff;
+  --info-light: #e7f0ff;
+  --info-lighter: #f4f8ff;
   
   /* Trading Colors */
-  --bullish: #10b981;
-  --bullish-light: #d1fae5;
-  --bearish: #ef4444;
-  --bearish-light: #fee2e2;
-  --neutral: #f59e0b;
-  --neutral-light: #fef3c7;
+  --bullish: #00872e;
+  --bullish-light: #e6f4ea;
+  --bearish: #d31e25;
+  --bearish-light: #fdecea;
+  --neutral: #b45309;
+  --neutral-light: #fef3e2;
   
   /* Shadow Colors */
   --shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
@@ -167,36 +167,36 @@
   --shadow-xl: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
   
   /* Gradient Colors */
-  --gradient-primary: linear-gradient(135deg, #3b82f6, #1d4ed8);
-  --gradient-success: linear-gradient(135deg, #10b981, #059669);
-  --gradient-error: linear-gradient(135deg, #ef4444, #dc2626);
-  --gradient-warning: linear-gradient(135deg, #f59e0b, #d97706);
+  --gradient-primary: linear-gradient(135deg, #6001d2, #0f69ff);
+  --gradient-success: linear-gradient(135deg, #00872e, #1ac567);
+  --gradient-error: linear-gradient(135deg, #d31e25, #ff4d52);
+  --gradient-warning: linear-gradient(135deg, #f5a623, #b45309);
   
   /* Component Specific */
   --card-bg: #ffffff;
-  --card-border: #e2e8f0;
+  --card-border: #e0e4e9;
   --card-shadow: var(--shadow);
   
   --input-bg: #ffffff;
-  --input-border: #d1d5db;
+  --input-border: #c7cdd4;
   --input-border-focus: var(--accent-primary);
   
   --button-primary-bg: var(--accent-primary);
   --button-primary-text: #ffffff;
   --button-primary-hover: var(--accent-primary-hover);
   
-  --button-secondary-bg: #f1f5f9;
+  --button-secondary-bg: #f0f3f5;
   --button-secondary-text: var(--text-primary);
-  --button-secondary-hover: #e2e8f0;
+  --button-secondary-hover: #e8edf1;
   
   --header-bg: #ffffff;
-  --header-border: #e2e8f0;
+  --header-border: #e0e4e9;
   
-  --sidebar-bg: #f8fafc;
-  --sidebar-border: #e2e8f0;
+  --sidebar-bg: #f7f9fa;
+  --sidebar-border: #e0e4e9;
   
-  --footer-bg: #f8fafc;
-  --footer-border: #e2e8f0;
+  --footer-bg: #f7f9fa;
+  --footer-border: #e0e4e9;
 }
 
 /* ========================================

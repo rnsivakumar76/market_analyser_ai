@@ -69,13 +69,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .settings-modal {
-      background: #1e1e2e;
+      background: var(--card-bg);
       width: 100%;
       max-width: 640px;
       margin: 0 auto;
       border-radius: 12px;
       padding: 24px;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
     }
 
@@ -84,28 +84,28 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       justify-content: space-between;
       align-items: center;
       margin-bottom: 24px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
       padding-bottom: 12px;
     }
 
     .settings-header h2 {
       margin: 0;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .close-btn {
       background: none;
       border: none;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-size: 2rem;
       cursor: pointer;
       line-height: 1;
     }
 
-    .close-btn:hover { color: #f38ba8; }
+    .close-btn:hover { color: var(--danger); }
 
     h3 {
-      color: #cba6f7;
+      color: var(--accent-secondary);
       font-size: 1rem;
       margin-bottom: 12px;
     }
@@ -118,21 +118,21 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     input {
-      background: #181825;
-      border: 1px solid #313244;
+      background: var(--bg-secondary);
+      border: 1px solid var(--border-color);
       border-radius: 6px;
       padding: 8px 12px;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     input:focus {
       outline: none;
-      border-color: #cba6f7;
+      border-color: var(--accent-secondary);
     }
 
     .add-btn {
-      background: #cba6f7;
-      color: #1e1e2e;
+      background: var(--accent-secondary);
+      color: var(--card-bg);
       border: none;
       border-radius: 6px;
       padding: 8px 16px;
@@ -146,7 +146,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .error-text {
-      color: #f38ba8;
+      color: var(--danger);
       font-size: 0.85rem;
       margin-top: -8px;
       margin-bottom: 16px;
@@ -155,9 +155,9 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .instruments-list {
       max-height: 300px;
       overflow-y: auto;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       border-radius: 6px;
-      background: #181825;
+      background: var(--bg-secondary);
     }
 
     .instrument-item {
@@ -165,7 +165,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       justify-content: space-between;
       align-items: center;
       padding: 12px;
-      border-bottom: 1px solid #313244;
+      border-bottom: 1px solid var(--border-color);
     }
 
     .instrument-item:last-child { border-bottom: none; }
@@ -177,18 +177,18 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .inst-symbol {
       font-weight: 700;
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 1rem;
     }
 
     .inst-name {
       font-size: 0.8rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .delete-btn {
       background: rgba(243, 139, 168, 0.1);
-      color: #f38ba8;
+      color: var(--danger);
       border: 1px solid rgba(243, 139, 168, 0.2);
       border-radius: 4px;
       width: 32px;
@@ -201,8 +201,8 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .delete-btn:hover {
-      background: #f38ba8;
-      color: #1e1e2e;
+      background: var(--danger);
+      color: var(--card-bg);
     }
 
     .delete-btn:disabled {
@@ -212,7 +212,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .loader {
       text-align: center;
-      color: #6c7086;
+      color: var(--text-tertiary);
       padding: 20px;
     }
   `]

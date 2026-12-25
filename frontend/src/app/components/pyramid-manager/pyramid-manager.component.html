@@ -98,7 +98,7 @@
           </div>
           <div class="price-row" *ngIf="opp.price_offset !== 0">
             <span class="label">US Reference:</span>
-            <span class="value" style="color: #64748b">${{ formatPrice(opp.original_price) }}</span>
+            <span class="value" style="color: var(--text-tertiary)">${{ formatPrice(opp.original_price) }}</span>
           </div>
           <div class="price-row" *ngIf="opp.price_offset !== 0">
             <span class="label">Price Offset:</span>

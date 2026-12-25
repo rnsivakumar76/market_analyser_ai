@@ -357,7 +357,7 @@ export class PyramidManagerComponent implements OnInit {
   }
   
   getPnlColor(): string {
-    if (!this.selectedPosition) return '#64748b';
+    if (!this.selectedPosition) return 'var(--text-tertiary)';
     return this.selectedPosition.unrealized_pnl >= 0 ? '#10b981' : '#ef4444';
   }
   
@@ -383,7 +383,7 @@ export class PyramidManagerComponent implements OnInit {
       case 'LOW': return '#10b981';
       case 'MODERATE': return '#f59e0b';
       case 'HIGH': return '#ef4444';
-      default: return '#64748b';
+      default: return 'var(--text-tertiary)';
     }
   }
   
@@ -398,7 +398,7 @@ export class PyramidManagerComponent implements OnInit {
       case 'MOVE_STOP': return '#3b82f6';
       case 'PARTIAL_EXIT': return '#f59e0b';
       case 'CLOSE_ALL': return '#ef4444';
-      default: return '#64748b';
+      default: return 'var(--text-tertiary)';
     }
   }
   

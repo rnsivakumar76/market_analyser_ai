@@ -70,7 +70,7 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
   `,
   styles: [`
     .orb-panel {
-      background: var(--sidebar-bg, #11111b);
+      background: var(--sidebar-bg, var(--bg-primary));
       padding: 12px 14px 10px;
     }
 
@@ -85,11 +85,11 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       font-size: 0.65rem;
       font-weight: 900;
       letter-spacing: 1.5px;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
     .orb-subtitle {
       font-size: 0.5rem;
-      color: #45475a;
+      color: var(--border-subtle);
       font-weight: 600;
     }
 
@@ -99,8 +99,8 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       padding: 20px 10px;
     }
     .orb-empty-icon { font-size: 1.5rem; display: block; margin-bottom: 8px; }
-    .orb-empty p { font-size: 0.7rem; color: #585b70; line-height: 1.4; margin: 0; }
-    .orb-empty strong { color: #89b4fa; }
+    .orb-empty p { font-size: 0.7rem; color: var(--text-muted); line-height: 1.4; margin: 0; }
+    .orb-empty strong { color: var(--accent-primary); }
 
     /* Card grid — 1 column, matching heatmap aesthetic */
     .orb-grid {
@@ -121,7 +121,7 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
     }
     .orb-card:hover { filter: brightness(1.1); }
     .orb-top-row { display: flex; align-items: center; justify-content: space-between; }
-    .orb-battle-text { font-size: 0.65rem; color: #a6adc8; line-height: 1.5; margin: 0; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.05); }
+    .orb-battle-text { font-size: 0.65rem; color: var(--text-secondary); line-height: 1.5; margin: 0; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.05); }
 
     /* Heatmap-matched gradient backgrounds */
     .orb-card.card-bull {
@@ -153,12 +153,12 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
     .orb-sym {
       font-size: 0.95rem;
       font-weight: 900;
-      color: #cdd6f4;
+      color: var(--text-primary);
       letter-spacing: 0.5px;
     }
     .orb-price {
       font-size: 0.6rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-weight: 600;
     }
 
@@ -177,29 +177,29 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       border-radius: 4px;
     }
     .status-bull {
-      color: #a6e3a1;
+      color: var(--success);
       background: rgba(166,227,161,0.12);
       border: 1px solid rgba(166,227,161,0.3);
     }
     .status-bear {
-      color: #f38ba8;
+      color: var(--danger);
       background: rgba(243,139,168,0.12);
       border: 1px solid rgba(243,139,168,0.3);
     }
     .status-wait {
-      color: #f9e2af;
+      color: var(--warning);
       background: rgba(249,226,175,0.08);
       border: 1px solid rgba(249,226,175,0.2);
     }
     .orb-rvol {
       font-size: 0.5rem;
       font-weight: 700;
-      color: #45475a;
+      color: var(--border-subtle);
       letter-spacing: 0.5px;
     }
-    .orb-rvol.rvol-hot { color: #fab387; }
-    .orb-age { font-size: 0.45rem; font-weight: 700; color: #45475a; letter-spacing: 0.3px; }
-    .orb-age--stale { color: #f38ba8; }
+    .orb-rvol.rvol-hot { color: var(--warning); }
+    .orb-age { font-size: 0.45rem; font-weight: 700; color: var(--border-subtle); letter-spacing: 0.3px; }
+    .orb-age--stale { color: var(--danger); }
 
     /* Footer */
     .orb-footer {
@@ -225,9 +225,9 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       font-weight: 700;
       letter-spacing: 0.5px;
     }
-    .bull-text { color: #a6e3a1; }
-    .bear-text { color: #f38ba8; }
-    .intent-text { color: #fab387; }
+    .bull-text { color: var(--success); }
+    .bear-text { color: var(--danger); }
+    .intent-text { color: var(--warning); }
   `]
 })
 export class OrbDashboardComponent {

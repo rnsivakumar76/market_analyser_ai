@@ -25,11 +25,9 @@ export class ThemeService {
       this.currentTheme.set(savedTheme);
       console.log('ThemeService: Using saved theme:', savedTheme);
     } else {
-      // Check system preference
-      const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      const systemTheme = prefersDark ? 'dark' : 'light';
-      this.currentTheme.set(systemTheme);
-      console.log('ThemeService: Using system theme:', systemTheme, 'prefersDark:', prefersDark);
+      // Default to the light theme for new users
+      this.currentTheme.set('light');
+      console.log('ThemeService: No saved theme — defaulting to light');
     }
     
     this.applyTheme(this.currentTheme());

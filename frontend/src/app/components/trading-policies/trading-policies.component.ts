@@ -156,12 +156,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .policies-header h2 {
       margin: 0;
       font-size: 1.2rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .add-policy-btn {
-      background: #89b4fa;
-      color: #11111b;
+      background: var(--accent-primary);
+      color: var(--bg-primary);
       border: none;
       padding: 8px 16px;
       border-radius: 6px;
@@ -174,7 +174,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .policy-form {
       background: rgba(17, 17, 27, 0.4);
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 20px;
       margin-bottom: 20px;
@@ -183,7 +183,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .policy-form h3 {
       margin: 0 0 16px 0;
       font-size: 1rem;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .form-row {
@@ -205,20 +205,20 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .form-group label {
       font-size: 0.7rem;
       font-weight: 700;
-      color: #6c7086;
+      color: var(--text-tertiary);
       text-transform: uppercase;
     }
 
     .form-group input,
     .form-group select {
-      background: #11111b;
-      border: 1px solid #313244;
-      color: #cdd6f4;
+      background: var(--bg-primary);
+      border: 1px solid var(--border-color);
+      color: var(--text-primary);
       padding: 8px 10px;
       border-radius: 6px;
       font-size: 0.85rem;
 
-      &:focus { outline: none; border-color: #89b4fa; }
+      &:focus { outline: none; border-color: var(--accent-primary); }
     }
 
     .form-actions {
@@ -230,18 +230,18 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .cancel-btn {
       background: transparent;
-      border: 1px solid #313244;
-      color: #6c7086;
+      border: 1px solid var(--border-color);
+      color: var(--text-tertiary);
       padding: 8px 16px;
       border-radius: 6px;
       cursor: pointer;
 
-      &:hover { border-color: #89b4fa; color: #cdd6f4; }
+      &:hover { border-color: var(--accent-primary); color: var(--text-primary); }
     }
 
     .submit-btn {
-      background: #89b4fa;
-      color: #11111b;
+      background: var(--accent-primary);
+      color: var(--bg-primary);
       border: none;
       padding: 8px 16px;
       border-radius: 6px;
@@ -256,7 +256,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .empty-state {
       text-align: center;
       padding: 40px 20px;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .empty-icon {
@@ -273,7 +273,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
     .policy-card {
       background: rgba(17, 17, 27, 0.4);
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 16px;
 
@@ -299,12 +299,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .policy-symbol {
       font-size: 1.1rem;
       font-weight: 800;
-      color: #89b4fa;
+      color: var(--accent-primary);
     }
 
     .policy-name {
       font-size: 0.9rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
     }
 
     .policy-actions {
@@ -338,26 +338,26 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .detail-label {
-      color: #6c7086;
+      color: var(--text-tertiary);
       font-weight: 600;
     }
 
     .detail-value {
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-weight: 600;
 
-      &.direction-long { color: #a6e3a1; }
-      &.direction-short { color: #f38ba8; }
-      &.direction-both { color: #89b4fa; }
-      &.direction-off { color: #6c7086; }
+      &.direction-long { color: var(--success); }
+      &.direction-short { color: var(--danger); }
+      &.direction-both { color: var(--accent-primary); }
+      &.direction-off { color: var(--text-tertiary); }
     }
 
     .policy-notes {
       margin-top: 12px;
       padding-top: 12px;
-      border-top: 1px dashed #313244;
+      border-top: 1px dashed var(--border-color);
       font-size: 0.75rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
       font-style: italic;
     }
 

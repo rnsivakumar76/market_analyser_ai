@@ -87,7 +87,7 @@ import { environment } from '../../../environments/environment';
     }
 
     p {
-      color: #94a3b8;
+      color: var(--text-secondary);
       margin-bottom: 2.5rem;
       line-height: 1.6;
     }
@@ -100,7 +100,7 @@ import { environment } from '../../../environments/environment';
       width: 100%;
       padding: 0.8rem;
       background: white;
-      color: #1e293b;
+      color: var(--border-color);
       border: none;
       border-radius: 12px;
       font-size: 1rem;
@@ -169,7 +169,7 @@ import { environment } from '../../../environments/environment';
       align-items: center;
       text-align: center;
       margin: 1.5rem 0;
-      color: #64748b;
+      color: var(--text-tertiary);
       
       &::before, &::after {
         content: '';
@@ -193,7 +193,7 @@ import { environment } from '../../../environments/environment';
     .footer-note {
       margin-top: 2rem;
       font-size: 0.75rem;
-      color: #64748b;
+      color: var(--text-tertiary);
       
       a {
         color: #007bff;

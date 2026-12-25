@@ -43,8 +43,8 @@ import { WeeklyPerformance } from '../../services/market-analyzer.service';
   `,
     styles: [`
     .performance-card {
-      background: #1e1e2e;
-      border: 1px solid #313244;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 20px;
       margin-bottom: 24px;
@@ -59,11 +59,11 @@ import { WeeklyPerformance } from '../../services/market-analyzer.service';
       top: 0;
       bottom: 0;
       width: 4px;
-      background: #f38ba8;
+      background: var(--danger);
     }
 
     .performance-card.positive::before {
-      background: #a6e3a1;
+      background: var(--success);
     }
 
     .banner-content {
@@ -96,11 +96,11 @@ import { WeeklyPerformance } from '../../services/market-analyzer.service';
     .main-stat .value {
       font-size: 2.2rem;
       font-weight: 800;
-      color: #f38ba8;
+      color: var(--danger);
     }
 
     .positive .main-stat .value {
-      color: #a6e3a1;
+      color: var(--success);
     }
 
     .stats-grid {
@@ -125,23 +125,23 @@ import { WeeklyPerformance } from '../../services/market-analyzer.service';
 
     .s-label {
       font-size: 0.7rem;
-      color: #6c7086;
+      color: var(--text-tertiary);
     }
 
     .s-value {
       font-weight: 700;
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 1.1rem;
     }
 
-    .s-value.good { color: #a6e3a1; }
-    .s-value.bad { color: #f38ba8; }
+    .s-value.good { color: var(--success); }
+    .s-value.bad { color: var(--danger); }
 
     .description {
       font-size: 0.9rem;
-      color: #a6adc8;
+      color: var(--text-secondary);
       font-style: italic;
-      border-left: 2px solid #45475a;
+      border-left: 2px solid var(--border-subtle);
       padding-left: 12px;
       max-width: 300px;
     }

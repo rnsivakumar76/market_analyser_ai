@@ -215,9 +215,9 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     }
 
     .sort-select {
-      background: var(--bg-secondary, #1e293b);
-      color: var(--text-primary, #e2e8f0);
-      border: 1px solid var(--border-color, #334155);
+      background: var(--bg-secondary, var(--border-color));
+      color: var(--text-primary, var(--text-primary));
+      border: 1px solid var(--border-color, var(--text-muted));
       border-radius: 6px;
       padding: 4px 8px;
       font-size: 0.70rem;
@@ -226,9 +226,9 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     }
 
     .sort-direction-btn {
-      background: var(--bg-secondary, #1e293b);
-      color: var(--text-primary, #e2e8f0);
-      border: 1px solid var(--border-color, #334155);
+      background: var(--bg-secondary, var(--border-color));
+      color: var(--text-primary, var(--text-primary));
+      border: 1px solid var(--border-color, var(--text-muted));
       border-radius: 6px;
       padding: 4px 8px;
       font-size: 0.80rem;
@@ -238,7 +238,7 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     }
 
     .sort-direction-btn:hover {
-      background: var(--bg-tertiary, #334155);
+      background: var(--bg-tertiary, var(--text-muted));
     }
 
     .heatmap-legend {
@@ -252,9 +252,9 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
       font-weight: 700;
     }
 
-    .legend-item.bullish { color: #86efac; }
-    .legend-item.bearish { color: #f87171; }
-    .legend-item.neutral { color: #fcd34d; }
+    .legend-item.bullish { color: var(--success); }
+    .legend-item.bearish { color: var(--danger); }
+    .legend-item.neutral { color: var(--warning); }
 
     .heatmap-grid {
       display: grid;
@@ -383,7 +383,7 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
       left: 6px;
       font-size: 0.82rem;
       font-weight: 800;
-      color: #86efac;
+      color: var(--success);
       background: rgba(166, 227, 161, 0.15);
       border-radius: 50%;
       width: 14px;
@@ -438,43 +438,43 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     /* LIVE SIGNALS FEED */
     .signals-section { margin-top: 16px; border-top: 1px solid #2c3d58; padding-top: 12px; }
     .signals-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .signals-title { font-size: 0.72rem; font-weight: 900; letter-spacing: 1.2px; color: #60a5fa; }
+    .signals-title { font-size: 0.72rem; font-weight: 900; letter-spacing: 1.2px; color: var(--accent-primary); }
     .signals-count { font-size: 0.72rem; color: #6b8299; background: rgba(96,165,250,0.12); padding: 1px 7px; border-radius: 8px; }
     .signal-row { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 6px; margin-bottom: 4px; border-left: 3px solid transparent; transition: opacity 0.2s; }
-    .sig-long  { border-left-color: #86efac; background: rgba(134,239,172,0.05); }
-    .sig-short { border-left-color: #f87171; background: rgba(248,113,113,0.05); }
+    .sig-long  { border-left-color: var(--success); background: rgba(134,239,172,0.05); }
+    .sig-short { border-left-color: var(--danger); background: rgba(248,113,113,0.05); }
     .sig-expired { opacity: 0.4; }
     .sig-left { display: flex; align-items: center; gap: 6px; width: 54px; flex-shrink: 0; }
     .sig-dir { font-size: 1.1rem; font-weight: 900; }
-    .sig-long  .sig-dir { color: #86efac; }
-    .sig-short .sig-dir { color: #f87171; }
+    .sig-long  .sig-dir { color: var(--success); }
+    .sig-short .sig-dir { color: var(--danger); }
     .sig-meta { display: flex; flex-direction: column; }
     .sig-sym { font-size: 0.80rem; font-weight: 900; color: #e8f0fa; }
     .sig-tf  { font-size: 0.68rem; color: #6b8299; font-weight: 700; }
     .sig-center { flex: 1; display: flex; flex-direction: column; gap: 2px; }
     .sig-trigger-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
-    .sig-trigger { font-size: 0.68rem; color: #60a5fa; font-weight: 700; letter-spacing: 0.5px; }
+    .sig-trigger { font-size: 0.68rem; color: var(--accent-primary); font-weight: 700; letter-spacing: 0.5px; }
     .sig-badge { font-size: 0.60rem; font-weight: 800; padding: 0px 4px; border-radius: 6px; white-space: nowrap; }
-    .badge-div  { background: rgba(134,239,172,0.15); color: #86efac; border: 1px solid rgba(134,239,172,0.3); }
-    .badge-pin  { background: rgba(96,165,250,0.15);  color: #60a5fa; border: 1px solid rgba(96,165,250,0.3); }
-    .badge-warn { background: rgba(253,211,77,0.15);  color: #fcd34d; border: 1px solid rgba(253,211,77,0.3); }
+    .badge-div  { background: rgba(134,239,172,0.15); color: var(--success); border: 1px solid rgba(134,239,172,0.3); }
+    .badge-pin  { background: rgba(96,165,250,0.15);  color: var(--accent-primary); border: 1px solid rgba(96,165,250,0.3); }
+    .badge-warn { background: rgba(253,211,77,0.15);  color: var(--warning); border: 1px solid rgba(253,211,77,0.3); }
     .sig-levels { display: flex; gap: 8px; flex-wrap: wrap; }
     .sig-entry, .sig-sl, .sig-tp { font-size: 0.70rem; font-weight: 700; }
     .sig-entry { color: #9fb3cc; }
-    .sig-sl { color: #f87171; }
-    .sig-tp { color: #86efac; }
+    .sig-sl { color: var(--danger); }
+    .sig-tp { color: var(--success); }
     .sig-right { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; width: 52px; flex-shrink: 0; }
     .sig-conf { font-size: 0.74rem; font-weight: 900; padding: 1px 6px; border-radius: 8px; }
-    .conf-high   { background: rgba(134,239,172,0.18); color: #86efac; }
-    .conf-medium { background: rgba(253,211,77,0.18);  color: #fcd34d; }
+    .conf-high   { background: rgba(134,239,172,0.18); color: var(--success); }
+    .conf-medium { background: rgba(253,211,77,0.18);  color: var(--warning); }
     .conf-low    { background: rgba(78,100,128,0.18);  color: #6b8299; }
     .sig-status  { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.5px; color: #4e6480; }
-    .status-active   { color: #60a5fa; }
-    .status-hit_tp1, .status-hit_tp2 { color: #86efac; }
-    .status-hit_sl   { color: #f87171; }
+    .status-active   { color: var(--accent-primary); }
+    .status-hit_tp1, .status-hit_tp2 { color: var(--success); }
+    .status-hit_sl   { color: var(--danger); }
     .status-expired  { color: #4e6480; }
     .signals-empty { font-size: 0.76rem; color: #4e6480; text-align: center; padding: 12px 0; }
-    .se-title { font-weight: 800; color: #94a3b8; margin-bottom: 4px; }
+    .se-title { font-weight: 800; color: var(--text-secondary); margin-bottom: 4px; }
     .se-sub { font-size: 0.70rem; color: #4e6480; margin-bottom: 8px; }
     .se-diag-list { display: flex; flex-direction: column; gap: 4px; text-align: left; }
     .se-diag { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 5px 8px; background: rgba(255,255,255,0.02); border-radius: 4px; border: 1px solid rgba(255,255,255,0.04); }
@@ -483,7 +483,7 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     .se-reason { font-size: 0.66rem; color: #4e6480; flex-basis: 100%; }
 
     /* Scan now button */
-    .scan-btn { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.5px; color: #60a5fa; background: rgba(96,165,250,0.12); border: 1px solid rgba(96,165,250,0.3); border-radius: 6px; padding: 3px 10px; cursor: pointer; transition: background 0.2s; }
+    .scan-btn { font-size: 0.66rem; font-weight: 800; letter-spacing: 0.5px; color: var(--accent-primary); background: rgba(96,165,250,0.12); border: 1px solid rgba(96,165,250,0.3); border-radius: 6px; padding: 3px 10px; cursor: pointer; transition: background 0.2s; }
     .scan-btn:hover:not(:disabled) { background: rgba(96,165,250,0.22); }
     .scan-btn:disabled { opacity: 0.5; cursor: default; }
 
@@ -493,9 +493,9 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     .sig-stat:last-child { border-right: none; }
     .sst-val { font-size: 0.82rem; font-weight: 900; color: #e8f0fa; line-height: 1; }
     .sst-label { font-size: 0.58rem; font-weight: 700; color: #4e6480; letter-spacing: 0.6px; margin-top: 2px; }
-    .active-c { color: #60a5fa; }
-    .tp-c { color: #86efac; }
-    .sl-c { color: #f87171; }
+    .active-c { color: var(--accent-primary); }
+    .tp-c { color: var(--success); }
+    .sl-c { color: var(--danger); }
   `]
 })
 export class WatchlistHeatmapComponent {

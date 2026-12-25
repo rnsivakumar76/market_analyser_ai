@@ -63,8 +63,8 @@ import {
   `,
     styles: [`
     .copilot-panel {
-      background: #1e1e2e;
-      border: 1px solid #313244;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
       border-radius: 10px;
       padding: 12px;
     }
@@ -73,7 +73,7 @@ import {
       font-size: 0.66rem;
       letter-spacing: 1.1px;
       font-weight: 800;
-      color: #89b4fa;
+      color: var(--accent-primary);
       margin-bottom: 6px;
       text-transform: uppercase;
     }
@@ -97,7 +97,7 @@ import {
       border-radius: 6px;
       border: 1px solid rgba(249, 226, 175, 0.35);
       background: rgba(249, 226, 175, 0.08);
-      color: #f9e2af;
+      color: var(--warning);
       font-size: 0.65rem;
       line-height: 1.35;
     }
@@ -105,7 +105,7 @@ import {
     .quick-btn {
       border: 1px solid rgba(203, 166, 247, 0.35);
       background: rgba(30, 30, 46, 0.7);
-      color: #cdd6f4;
+      color: var(--text-primary);
       font-size: 0.66rem;
       padding: 4px 8px;
       border-radius: 7px;
@@ -139,13 +139,13 @@ import {
     .chat-msg.user {
       background: rgba(137, 180, 250, 0.12);
       border: 1px solid rgba(137, 180, 250, 0.35);
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .chat-msg.assistant {
       background: rgba(166, 227, 161, 0.08);
       border: 1px solid rgba(166, 227, 161, 0.25);
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .chat-role {
@@ -173,7 +173,7 @@ import {
       border-radius: 8px;
       border: 1px solid rgba(137, 180, 250, 0.3);
       background: rgba(17, 17, 27, 0.8);
-      color: #cdd6f4;
+      color: var(--text-primary);
       padding: 8px;
       font-size: 0.73rem;
     }
@@ -184,8 +184,8 @@ import {
       padding: 9px 12px;
       font-size: 0.7rem;
       font-weight: 700;
-      color: #11111b;
-      background: linear-gradient(135deg, #89b4fa, #cba6f7);
+      color: var(--bg-primary);
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
       cursor: pointer;
       min-width: 62px;
     }
@@ -197,7 +197,7 @@ import {
 
     .chat-error {
       margin-top: 8px;
-      color: #f38ba8;
+      color: var(--danger);
       font-size: 0.67rem;
     }
 

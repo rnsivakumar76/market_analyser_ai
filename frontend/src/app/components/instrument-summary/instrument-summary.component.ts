@@ -54,7 +54,7 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       font-size: 0.65rem;
       font-weight: 800;
       background: rgba(250, 179, 135, 0.15);
-      color: #fab387;
+      color: var(--warning);
       padding: 2px 6px;
       border-radius: 4px;
       margin-top: 4px;
@@ -64,10 +64,10 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       border: 1px solid rgba(250, 179, 135, 0.3);
     }
     .summary-card {
-      background: #1e1e2e;
+      background: var(--card-bg);
       border-radius: 8px;
       padding: 12px;
-      border: 1px solid #313244;
+      border: 1px solid var(--border-color);
       cursor: pointer;
       transition: all 0.2s ease;
       position: relative;
@@ -78,13 +78,13 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
 
     .summary-card:hover {
       background: #2a2a3d;
-      border-color: #45475a;
+      border-color: var(--border-subtle);
       transform: translateY(-2px);
     }
 
-    .summary-card.bullish { border-left: 3px solid #a6e3a1; }
-    .summary-card.bearish { border-left: 3px solid #f38ba8; }
-    .summary-card.neutral { border-left: 3px solid #f9e2af; }
+    .summary-card.bullish { border-left: 3px solid var(--success); }
+    .summary-card.bearish { border-left: 3px solid var(--danger); }
+    .summary-card.neutral { border-left: 3px solid var(--warning); }
 
     .summary-header {
       display: flex;
@@ -100,12 +100,12 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
     .symbol {
       font-size: 1.1rem;
       font-weight: 700;
-      color: #cdd6f4;
+      color: var(--text-primary);
     }
 
     .price {
       font-size: 0.85rem;
-      color: #bac2de;
+      color: var(--text-secondary);
     }
 
     .signal-info {
@@ -122,18 +122,18 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       border-radius: 4px;
     }
 
-    .signal-badge.bullish { background: rgba(166, 227, 161, 0.1); color: #a6e3a1; }
-    .signal-badge.bearish { background: rgba(243, 139, 168, 0.1); color: #f38ba8; }
-    .signal-badge.neutral { background: rgba(249, 226, 175, 0.1); color: #f9e2af; }
+    .signal-badge.bullish { background: rgba(166, 227, 161, 0.1); color: var(--success); }
+    .signal-badge.bearish { background: rgba(243, 139, 168, 0.1); color: var(--danger); }
+    .signal-badge.neutral { background: rgba(249, 226, 175, 0.1); color: var(--warning); }
 
     .score {
       font-size: 0.85rem;
       font-weight: 700;
     }
 
-    .score.positive { color: #a6e3a1; }
-    .score.negative { color: #f38ba8; }
-    .score.neutral { color: #f9e2af; }
+    .score.positive { color: var(--success); }
+    .score.negative { color: var(--danger); }
+    .score.neutral { color: var(--warning); }
 
     .summary-body {
       display: flex;
@@ -150,28 +150,28 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       opacity: 0.8;
     }
 
-    .phase-badge.markup { background: rgba(166, 227, 161, 0.2); color: #a6e3a1; }
-    .phase-badge.markdown { background: rgba(243, 139, 168, 0.2); color: #f38ba8; }
-    .phase-badge.accumulation { background: rgba(203, 166, 247, 0.2); color: #cba6f7; }
-    .phase-badge.distribution { background: rgba(250, 179, 135, 0.2); color: #fab387; }
-    .phase-badge.liquidation { background: #f38ba8; color: #11111b; }
-    .phase-badge.consolidation { background: rgba(137, 180, 250, 0.2); color: #89b4fa; }
+    .phase-badge.markup { background: rgba(166, 227, 161, 0.2); color: var(--success); }
+    .phase-badge.markdown { background: rgba(243, 139, 168, 0.2); color: var(--danger); }
+    .phase-badge.accumulation { background: rgba(203, 166, 247, 0.2); color: var(--accent-secondary); }
+    .phase-badge.distribution { background: rgba(250, 179, 135, 0.2); color: var(--warning); }
+    .phase-badge.liquidation { background: var(--danger); color: var(--bg-primary); }
+    .phase-badge.consolidation { background: rgba(137, 180, 250, 0.2); color: var(--accent-primary); }
 
     .change {
       font-size: 0.75rem;
       font-weight: 600;
     }
 
-    .change.positive { color: #a6e3a1; }
-    .change.negative { color: #f38ba8; }
-    .change.neutral { color: #f9e2af; }
+    .change.positive { color: var(--success); }
+    .change.negative { color: var(--danger); }
+    .change.neutral { color: var(--warning); }
 
     .worthy-indicator {
       position: absolute;
       top: -5px;
       right: -5px;
-      background: #a6e3a1;
-      color: #11111b;
+      background: var(--success);
+      color: var(--bg-primary);
       width: 16px;
       height: 16px;
       border-radius: 50%;
@@ -193,8 +193,8 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
     }
 
     .summary-sentiment .dot { font-size: 0.8rem; }
-    .summary-sentiment.bullish { color: #a6e3a1; }
-    .summary-sentiment.bearish { color: #f38ba8; }
+    .summary-sentiment.bullish { color: var(--success); }
+    .summary-sentiment.bearish { color: var(--danger); }
   `]
 })
 export class InstrumentSummaryComponent {
