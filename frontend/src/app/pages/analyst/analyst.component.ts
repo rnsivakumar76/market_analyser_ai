@@ -1,6 +1,7 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MarketAnalyzerService, WeeklyReport } from '../../services/market-analyzer.service';
+import { MarkdownPipe } from '../../pipes/markdown.pipe';
 
 /**
  * AI Analyst — weekly LLM-generated market intelligence report
@@ -11,7 +12,7 @@ import { MarketAnalyzerService, WeeklyReport } from '../../services/market-analy
 @Component({
   selector: 'app-analyst-page',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, MarkdownPipe],
   template: `
   <div class="analyst-page">
     <div class="an-header">
@@ -39,7 +40,7 @@ import { MarketAnalyzerService, WeeklyReport } from '../../services/market-analy
         </span>
         <span class="an-chip">{{ r.generated_at | date:'medium' }}</span>
       </div>
-      <article class="an-report">{{ r.markdown }}</article>
+      <article class="an-report" [innerHTML]="r.markdown | markdown"></article>
     } @else {
       <div class="an-empty">
         No weekly report yet. Reports are generated every Monday, or click
@@ -63,9 +64,20 @@ import { MarketAnalyzerService, WeeklyReport } from '../../services/market-analy
     .an-report {
       background: var(--bg-secondary); border: 1px solid var(--border-color);
       border-radius: 12px; padding: 24px; font-size: 0.85rem; line-height: 1.7;
-      color: var(--text-primary); white-space: pre-wrap; word-wrap: break-word;
-      font-family: inherit;
+      color: var(--text-primary); word-wrap: break-word;
     }
+    .an-report h1 { font-size: 1.25rem; margin: 0 0 12px; }
+    .an-report h2 { font-size: 1.05rem; margin: 20px 0 8px; }
+    .an-report h3 { font-size: 0.95rem; margin: 16px 0 6px; }
+    .an-report p { margin: 8px 0; }
+    .an-report ul, .an-report ol { margin: 8px 0; padding-left: 22px; }
+    .an-report li { margin: 4px 0; }
+    .an-report table { border-collapse: collapse; margin: 12px 0; width: 100%; font-size: 0.78rem; }
+    .an-report th, .an-report td { border: 1px solid var(--border-color); padding: 6px 10px; text-align: left; }
+    .an-report th { background: var(--bg-tertiary); }
+    .an-report code { background: var(--bg-tertiary); padding: 1px 5px; border-radius: 4px; font-size: 0.8em; }
+    .an-report strong { color: var(--text-primary); }
+    .an-report hr { border: none; border-top: 1px solid var(--border-color); margin: 16px 0; }
   `]
 })
 export class AnalystPageComponent implements OnInit {

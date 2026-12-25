@@ -1,5 +1,6 @@
 import { Component, inject, computed, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
 import { MarketDataStore } from '../../services/market-data.store';
 import { MarketAnalyzerService, ChallengerDefinition } from '../../services/market-analyzer.service';
 
@@ -19,7 +20,7 @@ interface RegimeGroup {
 @Component({
   selector: 'app-ai-intelligence-page',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, FormsModule],
   template: `
   <div class="ai-page">
     <div class="ai-header">
@@ -46,6 +47,75 @@ interface RegimeGroup {
             <span class="rc-count">{{ g.count }}</span>
             <span class="rc-label">{{ g.label }}</span>
           </div>
+        }
+      </div>
+
+      <!-- AI Lab: challenger + optimiser management -->
+      <div class="lab-block">
+        <button class="lab-toggle" (click)="showLab.set(!showLab())">
+          {{ showLab() ? '▾' : '▸' }} AI Lab — challengers &amp; optimiser
+        </button>
+        @if (showLab()) {
+        <div class="lab-panel">
+          <div class="lab-col">
+            <h4>Challengers</h4>
+            @for (c of challengers(); track c.challenger_id) {
+              <div class="lab-ch">
+                <div class="lab-ch-info">
+                  <strong>{{ c.name }}</strong>
+                  <span class="lab-ch-status" [class]="'chl-' + c.status.toLowerCase()">{{ c.status }}</span>
+                  <code class="lab-ch-ov">{{ c.overrides | json }}</code>
+                </div>
+                <div class="lab-ch-actions">
+                  @if (c.status === 'SHADOW') {
+                    <button (click)="setChallengerStatus(c.challenger_id, 'PROMOTED')">Promote</button>
+                    <button (click)="setChallengerStatus(c.challenger_id, 'RETIRED')">Retire</button>
+                  }
+                  @if (c.status === 'RETIRED') {
+                    <button (click)="setChallengerStatus(c.challenger_id, 'SHADOW')">Restore</button>
+                  }
+                </div>
+              </div>
+            } @empty {
+              <p class="lab-empty">No challengers yet.</p>
+            }
+            <div class="lab-form">
+              <input [(ngModel)]="newChallengerName" placeholder="Challenger name" />
+              <input [(ngModel)]="newChallengerOverrides" placeholder='Overrides JSON e.g. {"conviction_threshold":60}' />
+              <button (click)="createChallenger()" [disabled]="!newChallengerName">Add challenger</button>
+            </div>
+          </div>
+
+          <div class="lab-col">
+            <h4>Parameter optimiser</h4>
+            <div class="lab-form">
+              <input [(ngModel)]="optSymbol" placeholder="Symbol e.g. XAUUSD" />
+              <input type="number" [(ngModel)]="optTrials" min="4" max="40" style="width:70px" title="Trials" />
+              <label class="lab-check"><input type="checkbox" [(ngModel)]="optCreateChallenger" /> auto-challenger</label>
+              <button (click)="runOptimization()" [disabled]="optRunning() || !optSymbol">
+                {{ optRunning() ? 'Running…' : 'Run' }}
+              </button>
+            </div>
+            @if (optResult(); as r) {
+              <div class="lab-opt-result">
+                @if (r.error) { <p class="lab-error">{{ r.error }}</p> }
+                @else {
+                  <p>Winner: <code>{{ r.winner_params | json }}</code></p>
+                  <p>Val expectancy {{ r.winner_val_expectancy }} · {{ r.winner_val_trades }} trades · Sharpe {{ r.winner_val_sharpe }}</p>
+                  @if (r.challenger_id) { <p class="lab-ok">Challenger created: {{ r.challenger_id }}</p> }
+                }
+              </div>
+            }
+            @for (run of optRuns(); track run.run_id) {
+              <div class="lab-run">
+                <strong>{{ run.symbol }}</strong> · {{ run.n_trials }} trials · {{ run.started_at | date:'short' }}
+                @if (run.winner_val_expectancy != null) {
+                  <span> · exp {{ run.winner_val_expectancy }}</span>
+                }
+              </div>
+            }
+          </div>
+        </div>
         }
       </div>
 
@@ -290,6 +360,28 @@ interface RegimeGroup {
     .sel-reasons ul { margin: 4px 0 0; padding-left: 14px; }
     .sel-reasons li { font-size: 0.6rem; color: var(--text-tertiary); }
 
+    .lab-block { margin-bottom: 16px; }
+    .lab-toggle { background: none; border: none; color: var(--accent-secondary); font-size: 0.75rem; font-weight: 700; cursor: pointer; padding: 4px 0; }
+    .lab-panel { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; padding: 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-secondary); margin-top: 6px; }
+    .lab-col h4 { margin: 0 0 10px; font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-tertiary); }
+    .lab-ch { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border-color); border-radius: 8px; margin-bottom: 6px; }
+    .lab-ch-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+    .lab-ch-info strong { font-size: 0.78rem; }
+    .lab-ch-ov { font-size: 0.6rem; color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+    .lab-ch-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .lab-ch-actions button { font-size: 0.62rem; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-tertiary); color: var(--text-primary); cursor: pointer; }
+    .lab-empty { font-size: 0.72rem; color: var(--text-tertiary); }
+    .lab-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    .lab-form input { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-tertiary); color: var(--text-primary); font-size: 0.78rem; }
+    .lab-form button { padding: 7px 14px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--accent-primary); color: #fff; font-weight: 700; font-size: 0.75rem; cursor: pointer; }
+    .lab-form button:disabled { opacity: 0.5; }
+    .lab-check { font-size: 0.72rem; color: var(--text-secondary); display: flex; gap: 4px; align-items: center; }
+    .lab-opt-result { margin-top: 10px; font-size: 0.72rem; color: var(--text-secondary); }
+    .lab-opt-result code { font-size: 0.65rem; }
+    .lab-error { color: var(--danger); }
+    .lab-ok { color: var(--cell-bullish-text); }
+    .lab-run { font-size: 0.68rem; color: var(--text-tertiary); padding: 4px 0; border-bottom: 1px dashed var(--border-subtle); }
+
     .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
   `]
 })
@@ -300,10 +392,73 @@ export class AiIntelligencePageComponent implements OnInit {
 
   challengers = signal<ChallengerDefinition[]>([]);
 
+  // AI Lab state
+  showLab = signal(false);
+  newChallengerName = '';
+  newChallengerOverrides = '';
+  optSymbol = 'XAUUSD';
+  optTrials = 12;
+  optCreateChallenger = true;
+  optRunning = signal(false);
+  optResult = signal<any>(null);
+  optRuns = signal<any[]>([]);
+
   ngOnInit(): void {
+    this.loadChallengers();
+    this.analyzer.getOptimizerRuns().subscribe({
+      next: r => this.optRuns.set(r.runs ?? []),
+      error: () => this.optRuns.set([]),
+    });
+  }
+
+  loadChallengers(): void {
     this.analyzer.getChallengers().subscribe({
       next: r => this.challengers.set(r.challengers ?? []),
       error: () => this.challengers.set([]),
+    });
+  }
+
+  createChallenger(): void {
+    let overrides: Record<string, unknown> = {};
+    try {
+      overrides = this.newChallengerOverrides.trim()
+        ? JSON.parse(this.newChallengerOverrides) : {};
+    } catch {
+      alert('Overrides must be valid JSON, e.g. {"conviction_threshold":60}');
+      return;
+    }
+    this.analyzer.createChallenger({ name: this.newChallengerName, overrides }).subscribe({
+      next: () => {
+        this.newChallengerName = '';
+        this.newChallengerOverrides = '';
+        this.loadChallengers();
+      },
+      error: () => alert('Failed to create challenger'),
+    });
+  }
+
+  setChallengerStatus(id: string, status: string): void {
+    this.analyzer.setChallengerStatus(id, status).subscribe({ next: () => this.loadChallengers() });
+  }
+
+  runOptimization(): void {
+    this.optRunning.set(true);
+    this.optResult.set(null);
+    this.analyzer.runOptimization({
+      symbol: this.optSymbol,
+      n_trials: this.optTrials,
+      create_challenger: this.optCreateChallenger,
+    }).subscribe({
+      next: r => {
+        this.optResult.set(r);
+        this.optRunning.set(false);
+        this.analyzer.getOptimizerRuns().subscribe({
+          next: rr => this.optRuns.set(rr.runs ?? []),
+          error: () => {},
+        });
+        this.loadChallengers();
+      },
+      error: () => { this.optRunning.set(false); this.optResult.set({ error: ' optimisation request failed' }); },
     });
   }
 

@@ -484,6 +484,28 @@ export interface InstrumentAnalysis {
   strategy_selection?: StrategySelection;
 }
 
+export interface ExecutionDecision {
+  symbol: string;
+  evaluated_at: string;
+  account_state_source?: string;
+  equity?: number;
+  advisory_gate_reasons?: string[];
+  approved: boolean;
+  gateway_reasons?: string[];
+  intent?: {
+    direction: string;
+    entry_price: number;
+    stop_loss: number;
+    take_profit?: number | null;
+    units: number;
+    risk_amount: number;
+    risk_pct?: number;
+  } | null;
+  order_placed: boolean;
+  execution_blocked?: string;
+  order_response?: any;
+}
+
 export interface StrategySelection {
   recommended_mode: 'long_term' | 'short_term' | 'intraday' | 'stand_aside' | string;
   action: 'TRADE' | 'CAUTION' | 'STAND_ASIDE' | string;
@@ -751,6 +773,32 @@ export class MarketAnalyzerService {
 
   setChallengerStatus(challengerId: string, status: string): Observable<ChallengerDefinition> {
     return this.http.post<ChallengerDefinition>(`${this.apiUrl}/challengers/${challengerId}/status`, { status });
+  }
+
+  // ─── Parameter Optimiser ──────────────────────────────
+
+  runOptimization(body: { symbol: string; n_trials?: number; seed?: number; create_challenger?: boolean }): Observable<any> {
+    return this.http.post<any>(`${this.apiUrl}/optimizer/run`, body);
+  }
+
+  getOptimizerRuns(symbol?: string): Observable<{ runs: any[] }> {
+    const q = symbol ? `?symbol=${encodeURIComponent(symbol)}` : '';
+    return this.http.get<{ runs: any[] }>(`${this.apiUrl}/optimizer/runs${q}`);
+  }
+
+  // ─── Execution (practice-only) ────────────────────────
+
+  evaluateExecution(symbol: string, mode: string = 'long_term'): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/evaluate`, { symbol, mode });
+  }
+
+  executeTrade(symbol: string, mode: string = 'long_term', confirm: boolean = false): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/execute`, { symbol, mode, confirm });
+  }
+
+  getExecutionDecisions(symbol?: string): Observable<{ decisions: ExecutionDecision[] }> {
+    const q = symbol ? `?symbol=${encodeURIComponent(symbol)}` : '';
+    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/execution/decisions${q}`);
   }
 
   getInstruments(): Observable<{ instruments: { symbol: string; name: string }[] }> {

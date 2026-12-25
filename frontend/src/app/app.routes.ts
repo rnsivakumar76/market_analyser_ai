@@ -2,6 +2,7 @@ import { Routes } from '@angular/router';
 import { DashboardPageComponent } from './pages/dashboard/dashboard.component';
 import { AiIntelligencePageComponent } from './pages/ai-intelligence/ai-intelligence.component';
 import { AnalystPageComponent } from './pages/analyst/analyst.component';
+import { ExecutionPageComponent } from './pages/execution/execution.component';
 import { JournalPageComponent } from './pages/journal/journal.component';
 import { AlertsPageComponent } from './pages/alerts/alerts.component';
 import { ScannerPageComponent } from './pages/scanner/scanner.component';
@@ -17,6 +18,7 @@ export const routes: Routes = [
   { path: '', component: DashboardPageComponent, pathMatch: 'full' },
   { path: 'ai', component: AiIntelligencePageComponent },
   { path: 'analyst', component: AnalystPageComponent },
+  { path: 'execution', component: ExecutionPageComponent },
   { path: 'journal', component: JournalPageComponent },
   { path: 'alerts', component: AlertsPageComponent },
   { path: 'scanner', component: ScannerPageComponent },
