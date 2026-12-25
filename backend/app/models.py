@@ -526,6 +526,12 @@ class ShadowEvaluation(BaseModel):
     notes: str = ""
 
 
+class ExecutionRequest(BaseModel):
+    symbol: str
+    mode: str = "long_term"
+    confirm: bool = False
+
+
 class OptimizerRunRequest(BaseModel):
     symbol: str
     n_trials: int = 12

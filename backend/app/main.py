@@ -13,7 +13,7 @@ from .auth import get_current_user
 from .oauth import router as auth_router
 from .news.geopolitical_routes import router as geopolitical_router
 from .chat_routes import router as chat_router
-from .models import ChallengerCreate, ChallengerStatusUpdate, OptimizerRunRequest
+from .models import ChallengerCreate, ChallengerStatusUpdate, OptimizerRunRequest, ExecutionRequest
 
 # Base logging
 logging.basicConfig(level=logging.INFO)
@@ -1397,6 +1397,61 @@ async def list_optimizer_runs(symbol: Optional[str] = None, limit: int = 10,
     """List recent optimisation runs (trial details stripped)."""
     from .optimizer import list_runs
     return {"runs": list_runs(symbol=symbol, limit=min(limit, 26))}
+
+
+# ── Controlled Adaptive Execution (SRS V0.2 P4) ──────────────────────────────
+# Champion signals only → advisory gates → risk gateway → practice-only order.
+# AI/challenger outputs can never reach the order path.
+
+def _latest_analysis_for(symbol: str, mode: str, user_id: str):
+    """Load the freshest cached InstrumentAnalysis for a symbol."""
+    from .models import InstrumentAnalysis, StrategyMode
+    try:
+        m = StrategyMode(mode)
+    except ValueError:
+        m = StrategyMode.LONG_TERM
+    cached = nexus_db.get_latest_analysis_results(user_id, m.value, max_age_seconds=3600)
+    if not cached:
+        return None
+    for inst in cached.get('instruments', []):
+        if str(inst.get('symbol', '')).upper() == symbol.upper():
+            try:
+                return InstrumentAnalysis(**inst)
+            except Exception as e:
+                logger.warning(f"Cached analysis parse failed for {symbol}: {e}")
+                return None
+    return None
+
+
+@app.post("/api/execution/evaluate")
+async def execution_evaluate(body: ExecutionRequest, user_id: str = Depends(get_current_user)):
+    """Dry-run execution evaluation: advisory gates + risk gateway. Never orders."""
+    analysis = _latest_analysis_for(body.symbol, body.mode, user_id)
+    if analysis is None:
+        raise HTTPException(status_code=404,
+                            detail="No recent analysis for symbol — run /api/analyze first")
+    from .execution import evaluate_execution
+    return evaluate_execution(analysis)
+
+
+@app.post("/api/execution/execute")
+async def execution_execute(body: ExecutionRequest, user_id: str = Depends(get_current_user)):
+    """Evaluate then place a PRACTICE order only if every gate passes.
+    Requires confirm=true + AUTO_PRACTICE_ENABLED + OANDA_ENVIRONMENT=practice."""
+    analysis = _latest_analysis_for(body.symbol, body.mode, user_id)
+    if analysis is None:
+        raise HTTPException(status_code=404,
+                            detail="No recent analysis for symbol — run /api/analyze first")
+    from .execution import execute_practice_order
+    return execute_practice_order(analysis, confirm=body.confirm)
+
+
+@app.get("/api/execution/decisions")
+async def execution_decisions(symbol: Optional[str] = None, limit: int = 20,
+                              user_id: str = Depends(get_current_user)):
+    """Audit log of execution gate decisions."""
+    from .execution import list_decisions
+    return {"decisions": list_decisions(symbol=symbol, limit=min(limit, 100))}
 
 
 @app.post("/api/instruments/reset")

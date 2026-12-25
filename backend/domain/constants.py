@@ -210,5 +210,11 @@ SEL_MIN_PROFILE_SAMPLES: int = 10        # profile samples needed for agreement 
 SEL_DRIFT_PENALTY: float = 0.15           # confidence penalty on WARNING drift
 SEL_PROFILE_AGREEMENT_BONUS: float = 0.1  # confidence bonus when profile agrees
 
+# ── Execution Risk Gateway (SRS V0.2 P4 — hard limits, AI can never widen) ────
+EXEC_MAX_RISK_PCT_TRADE: float = 0.25      # % of equity risked per trade
+EXEC_MAX_RISK_PCT_AGGREGATE: float = 1.0   # % of equity risked across all open trades
+EXEC_MAX_DAILY_LOSS_PCT: float = 2.0       # daily loss limit (% of equity)
+EXEC_MAX_OPEN_POSITIONS: int = 3           # concurrent open positions
+
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20
