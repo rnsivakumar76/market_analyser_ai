@@ -86,6 +86,18 @@ interface RegimeGroup {
               @if (prof.trade_worthy_rate != null) {
                 <span>worthy: {{ (prof.trade_worthy_rate * 100) | number:'1.0-0' }}%</span>
               }
+              @if (prof.drift_status && prof.drift_status !== 'INSUFFICIENT_DATA') {
+                <span class="drift-badge" [class]="'drift-' + prof.drift_status.toLowerCase()">{{ prof.drift_status }}</span>
+              }
+            </div>
+            }
+
+            @if (inst.instrument_profile?.drift_status === 'WARNING' || inst.instrument_profile?.drift_status === 'DRIFT') {
+            <div class="drift-block">
+              <span class="drift-title">Drift signals</span>
+              <ul>
+                @for (s of inst.instrument_profile!.drift_signals; track s) { <li>{{ s }}</li> }
+              </ul>
             </div>
             }
 
@@ -191,6 +203,15 @@ interface RegimeGroup {
 
     .profile-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 0.62rem; color: var(--text-tertiary); }
     .pl-tag { font-size: 0.55rem; font-weight: 800; letter-spacing: 0.5px; color: var(--accent-secondary); background: rgba(99,102,241,0.12); padding: 2px 6px; border-radius: 8px; }
+
+    .drift-badge { font-size: 0.55rem; font-weight: 800; letter-spacing: 0.5px; padding: 2px 6px; border-radius: 8px; }
+    .drift-ok { color: var(--cell-bullish-text); background: rgba(34,197,94,0.12); }
+    .drift-warning { color: var(--warning); background: rgba(234,179,8,0.12); }
+    .drift-drift { color: var(--danger); background: rgba(239,68,68,0.12); }
+    .drift-block { margin-top: 8px; border-top: 1px dashed var(--border-color); padding-top: 8px; }
+    .drift-title { font-size: 0.58rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--danger); }
+    .drift-block ul { margin: 6px 0 0; padding-left: 16px; }
+    .drift-block li { font-size: 0.62rem; color: var(--text-tertiary); line-height: 1.5; }
 
     .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
   `]

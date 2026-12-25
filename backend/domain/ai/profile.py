@@ -13,6 +13,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
+from ..constants import PROFILE_WINDOW_SIZE
+
 PROFILE_MODEL_VERSION = "profile-rules-v1"
 
 # Regimes we track explicitly; everything else folds into "OTHER".
@@ -33,6 +35,8 @@ class ProfileSnapshot:
     first_seen: Optional[str] = None
     last_seen: Optional[str] = None
     model_version: str = PROFILE_MODEL_VERSION
+    # Rolling window of recent observations: [regime_key, quality_or_None, trade_worthy]
+    recent_observations: list = field(default_factory=list)
 
     # Derived (computed on read, not stored)
     @property
@@ -83,6 +87,11 @@ def merge_snapshot(
     key = regime if regime in counts else "UNKNOWN"
     counts[key] = counts.get(key, 0) + 1
 
+    recent = list(profile.recent_observations)
+    recent.append([key, quality_score, bool(trade_worthy)])
+    if len(recent) > PROFILE_WINDOW_SIZE:
+        recent = recent[-PROFILE_WINDOW_SIZE:]
+
     return ProfileSnapshot(
         regime_counts=counts,
         sample_count=profile.sample_count + 1,
@@ -93,4 +102,5 @@ def merge_snapshot(
         first_seen=profile.first_seen or timestamp,
         last_seen=timestamp,
         model_version=profile.model_version,
+        recent_observations=recent,
     )

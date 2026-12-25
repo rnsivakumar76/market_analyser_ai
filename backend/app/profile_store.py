@@ -46,6 +46,7 @@ def _to_item(symbol: str, p: ProfileSnapshot) -> dict:
         'first_seen': p.first_seen,
         'last_seen': p.last_seen,
         'model_version': p.model_version,
+        'recent_observations': p.recent_observations,
     }
 
 
@@ -60,6 +61,7 @@ def _from_item(symbol: str, item: dict) -> ProfileSnapshot:
         first_seen=item.get('first_seen'),
         last_seen=item.get('last_seen'),
         model_version=item.get('model_version') or 'profile-rules-v1',
+        recent_observations=item.get('recent_observations') or [],
     )
 
 
@@ -127,6 +129,7 @@ def _fallback_get(symbol: str) -> Optional[ProfileSnapshot]:
             first_seen=raw.get('first_seen'),
             last_seen=raw.get('last_seen'),
             model_version=raw.get('model_version') or 'profile-rules-v1',
+            recent_observations=raw.get('recent_observations') or [],
         )
     except Exception:
         return None
@@ -145,6 +148,7 @@ def _fallback_put(symbol: str, p: ProfileSnapshot) -> None:
             'first_seen': p.first_seen,
             'last_seen': p.last_seen,
             'model_version': p.model_version,
+            'recent_observations': p.recent_observations,
         }
         _fallback_save_all(data)
 

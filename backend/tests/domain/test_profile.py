@@ -57,3 +57,14 @@ class TestProfileMerge:
 
     def test_model_version(self):
         assert empty_profile().model_version == PROFILE_MODEL_VERSION
+
+    def test_recent_observations_window(self):
+        from domain.constants import PROFILE_WINDOW_SIZE
+        p = empty_profile()
+        for i in range(PROFILE_WINDOW_SIZE + 5):
+            p = merge_snapshot(p, "RANGING", False, 50, False, f"2026-01-01T{i:02d}:00:00Z")
+        assert p.sample_count == PROFILE_WINDOW_SIZE + 5
+        assert len(p.recent_observations) == PROFILE_WINDOW_SIZE
+        assert p.recent_observations[-1][0] == "RANGING"
+        assert p.recent_observations[-1][1] == 50
+        assert p.recent_observations[-1][2] is False

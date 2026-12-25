@@ -198,5 +198,12 @@ TQ_PROB_RANGE: float = 0.35             # → probability band 35%–70%
 TQ_AVG_WIN_R: float = 1.5               # assumed average win in R (research baseline)
 TQ_COST_R: float = 0.1                  # modeled round-trip cost in R
 
+# ── AI Drift Detection (SRS V0.2 AI-FR-11) ───────────────────────────────────
+PROFILE_WINDOW_SIZE: int = 20           # rolling recent-observation window per instrument
+DRIFT_MIN_RECENT: int = 5                # minimum recent samples before assessing
+DRIFT_REGIME_SHARE_DELTA: float = 0.25   # |recent share − overall share| triggering drift
+DRIFT_QUALITY_DROP: float = 15.0         # avg-quality decline (points) triggering drift
+DRIFT_WORTHY_DROP: float = 0.20          # trade-worthy-rate decline triggering drift
+
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

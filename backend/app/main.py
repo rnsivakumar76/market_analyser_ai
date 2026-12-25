@@ -145,6 +145,32 @@ async def config_check():
 app.include_router(auth_router, prefix="/api")
 
 # Lazy analysis helper to keep imports deferred
+def _profile_to_model(symbol: str, prof) -> Any:
+    """Map a domain ProfileSnapshot to the API InstrumentProfile model,
+    including drift assessment (AI-FR-11)."""
+    from .models import InstrumentProfile
+    from domain.ai.drift import assess_drift
+    drift = assess_drift(
+        prof.regime_counts, prof.sample_count, prof.quality_score_sum,
+        prof.quality_scored_count, prof.trade_worthy_count, prof.recent_observations,
+    )
+    return InstrumentProfile(
+        symbol=symbol,
+        sample_count=prof.sample_count,
+        regime_counts=prof.regime_counts,
+        trade_worthy_count=prof.trade_worthy_count,
+        trade_worthy_rate=prof.trade_worthy_rate,
+        avg_quality_score=prof.avg_quality_score,
+        preferred_regime=prof.preferred_regime,
+        directional_count=prof.directional_count,
+        first_seen=prof.first_seen,
+        last_seen=prof.last_seen,
+        model_version=prof.model_version,
+        drift_status=drift.status.value,
+        drift_signals=drift.signals,
+    )
+
+
 def analyze_instrument_lazy(
     symbol: str, 
     name: str, 
@@ -453,19 +479,7 @@ def analyze_instrument_lazy(
         )
         prof = get_profile(symbol)
         if prof.sample_count > 0:
-            instrument_profile = InstrumentProfile(
-                symbol=symbol,
-                sample_count=prof.sample_count,
-                regime_counts=prof.regime_counts,
-                trade_worthy_count=prof.trade_worthy_count,
-                trade_worthy_rate=prof.trade_worthy_rate,
-                avg_quality_score=prof.avg_quality_score,
-                preferred_regime=prof.preferred_regime,
-                directional_count=prof.directional_count,
-                first_seen=prof.first_seen,
-                last_seen=prof.last_seen,
-                model_version=prof.model_version,
-            )
+            instrument_profile = _profile_to_model(symbol, prof)
     except Exception as _prof_err:
         logger.warning(f"Instrument profile failed for {symbol}: {_prof_err}")
 
@@ -1237,21 +1251,8 @@ async def validate_instrument_symbol(symbol: str):
 async def get_instrument_profile(symbol: str, user_id: str = Depends(get_current_user)):
     """Return the accumulated AI instrument intelligence profile (AI-FR-01)."""
     from .profile_store import get_profile
-    from .models import InstrumentProfile
     prof = get_profile(symbol.upper())
-    return InstrumentProfile(
-        symbol=symbol.upper(),
-        sample_count=prof.sample_count,
-        regime_counts=prof.regime_counts,
-        trade_worthy_count=prof.trade_worthy_count,
-        trade_worthy_rate=prof.trade_worthy_rate,
-        avg_quality_score=prof.avg_quality_score,
-        preferred_regime=prof.preferred_regime,
-        directional_count=prof.directional_count,
-        first_seen=prof.first_seen,
-        last_seen=prof.last_seen,
-        model_version=prof.model_version,
-    )
+    return _profile_to_model(symbol.upper(), prof)
 
 @app.post("/api/instruments/reset")
 async def reset_instruments(user_id: str = Depends(get_current_user)):

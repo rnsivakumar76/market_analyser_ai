@@ -483,6 +483,8 @@ class InstrumentProfile(BaseModel):
     first_seen: Optional[str] = None
     last_seen: Optional[str] = None
     model_version: str = "profile-rules-v1"
+    drift_status: str = "INSUFFICIENT_DATA"   # OK | WARNING | DRIFT | INSUFFICIENT_DATA
+    drift_signals: List[str] = []
 
 
 class InstrumentAnalysis(BaseModel):

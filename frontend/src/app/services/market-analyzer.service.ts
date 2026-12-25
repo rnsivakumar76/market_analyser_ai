@@ -494,6 +494,8 @@ export interface InstrumentProfile {
   first_seen?: string | null;
   last_seen?: string | null;
   model_version: string;
+  drift_status?: 'OK' | 'WARNING' | 'DRIFT' | 'INSUFFICIENT_DATA' | string;
+  drift_signals?: string[];
 }
 
 export interface MarketRegime {
