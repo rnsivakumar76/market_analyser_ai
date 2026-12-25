@@ -480,6 +480,38 @@ export interface InstrumentAnalysis {
   intraday_signals?: IntradaySignal[];
   market_regime?: MarketRegime;
   instrument_profile?: InstrumentProfile;
+  shadow_evals?: ShadowEvaluation[];
+}
+
+export interface ShadowEvaluation {
+  challenger_id: string;
+  challenger_name: string;
+  agreement: 'AGREE' | 'PARTIAL' | 'DIVERGE' | 'CHALLENGER_ONLY' | 'CHAMPION_ONLY' | string;
+  challenger_recommendation: string;
+  challenger_trade_worthy: boolean;
+  challenger_score?: number | null;
+  notes: string;
+}
+
+export interface ChallengerDefinition {
+  challenger_id: string;
+  name: string;
+  description: string;
+  status: 'SHADOW' | 'PROMOTED' | 'RETIRED' | string;
+  overrides: Record<string, unknown>;
+  created_at?: string | null;
+  updated_at?: string | null;
+  model_version: string;
+  stats?: {
+    total_decisions: number;
+    agreement_rate?: number | null;
+    divergence_rate?: number | null;
+    agree_count: number;
+    partial_count: number;
+    diverge_count: number;
+    challenger_only_count: number;
+    champion_only_count: number;
+  };
 }
 
 export interface InstrumentProfile {
@@ -696,6 +728,20 @@ export class MarketAnalyzerService {
 
   generateWeeklyReport(): Observable<WeeklyReport> {
     return this.http.post<WeeklyReport>(`${this.apiUrl}/analyst/weekly`, {});
+  }
+
+  // ─── Champion–Challenger ──────────────────────────────
+
+  getChallengers(): Observable<{ challengers: ChallengerDefinition[] }> {
+    return this.http.get<{ challengers: ChallengerDefinition[] }>(`${this.apiUrl}/challengers`);
+  }
+
+  createChallenger(body: { name: string; description?: string; overrides: Record<string, unknown> }): Observable<ChallengerDefinition> {
+    return this.http.post<ChallengerDefinition>(`${this.apiUrl}/challengers`, body);
+  }
+
+  setChallengerStatus(challengerId: string, status: string): Observable<ChallengerDefinition> {
+    return this.http.post<ChallengerDefinition>(`${this.apiUrl}/challengers/${challengerId}/status`, { status });
   }
 
   getInstruments(): Observable<{ instruments: { symbol: string; name: string }[] }> {

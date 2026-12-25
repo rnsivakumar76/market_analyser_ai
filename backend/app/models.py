@@ -487,6 +487,47 @@ class InstrumentProfile(BaseModel):
     drift_signals: List[str] = []
 
 
+class ChallengerCreate(BaseModel):
+    name: str
+    description: str = ""
+    overrides: Dict[str, Any] = {}
+
+
+class ChallengerStatusUpdate(BaseModel):
+    status: str  # SHADOW | PROMOTED | RETIRED
+
+
+class ChallengerDefinition(BaseModel):
+    challenger_id: str
+    name: str
+    description: str = ""
+    status: str = "SHADOW"
+    overrides: Dict[str, Any] = {}
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
+    model_version: str = "challenger-rules-v1"
+
+
+class ShadowEvaluation(BaseModel):
+    challenger_id: str
+    challenger_name: str
+    agreement: str          # AGREE | PARTIAL | DIVERGE | CHALLENGER_ONLY | CHAMPION_ONLY
+    challenger_recommendation: str
+    challenger_trade_worthy: bool = False
+    challenger_score: Optional[int] = None
+    notes: str = ""
+
+
+class WeeklyReportMeta(BaseModel):
+    report_id: str
+    week_key: str
+    generated_at: str
+    source: str
+    model_id: Optional[str] = None
+    model_version: str
+    instrument_count: int
+
+
 class InstrumentAnalysis(BaseModel):
     symbol: str
     name: str
@@ -525,6 +566,7 @@ class InstrumentAnalysis(BaseModel):
     trade_plan: Optional['TradePlan'] = None
     market_regime: Optional[MarketRegime] = None
     instrument_profile: Optional[InstrumentProfile] = None
+    shadow_evals: List[ShadowEvaluation] = []
 
 
 class PerformanceSummary(BaseModel):

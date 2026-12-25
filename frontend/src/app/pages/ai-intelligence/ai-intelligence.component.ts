@@ -1,6 +1,7 @@
-import { Component, inject, computed } from '@angular/core';
+import { Component, inject, computed, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MarketDataStore } from '../../services/market-data.store';
+import { MarketAnalyzerService, ChallengerDefinition } from '../../services/market-analyzer.service';
 
 interface RegimeGroup {
   key: string;
@@ -47,6 +48,24 @@ interface RegimeGroup {
           </div>
         }
       </div>
+
+      <!-- Champion–challenger strip -->
+      @if (challengers().length > 0) {
+      <div class="chl-strip">
+        <span class="chl-title">CHALLENGERS</span>
+        @for (c of challengers(); track c.challenger_id) {
+          <div class="chl-chip" [title]="c.description">
+            <span class="chl-name">{{ c.name }}</span>
+            <span class="chl-status" [class]="'chl-' + c.status.toLowerCase()">{{ c.status }}</span>
+            @if (c.stats?.total_decisions) {
+              <span class="chl-stats">{{ (c.stats?.agreement_rate ?? 0) * 100 | number:'1.0-0' }}% agree · {{ c.stats?.total_decisions }} evals</span>
+            } @else {
+              <span class="chl-stats">no evals yet</span>
+            }
+          </div>
+        }
+      </div>
+      }
 
       <!-- Per-instrument regime cards -->
       <div class="regime-grid">
@@ -121,6 +140,18 @@ interface RegimeGroup {
                   @for (f of tq.factors; track f) { <li>{{ f }}</li> }
                 </ul>
               </details>
+            </div>
+            }
+            @if (inst.shadow_evals?.length) {
+            <div class="shadow-block">
+              <span class="shadow-title">Shadow challengers</span>
+              @for (se of inst.shadow_evals; track se.challenger_id) {
+                <div class="shadow-row">
+                  <span class="shadow-name">{{ se.challenger_name }}</span>
+                  <span class="shadow-agree" [class]="'sa-' + se.agreement.toLowerCase()">{{ se.agreement.replace('_', ' ') }}</span>
+                  <span class="shadow-detail">{{ se.challenger_recommendation }}{{ se.challenger_trade_worthy ? ' · trade' : '' }}</span>
+                </div>
+              }
             </div>
             }
           </div>
@@ -213,12 +244,43 @@ interface RegimeGroup {
     .drift-block ul { margin: 6px 0 0; padding-left: 16px; }
     .drift-block li { font-size: 0.62rem; color: var(--text-tertiary); line-height: 1.5; }
 
+    .chl-strip { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 16px; padding: 10px 14px; border-radius: 10px; border: 1px dashed var(--border-color); background: var(--bg-secondary); }
+    .chl-title { font-size: 0.58rem; font-weight: 800; letter-spacing: 0.5px; color: var(--text-tertiary); }
+    .chl-chip { display: flex; gap: 8px; align-items: center; font-size: 0.65rem; color: var(--text-secondary); }
+    .chl-name { font-weight: 700; color: var(--text-primary); }
+    .chl-status { font-size: 0.55rem; font-weight: 800; padding: 2px 6px; border-radius: 8px; background: var(--bg-tertiary); }
+    .chl-shadow { color: var(--accent-secondary); }
+    .chl-promoted { color: var(--cell-bullish-text); }
+    .chl-retired { color: var(--text-tertiary); opacity: 0.6; }
+    .chl-stats { color: var(--text-tertiary); }
+
+    .shadow-block { margin-top: 8px; border-top: 1px dashed var(--border-color); padding-top: 8px; }
+    .shadow-title { font-size: 0.58rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--accent-secondary); }
+    .shadow-row { display: flex; gap: 8px; align-items: center; margin-top: 5px; font-size: 0.64rem; flex-wrap: wrap; }
+    .shadow-name { font-weight: 700; color: var(--text-primary); }
+    .shadow-agree { font-size: 0.55rem; font-weight: 800; padding: 2px 6px; border-radius: 8px; }
+    .sa-agree { color: var(--cell-bullish-text); background: rgba(34,197,94,0.12); }
+    .sa-partial { color: var(--cell-neutral-text); background: rgba(234,179,8,0.12); }
+    .sa-diverge, .sa-challenger_only { color: var(--danger); background: rgba(239,68,68,0.12); }
+    .sa-champion_only { color: var(--warning); background: rgba(234,179,8,0.12); }
+    .shadow-detail { color: var(--text-tertiary); }
+
     .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
   `]
 })
-export class AiIntelligencePageComponent {
+export class AiIntelligencePageComponent implements OnInit {
   store = inject(MarketDataStore);
+  private analyzer = inject(MarketAnalyzerService);
   modelVersion = 'regime-rules-v1';
+
+  challengers = signal<ChallengerDefinition[]>([]);
+
+  ngOnInit(): void {
+    this.analyzer.getChallengers().subscribe({
+      next: r => this.challengers.set(r.challengers ?? []),
+      error: () => this.challengers.set([]),
+    });
+  }
 
   regimeGroups = computed<RegimeGroup[]>(() => {
     const groups: Record<string, { key: string; label: string; icon: string; count: number; symbols: string[] }> = {

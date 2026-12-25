@@ -13,6 +13,7 @@ from .auth import get_current_user
 from .oauth import router as auth_router
 from .news.geopolitical_routes import router as geopolitical_router
 from .chat_routes import router as chat_router
+from .models import ChallengerCreate, ChallengerStatusUpdate
 
 # Base logging
 logging.basicConfig(level=logging.INFO)
@@ -404,11 +405,11 @@ def analyze_instrument_lazy(
     # final recommendation/action classification.
     pullback_warning = analyze_pullback_warning(execution_data, trend.direction)
 
-    trade_signal = generate_trade_signal(
-        trend=trend, 
-        pullback=pullback, 
-        strength=strength, 
-        candle=candle_model, 
+    signal_kwargs = dict(
+        trend=trend,
+        pullback=pullback,
+        strength=strength,
+        candle=candle_model,
         benchmark_direction=benchmark_direction,
         settings=strategy_settings,
         current_price=current_price,
@@ -422,6 +423,7 @@ def analyze_instrument_lazy(
         news_sentiment_label=news_sentiment.label,
         benchmark_symbol=bench_sym,
     )
+    trade_signal = generate_trade_signal(**signal_kwargs)
 
     # Recalculate volatility using the actual trade signal recommendation
     # to ensure stop/target values match the trade direction
@@ -482,6 +484,21 @@ def analyze_instrument_lazy(
             instrument_profile = _profile_to_model(symbol, prof)
     except Exception as _prof_err:
         logger.warning(f"Instrument profile failed for {symbol}: {_prof_err}")
+
+    # Champion–challenger shadow evaluation (SRS V0.2 AI-FR-08/09) —
+    # challengers re-score the SAME inputs with override settings; results
+    # are advisory only and never influence orders or risk.
+    shadow_evals = []
+    try:
+        from .challenger import run_shadow_evals
+        shadow_evals = run_shadow_evals(
+            symbol=symbol,
+            champion_signal=trade_signal,
+            signal_kwargs={k: v for k, v in signal_kwargs.items() if k != 'settings'},
+            strategy_settings=strategy_settings,
+        )
+    except Exception as _ch_err:
+        logger.warning(f"Challenger shadow eval failed for {symbol}: {_ch_err}")
 
     # ── Canonical trade plan — SINGLE SOURCE OF TRUTH for entry/stop/targets ──
     # Built once from the FINAL volatility levels + structural context. Every UI
@@ -626,6 +643,7 @@ def analyze_instrument_lazy(
         trade_plan=trade_plan,
         market_regime=market_regime,
         instrument_profile=instrument_profile,
+        shadow_evals=shadow_evals,
     ), execution_data
 
 # In-memory store for sent alerts
@@ -1278,6 +1296,58 @@ async def list_weekly_analyst_reports(limit: int = 10, user_id: str = Depends(ge
     """List recent weekly report metadata (markdown excluded)."""
     from .analyst import list_reports
     return {"reports": list_reports(min(limit, 26))}
+
+
+# ── Champion–Challenger (SRS V0.2 AI-FR-08/09) ───────────────────────────────
+# Challengers are SHADOW-only: they re-score the same inputs with override
+# StrategySettings and log agreement verdicts. They never produce orders.
+
+@app.get("/api/challengers")
+async def list_challengers(user_id: str = Depends(get_current_user)):
+    """List all challenger definitions with agreement stats."""
+    from . import challenger_store
+    from .models import ChallengerDefinition
+    out = []
+    for c in challenger_store.list_challengers():
+        stats = challenger_store.challenger_stats(c['challenger_id'])
+        out.append({**c, 'stats': stats})
+    return {"challengers": out}
+
+
+@app.post("/api/challengers")
+async def create_challenger(body: ChallengerCreate, user_id: str = Depends(get_current_user)):
+    """Register a new SHADOW challenger (strategy-settings overrides only)."""
+    from . import challenger_store
+    from .models import ChallengerDefinition
+    c = challenger_store.create_challenger(body.name, body.overrides, body.description)
+    return ChallengerDefinition(**{k: c[k] for k in (
+        'challenger_id', 'name', 'description', 'status', 'overrides',
+        'created_at', 'updated_at', 'model_version')})
+
+
+@app.post("/api/challengers/{challenger_id}/status")
+async def update_challenger_status(challenger_id: str, body: ChallengerStatusUpdate,
+                                   user_id: str = Depends(get_current_user)):
+    """Set challenger lifecycle status: SHADOW | PROMOTED | RETIRED.
+    PROMOTED records owner intent only — it does not alter live strategy."""
+    from . import challenger_store
+    try:
+        c = challenger_store.set_status(challenger_id, body.status)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if not c:
+        raise HTTPException(status_code=404, detail="Challenger not found")
+    return c
+
+
+@app.get("/api/challengers/{challenger_id}/decisions")
+async def challenger_decisions(challenger_id: str, limit: int = 50,
+                               user_id: str = Depends(get_current_user)):
+    """Recent shadow decisions for a challenger."""
+    from . import challenger_store
+    if not challenger_store.get_challenger(challenger_id):
+        raise HTTPException(status_code=404, detail="Challenger not found")
+    return {"decisions": challenger_store.query_decisions(challenger_id, limit=min(limit, 200))}
 
 
 @app.post("/api/instruments/reset")
