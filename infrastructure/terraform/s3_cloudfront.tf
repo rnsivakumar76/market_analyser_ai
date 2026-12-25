@@ -142,6 +142,21 @@ resource "aws_cloudfront_distribution" "frontend_fixed" {
     }
   }
 
+  # SPA fallback: client-side routes (/ai, /journal, ...) have no S3 object.
+  # S3 REST endpoint (via OAI) returns 403 for missing keys — rewrite both
+  # 403 and 404 to index.html so deep links and refreshes work.
+  custom_error_response {
+    error_code         = 403
+    response_code      = 200
+    response_page_path = "/index.html"
+  }
+
+  custom_error_response {
+    error_code         = 404
+    response_code      = 200
+    response_page_path = "/index.html"
+  }
+
   restrictions {
     geo_restriction {
       restriction_type = "none"
