@@ -275,7 +275,12 @@
           <button class="switcher-pill" [class.active]="selectedInstrument()?.symbol === inst.symbol"
             [class]="inst.trade_signal.recommendation" (click)="selectedInstrument.set(inst)">
             <span class="sp-symbol">{{ inst.symbol }}</span>
-            <span class="sp-score">{{ inst.trade_signal.score > 0 ? '+' : '' }}{{ inst.trade_signal.score }}</span>
+            <span class="sp-price">{{ inst.current_price | number:'1.2-2' }}</span>
+            <span class="sp-chg" [class.up]="inst.daily_strength.price_change_percent > 0"
+              [class.down]="inst.daily_strength.price_change_percent < 0">
+              {{ inst.daily_strength.price_change_percent > 0 ? '+' : '' }}{{ inst.daily_strength.price_change_percent | number:'1.2-2' }}%
+            </span>
+            <span class="sp-score">{{ inst.trade_signal.score > 0 ? '▲' : inst.trade_signal.score < 0 ? '▼' : '' }}{{ inst.trade_signal.score < 0 ? -inst.trade_signal.score : inst.trade_signal.score }}</span>
           </button>
           }
         </div>

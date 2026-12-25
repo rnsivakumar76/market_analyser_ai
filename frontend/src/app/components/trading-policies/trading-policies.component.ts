@@ -173,7 +173,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .policy-form {
-      background: rgba(17, 17, 27, 0.4);
+      background: var(--bg-secondary);
       border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 20px;
@@ -272,7 +272,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .policy-card {
-      background: rgba(17, 17, 27, 0.4);
+      background: var(--bg-secondary);
       border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 16px;

@@ -108,7 +108,7 @@ type DirectionFilter = 'all' | 'long' | 'short' | 'range';
     .ovw-filters { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
     .ovw-chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border-primary, var(--border-color)); background: var(--bg-secondary, var(--bg-secondary)); color: var(--text-secondary, var(--text-secondary)); font-size: 0.78rem; font-weight: 700; padding: 8px 14px; border-radius: 999px; cursor: pointer; transition: all 0.15s ease; }
     .ovw-chip:hover { filter: brightness(1.15); }
-    .ovw-chip-n { font-size: 0.68rem; background: rgba(255,255,255,0.08); padding: 1px 7px; border-radius: 999px; }
+    .ovw-chip-n { font-size: 0.68rem; background: var(--bg-secondary); padding: 1px 7px; border-radius: 999px; }
     .ovw-chip.active { background: var(--text-primary, var(--text-primary)); color: var(--bg-primary); border-color: transparent; }
     .ovw-chip.long.active { background: var(--success); }
     .ovw-chip.short.active { background: var(--danger); }

@@ -121,7 +121,7 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
     }
     .orb-card:hover { filter: brightness(1.1); }
     .orb-top-row { display: flex; align-items: center; justify-content: space-between; }
-    .orb-battle-text { font-size: 0.65rem; color: var(--text-secondary); line-height: 1.5; margin: 0; padding-top: 4px; border-top: 1px solid rgba(255,255,255,0.05); }
+    .orb-battle-text { font-size: 0.65rem; color: var(--text-secondary); line-height: 1.5; margin: 0; padding-top: 4px; border-top: 1px solid var(--bg-secondary); }
 
     /* Heatmap-matched gradient backgrounds */
     .orb-card.card-bull {
@@ -137,7 +137,7 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       border-color: rgba(249,226,175,0.15);
     }
     .orb-card.card-wait {
-      background: rgba(255,255,255,0.02);
+      background: var(--bg-secondary);
       border-color: rgba(69,71,90,0.3);
     }
     .orb-card.high-intent {
@@ -207,7 +207,7 @@ import { InstrumentAnalysis } from '../../services/market-analyzer.service';
       justify-content: space-around;
       margin-top: 10px;
       padding: 8px 0 2px;
-      border-top: 1px solid var(--border-primary, #1f1f3a);
+      border-top: 1px solid var(--border-primary, var(--border-color));
     }
     .orb-stat {
       display: flex;

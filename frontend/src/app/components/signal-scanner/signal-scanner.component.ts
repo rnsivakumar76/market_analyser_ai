@@ -245,7 +245,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       display: flex;
       gap: 16px;
       padding: 12px 16px;
-      background: rgba(17, 17, 27, 0.4);
+      background: var(--bg-secondary);
       border: 1px solid var(--border-color);
       border-radius: 8px;
       margin-bottom: 16px;
@@ -260,7 +260,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .signal-card {
-      background: rgba(17, 17, 27, 0.4);
+      background: var(--bg-secondary);
       border: 1px solid var(--border-color);
       border-radius: 12px;
       padding: 16px;

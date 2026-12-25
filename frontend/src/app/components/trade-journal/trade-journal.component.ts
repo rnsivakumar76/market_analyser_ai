@@ -293,7 +293,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       gap: 20px;
       padding: 14px 24px;
       border-bottom: 1px solid var(--border-color);
-      background: rgba(17,17,27,0.3);
+      background: var(--bg-secondary);
       flex-wrap: wrap;
     }
 
@@ -332,7 +332,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       align-items: center;
       gap: 16px;
       padding: 10px 14px;
-      background: rgba(17,17,27,0.4);
+      background: var(--bg-secondary);
       border-radius: 8px;
       border: 1px solid var(--border-color);
       position: relative;

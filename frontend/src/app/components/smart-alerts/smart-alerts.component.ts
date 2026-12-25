@@ -239,7 +239,7 @@ interface AlertLog {
       align-items: center;
       gap: 12px;
       padding: 8px 12px;
-      background: rgba(17,17,27,0.4);
+      background: var(--bg-secondary);
       border-radius: 8px;
       border: 1px solid var(--border-color);
       margin-bottom: 8px;
@@ -349,7 +349,7 @@ interface AlertLog {
       align-items: center;
       gap: 10px;
       padding: 8px 12px;
-      background: rgba(17,17,27,0.3);
+      background: var(--bg-secondary);
       border-radius: 6px;
       border: 1px solid var(--border-color);
       cursor: pointer;
@@ -360,7 +360,7 @@ interface AlertLog {
         border-color: rgba(137,180,250,0.15);
       }
 
-      &:hover { background: rgba(17,17,27,0.5); }
+      &:hover { background: var(--bg-secondary); }
     }
 
     .alert-icon { font-size: 0.9rem; }

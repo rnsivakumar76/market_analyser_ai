@@ -116,7 +116,7 @@ interface TimeframeSignal {
       gap: 4px;
       padding: 10px 16px;
       border-radius: 10px;
-      background: rgba(17, 17, 27, 0.5);
+      background: var(--bg-secondary);
       border: 1px solid var(--border-color);
       min-width: 85px;
       transition: all 0.2s;

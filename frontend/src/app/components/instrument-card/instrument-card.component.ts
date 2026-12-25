@@ -879,14 +879,14 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
   `,
   styles: [`
     :host { display: block; width: 100%; margin-bottom: 30px; }
-    .instrument-terminal { background: var(--card-bg, #111827); border-radius: 16px; border: 1px solid var(--card-border, var(--border-color)); overflow: hidden; position: relative; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+    .instrument-terminal { background: var(--card-bg, var(--bg-secondary)); border-radius: 16px; border: 1px solid var(--card-border, var(--border-color)); overflow: hidden; position: relative; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
     .instrument-terminal.compact { max-height: 1000px; }
 
     .btn-density {
       width: 28px;
       height: 28px;
       border-radius: 50%;
-      border: 1px solid var(--border-color, #141f30);
+      border: 1px solid var(--border-color, var(--bg-tertiary));
       background: var(--bg-tertiary, var(--border-color));
       color: var(--text-secondary, var(--text-secondary));
       font-size: 0.85rem;
@@ -931,15 +931,15 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .terminal-body.bearish { border-left: 3px solid var(--danger); }
 
     /* SIGNAL REASONS STRIP (replaces verbose AI Summary) */
-    .signal-reasons-strip { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; padding: 10px 16px; border-bottom: 1px solid var(--border-color); background: rgba(17,17,27,0.4); }
-    .syn-tag { font-size: 0.82rem; padding: 3px 9px; border-radius: 4px; background: #141f30; border: 1px solid var(--border-color); color: #7f8fa6; font-weight: 700; }
+    .signal-reasons-strip { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: 6px 8px; padding: 10px 16px; border-bottom: 1px solid var(--border-color); background: var(--bg-secondary); }
+    .syn-tag { font-size: 0.82rem; padding: 3px 9px; border-radius: 4px; background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-secondary); font-weight: 700; }
     .syn-tag.positive { background: rgba(166,227,161,0.1); color: var(--success); border-color: rgba(166,227,161,0.3); }
     .syn-tag.negative { background: rgba(243,139,168,0.1); color: var(--danger); border-color: rgba(243,139,168,0.3); }
     .syn-tag.neutral { background: rgba(249,226,175,0.1); color: var(--warning); border-color: rgba(249,226,175,0.3); }
     .syn-tag.warning { background: rgba(250,179,135,0.1); color: var(--warning); border-color: rgba(250,179,135,0.3); }
     .syn-tag.info { background: rgba(137,180,250,0.1); color: var(--accent-primary); border-color: rgba(137,180,250,0.3); }
-    .score-driver-note { padding: 6px 16px 10px; font-size: 0.80rem; color: #7f8fa6; border-bottom: 1px solid var(--border-color); background: rgba(137,180,250,0.03); line-height: 1.45; }
-    .conflict-inline { margin-bottom: 12px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border-color); background: rgba(17,17,27,0.5); display: flex; flex-direction: column; gap: 6px; }
+    .score-driver-note { padding: 6px 16px 10px; font-size: 0.80rem; color: var(--text-secondary); border-bottom: 1px solid var(--border-color); background: rgba(137,180,250,0.03); line-height: 1.45; }
+    .conflict-inline { margin-bottom: 12px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border-color); background: var(--bg-secondary); display: flex; flex-direction: column; gap: 6px; }
     .conflict-inline.ci-high { border-color: rgba(243,139,168,0.45); background: rgba(243,139,168,0.06); }
     .conflict-inline.ci-medium { border-color: rgba(249,226,175,0.45); background: rgba(249,226,175,0.05); }
     .ci-headline { font-size: 0.80rem; font-weight: 900; color: var(--text-primary); letter-spacing: 0.3px; }
@@ -949,11 +949,11 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .ci-trigger.bearish { color: var(--danger); }
 
     /* EXPERT BATTLE PLAN — above tabs (always visible) */
-    .expert-above-tabs { padding: 14px 20px 16px; background: rgba(245,158,11,0.08); border-top: 1px solid rgba(245,158,11,0.35); border-bottom: 1px solid rgba(245,158,11,0.2); border-left: 4px solid #f59e0b; box-shadow: inset 4px 0 14px rgba(245,158,11,0.06); }
+    .expert-above-tabs { padding: 14px 20px 16px; background: rgba(245,158,11,0.08); border-top: 1px solid rgba(245,158,11,0.35); border-bottom: 1px solid rgba(245,158,11,0.2); border-left: 4px solid var(--warning); box-shadow: inset 4px 0 14px rgba(245,158,11,0.06); }
     .expert-above-tabs.high-intent { background: rgba(250,179,135,0.12); border-left-color: var(--warning); border-top-color: rgba(250,179,135,0.45); box-shadow: inset 4px 0 18px rgba(250,179,135,0.1); animation: ebp-pulse 3s ease-in-out infinite; }
     @keyframes ebp-pulse { 0%, 100% { box-shadow: inset 4px 0 18px rgba(250,179,135,0.1); } 50% { box-shadow: inset 4px 0 28px rgba(250,179,135,0.2), 0 0 16px rgba(250,179,135,0.08); } }
     .eat-header-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-    .eat-title { font-size: 0.82rem; font-weight: 950; letter-spacing: 1.5px; color: #f59e0b; text-transform: uppercase; flex: 1; }
+    .eat-title { font-size: 0.82rem; font-weight: 950; letter-spacing: 1.5px; color: var(--warning); text-transform: uppercase; flex: 1; }
     .eat-rvol { font-size: 0.80rem; font-weight: 900; color: var(--text-tertiary); letter-spacing: 0.5px; }
     .eat-rvol.rvol-hot { color: var(--warning); }
     .eat-text { font-size: 0.82rem; color: var(--text-primary); line-height: 1.7; margin: 0; font-weight: 500; white-space: pre-line; }
@@ -962,11 +962,11 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .trade-verdict { border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; border-left: 5px solid; }
     .tv-headline { font-size: 1.02rem; font-weight: 950; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 4px; }
     .tv-detail { font-size: 0.82rem; line-height: 1.5; color: #cbd5e1; font-weight: 500; }
-    .tv-green { background: rgba(16,185,129,0.12); border-left-color: #10b981; }
-    .tv-green .tv-headline { color: #34d399; }
-    .tv-red { background: rgba(239,68,68,0.12); border-left-color: #ef4444; }
+    .tv-green { background: rgba(16,185,129,0.12); border-left-color: var(--success); }
+    .tv-green .tv-headline { color: var(--success); }
+    .tv-red { background: rgba(239,68,68,0.12); border-left-color: var(--danger); }
     .tv-red .tv-headline { color: var(--danger); }
-    .tv-amber { background: rgba(245,158,11,0.12); border-left-color: #f59e0b; }
+    .tv-amber { background: rgba(245,158,11,0.12); border-left-color: var(--warning); }
     .tv-amber .tv-headline { color: #fbbf24; }
     .tv-slate { background: rgba(100,116,139,0.12); border-left-color: var(--text-tertiary); }
     .tv-slate .tv-headline { color: var(--text-secondary); }
@@ -974,10 +974,10 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     /* INTRADAY SIGNALS PANEL */
     .intraday-signals-panel { padding: 12px 16px; background: rgba(245,158,11,0.08); border-top: 1px solid rgba(245,158,11,0.3); border-bottom: 1px solid rgba(245,158,11,0.2); }
     .isp-header { font-size: 0.72rem; font-weight: 950; letter-spacing: 1.2px; color: var(--warning); text-transform: uppercase; margin-bottom: 10px; }
-    .isp-signal { display: grid; grid-template-columns: 40px 50px 1fr 45px 1fr; gap: 8px 12px; align-items: center; padding: 8px 10px; border-radius: 6px; background: rgba(17,17,27,0.6); border: 1px solid var(--border-color); margin-bottom: 6px; }
+    .isp-signal { display: grid; grid-template-columns: 40px 50px 1fr 45px 1fr; gap: 8px 12px; align-items: center; padding: 8px 10px; border-radius: 6px; background: var(--bg-secondary); border: 1px solid var(--border-color); margin-bottom: 6px; }
     .isp-signal.long { border-left: 3px solid var(--success); }
     .isp-signal.short { border-left: 3px solid var(--danger); }
-    .isp-timeframe { font-size: 0.70rem; font-weight: 900; color: var(--text-tertiary); background: #141f30; padding: 3px 6px; border-radius: 4px; text-align: center; }
+    .isp-timeframe { font-size: 0.70rem; font-weight: 900; color: var(--text-tertiary); background: var(--bg-tertiary); padding: 3px 6px; border-radius: 4px; text-align: center; }
     .isp-direction { font-size: 0.72rem; font-weight: 950; text-transform: uppercase; }
     .isp-signal.long .isp-direction { color: var(--success); }
     .isp-signal.short .isp-direction { color: var(--danger); }
@@ -992,12 +992,12 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .isp-sl { color: var(--danger); }
 
     /* EXECUTION CHECK CARD */
-    .exec-check-card { background: rgba(10,10,22,0.9); border: 1px solid rgba(137,180,250,0.18); border-left: 4px solid var(--accent-primary); padding: 14px 18px 12px; margin-bottom: 16px; }
+    .exec-check-card { background: var(--bg-secondary); border: 1px solid rgba(137,180,250,0.18); border-left: 4px solid var(--accent-primary); padding: 14px 18px 12px; margin-bottom: 16px; }
     .ec-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
     .ec-title { font-size: 0.80rem; font-weight: 950; letter-spacing: 1.5px; color: var(--accent-primary); text-transform: uppercase; }
 
     /* POSITION EXIT WARNING CARD */
-    .position-exit-warning { background: rgba(10,10,22,0.9); border: 1px solid rgba(243,139,168,0.25); border-left: 4px solid var(--danger); padding: 14px 18px 12px; margin-bottom: 16px; }
+    .position-exit-warning { background: var(--bg-secondary); border: 1px solid rgba(243,139,168,0.25); border-left: 4px solid var(--danger); padding: 14px 18px 12px; margin-bottom: 16px; }
     .position-exit-warning.pe-immediate { border-color: rgba(248,113,113,0.45); border-left-color: var(--danger); background: rgba(248,113,113,0.04); }
     .position-exit-warning.pe-high { border-color: rgba(243,139,168,0.35); border-left-color: var(--danger); background: rgba(243,139,168,0.03); }
     .position-exit-warning.pe-moderate { border-color: rgba(249,226,175,0.35); border-left-color: var(--warning); background: rgba(249,226,175,0.02); }
@@ -1009,7 +1009,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .pew-urgency.peu-high { background: rgba(243,139,168,0.15); color: var(--danger); border: 1px solid rgba(243,139,168,0.25); }
     .pew-urgency.peu-moderate { background: rgba(249,226,175,0.12); color: var(--warning); border: 1px solid rgba(249,226,175,0.25); }
     .pew-health { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.78rem; }
-    .pew-health-label { color: #7f8fa6; font-weight: 600; }
+    .pew-health-label { color: var(--text-secondary); font-weight: 600; }
     .pew-health-value { font-weight: 800; text-transform: uppercase; letter-spacing: 0.6px; }
     .pew-health-value.ph-critical { color: var(--danger); }
     .pew-health-value.ph-damaged { color: var(--danger); }
@@ -1024,7 +1024,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .pew-factor::before { content: '•'; position: absolute; left: 0; color: var(--text-tertiary); }
     .ec-score { font-size: 0.74rem; font-weight: 900; color: var(--text-muted); letter-spacing: 1px; }
     .ec-rows { display: flex; flex-direction: column; gap: 7px; margin-bottom: 12px; }
-    .ec-row { display: grid; grid-template-columns: 80px 1fr auto; align-items: center; gap: 10px; padding: 7px 10px; background: rgba(255,255,255,0.02); border-radius: 4px; border: 1px solid rgba(255,255,255,0.04); }
+    .ec-row { display: grid; grid-template-columns: 80px 1fr auto; align-items: center; gap: 10px; padding: 7px 10px; background: var(--bg-secondary); border-radius: 4px; border: 1px solid var(--bg-secondary); }
     .ec-row.intraday-gate { background: rgba(245,158,11,0.08); border-color: rgba(245,158,11,0.25); }
     .ec-gate-label { font-size: 0.74rem; font-weight: 950; color: var(--text-primary); letter-spacing: 1px; text-transform: uppercase; }
     .ec-gate-src { font-size: 0.72rem; color: var(--text-tertiary); font-weight: 600; }
@@ -1036,7 +1036,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .ec-decision { text-align: center; font-size: 0.82rem; font-weight: 950; letter-spacing: 2px; padding: 7px 12px; border-radius: 5px; margin-bottom: 6px; text-transform: uppercase; }
     .exec-go { background: rgba(166,227,161,0.15); color: var(--success); border: 1px solid rgba(166,227,161,0.3); }
     .exec-tactical { background: rgba(249,226,175,0.12); color: var(--warning); border: 1px solid rgba(249,226,175,0.3); }
-    .exec-wait { background: rgba(108,112,134,0.15); color: #7f8fa6; border: 1px solid rgba(108,112,134,0.25); }
+    .exec-wait { background: rgba(108,112,134,0.15); color: var(--text-secondary); border: 1px solid rgba(108,112,134,0.25); }
     .ec-microcopy { font-size: 0.70rem; color: var(--text-muted); text-align: center; font-style: italic; padding-top: 2px; }
 
     /* HUD UPGRADE (ZERO WASTE) */
@@ -1061,7 +1061,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .th-verdict { font-size: 0.80rem; font-weight: 950; letter-spacing: 1px; text-transform: uppercase; }
     .th-score { font-size: 0.78rem; font-weight: 700; color: var(--text-primary); }
     .th-grade { font-size: 0.72rem; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
-    .btn-refresh-circle { background: #141f30; border: 1px solid var(--border-color); color: var(--text-tertiary); padding: 6px; border-radius: 50%; cursor: pointer; }
+    .btn-refresh-circle { background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-tertiary); padding: 6px; border-radius: 50%; cursor: pointer; }
 
     /* 3-COLUMN COMMAND CENTER (BALANCED UX) */
     .terminal-grid { display: grid; grid-template-columns: 1.1fr 1fr 1fr; gap: 0; background: var(--bg-tertiary); align-items: stretch; border-bottom: 2px solid var(--border-color); }
@@ -1162,7 +1162,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .mm-item { flex: 1; padding: 10px; background: var(--bg-tertiary); border-radius: 6px; display: flex; justify-content: space-between; align-items: center; }
     .mm-item span { font-size: 0.74rem; color: var(--text-muted); }
     .mm-item strong { font-size: 0.85rem; }
-    .intel-text-sm { font-size: 0.8rem; color: #7f8fa6; line-height: 1.4; }
+    .intel-text-sm { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.4; }
     .heat-bars { display: flex; flex-direction: column; gap: 12px; }
     .hb-item { display: flex; flex-direction: column; gap: 6px; }
     .hb-item span { font-size: 0.74rem; color: var(--text-muted); text-transform: uppercase; }
@@ -1170,7 +1170,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .hb-fill { height: 100%; border-radius: 2px; }
     .hb-fill.adx { background: var(--warning); }
     .hb-fill.rsi { width: 8px; height: 8px; background: var(--accent-secondary); border-radius: 50%; position: absolute; top: 50%; transform: translate(-50%, -50%); }
-    .hb-interpretation { font-size: 0.82rem; color: #7f8fa6; margin-top: 4px; font-weight: 600; }
+    .hb-interpretation { font-size: 0.82rem; color: var(--text-secondary); margin-top: 4px; font-weight: 600; }
     .heat-context { margin-bottom: 12px; }
     .heat-intro { font-size: 0.75rem; color: var(--accent-primary); margin: 0; font-weight: 600; }
     .heat-implications { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-color); }
@@ -1206,7 +1206,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .plan-age--stale { color: var(--danger); }
     .expert-plan-text { font-size: 1.1rem; color: var(--text-primary); line-height: 1.4; font-weight: 500; margin-top: 0; }
     .expert-badges { display: flex; gap: 8px; }
-    .expert-badge { padding: 4px 10px; border-radius: 4px; background: #141f30; border: 1px solid var(--border-color); display: flex; gap: 8px; align-items: center; }
+    .expert-badge { padding: 4px 10px; border-radius: 4px; background: var(--bg-tertiary); border: 1px solid var(--border-color); display: flex; gap: 8px; align-items: center; }
     .eb-v { font-size: 0.85rem; font-weight: 950; color: var(--accent-primary); }
     .eb-l { font-size: 0.76rem; color: var(--text-muted); font-weight: 800; }
     .intent.pulse { color: var(--warning); border-color: var(--warning); font-size: 0.86rem; font-weight: 900; animation: glow 2s infinite; }
@@ -1225,9 +1225,9 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .lv.bearish { color: var(--danger); }
 
     /* PRICE GAUGE RESTORED */
-    .terminal-gauge { margin-bottom: 24px; background: rgba(30, 30, 46, 0.2); padding: 12px; border-radius: 8px; }
+    .terminal-gauge { margin-bottom: 24px; background: var(--bg-secondary); padding: 12px; border-radius: 8px; }
     .tg-labels { display: flex; justify-content: space-between; font-size: 0.74rem; color: var(--border-color); font-weight: 950; margin-bottom: 6px; }
-    .tg-track { height: 4px; background: #141f30; border-radius: 2px; position: relative; }
+    .tg-track { height: 4px; background: var(--bg-tertiary); border-radius: 2px; position: relative; }
     .tg-fill { width: 10px; height: 10px; border-radius: 50%; background: var(--text-primary); position: absolute; top: 50%; transform: translate(-50%, -50%); border: 2px solid var(--bg-tertiary); box-shadow: 0 0 8px var(--text-primary); transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1); }
     .tg-marker.pivot { width: 1px; height: 10px; background: var(--accent-primary); position: absolute; top: -3px; }
 
@@ -1248,7 +1248,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .sp-grid { display: flex; flex-direction: column; gap: 10px; }
     .sp-step { display: flex; justify-content: space-between; align-items: center; }
     .sps-p { font-size: 0.9rem; font-weight: 950; color: var(--accent-primary); }
-    .sps-l { font-size: 0.86rem; color: #7f8fa6; font-weight: 700; }
+    .sps-l { font-size: 0.86rem; color: var(--text-secondary); font-weight: 700; }
     .sps-v { font-size: 0.85rem; color: var(--text-primary); font-weight: 950; }
 
     .tile-actions { display: flex; gap: 12px; }
@@ -1258,7 +1258,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     /* VALIDATION PANEL (CORRELATION UPGRADE) */
     .checklist-compact-full { display: flex; flex-direction: column; gap: 10px; margin-bottom: 20px; }
     .ch-item { display: flex; flex-direction: column; gap: 6px; padding: 14px; background: var(--bg-tertiary); border-radius: 8px; border: 1px solid var(--border-color); transition: all 0.2s; }
-    .ch-item:hover { border-color: var(--border-color); background: #141f30; }
+    .ch-item:hover { border-color: var(--border-color); background: var(--bg-tertiary); }
     .ch-item.pass { border-left: 4px solid var(--success); }
     .ch-item.warn { border-left: 4px solid var(--warning); }
     .ch-item.fail { border-left: 4px solid var(--danger); }
@@ -1267,7 +1267,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .ch-i { font-size: 0.82rem; font-weight: 800; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; }
     .ch-v { font-size: 0.9rem; font-weight: 950; color: var(--text-primary); }
     
-    .ch-correlation { font-size: 0.75rem; color: #7f8fa6; line-height: 1.3; font-weight: 500; font-style: italic; }
+    .ch-correlation { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.3; font-weight: 500; font-style: italic; }
     .ch-item.pass .ch-correlation { color: var(--success); }
     .ch-item.fail .ch-correlation { color: var(--danger); }
     .ch-item.warn .ch-correlation { color: var(--warning); }
@@ -1287,7 +1287,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .spark-line { fill: none; stroke: var(--success); stroke-width: 2; }
 
     .intel-expander-v2 { text-align: center; }
-    .exp-btn-v2 { width: 100%; padding: 12px; background: #141f30; border: 1px dashed var(--border-color); color: var(--text-tertiary); border-radius: 8px; font-weight: 900; font-size: 0.75rem; cursor: pointer; }
+    .exp-btn-v2 { width: 100%; padding: 12px; background: var(--bg-tertiary); border: 1px dashed var(--border-color); color: var(--text-tertiary); border-radius: 8px; font-weight: 900; font-size: 0.75rem; cursor: pointer; }
 
     /* ANALYSIS TABS (kept for backward compat, now hidden) */
     .analysis-tabs { display: none; }
@@ -1297,12 +1297,12 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     /* ACCORDION DRAWERS (Zone E) */
     .accordion-drawers { display: flex; flex-direction: column; border-top: 1px solid var(--border-color); }
     .acc-drawer { border-bottom: 1px solid var(--border-color); }
-    .acc-header { display: flex; align-items: center; gap: 10px; padding: 11px 16px; cursor: pointer; transition: background 0.15s; background: #0d0d1a; user-select: none; }
+    .acc-header { display: flex; align-items: center; gap: 10px; padding: 11px 16px; cursor: pointer; transition: background 0.15s; background: var(--bg-tertiary); user-select: none; }
     .acc-header:hover { background: rgba(255,255,255,0.025); }
     .acc-icon { font-size: 0.75rem; flex-shrink: 0; }
     .acc-title { font-size: 0.76rem; font-weight: 900; letter-spacing: 1.2px; color: var(--text-primary); text-transform: uppercase; flex: 1; }
     .acc-badge { font-size: 0.70rem; font-weight: 900; padding: 2px 7px; border-radius: 10px; white-space: nowrap; letter-spacing: 0.3px; }
-    .acc-badge-wait { background: rgba(108,112,134,0.15); color: #7f8fa6; border: 1px solid rgba(108,112,134,0.25); }
+    .acc-badge-wait { background: rgba(108,112,134,0.15); color: var(--text-secondary); border: 1px solid rgba(108,112,134,0.25); }
     .acc-badge-bullish { background: rgba(166,227,161,0.12); color: var(--success); border: 1px solid rgba(166,227,161,0.3); }
     .acc-badge-bearish { background: rgba(243,139,168,0.12); color: var(--danger); border: 1px solid rgba(243,139,168,0.3); }
     .acc-badge-neutral { background: rgba(249,226,175,0.1); color: var(--warning); border: 1px solid rgba(249,226,175,0.25); }
@@ -1316,7 +1316,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .drawer-mtf-full { padding: 10px 14px 6px; border-bottom: 1px solid var(--border-color); }
     .dmtf-bullish .dmtf-dir { color: var(--success); }
     .dmtf-bearish .dmtf-dir { color: var(--danger); }
-    .dmtf-neutral .dmtf-dir, .dmtf-neutral .dmtf-dir { color: #7f8fa6; }
+    .dmtf-neutral .dmtf-dir, .dmtf-neutral .dmtf-dir { color: var(--text-secondary); }
 
     /* Conditional levels — dormant state */
     .levels-dormant { padding: 10px 16px; font-size: 0.88rem; color: var(--text-muted); font-style: italic; background: rgba(243,139,168,0.03); border: 1px dashed rgba(243,139,168,0.15); border-radius: 6px; margin: 10px 0; }
@@ -1329,7 +1329,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .geo-tab-tile { padding: 30px; }
     .geo-deep-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 20px; padding-top: 20px; border-top: 1px solid var(--border-color); }
     .expert-metrics { display: flex; gap: 8px; margin-top: 12px; }
-    .em-pill { padding: 4px 10px; border-radius: 4px; background: #141f30; border: 1px solid var(--border-color); display: flex; gap: 6px; align-items: center; font-size: 0.90rem; color: #7f8fa6; }
+    .em-pill { padding: 4px 10px; border-radius: 4px; background: var(--bg-tertiary); border: 1px solid var(--border-color); display: flex; gap: 6px; align-items: center; font-size: 0.90rem; color: var(--text-secondary); }
     .em-pill span { font-size: 0.74rem; text-transform: uppercase; color: var(--text-muted); }
     .em-pill strong { font-weight: 900; color: var(--accent-primary); }
     .em-pill.intent { color: var(--warning); border-color: var(--warning); background: rgba(250,179,135,0.08); font-weight: 900; font-size: 0.86rem; }
@@ -1386,7 +1386,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .pm-kpi strong { font-size: 0.85rem; font-weight: 900; color: var(--text-primary); }
     .pm-kpi strong.bearish { color: var(--danger); }
     .perf-streaks { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-    .streak-item { font-size: 0.86rem; color: #7f8fa6; padding: 4px 10px; background: var(--bg-tertiary); border-radius: 100px; border: 1px solid var(--border-color); }
+    .streak-item { font-size: 0.86rem; color: var(--text-secondary); padding: 4px 10px; background: var(--bg-tertiary); border-radius: 100px; border: 1px solid var(--border-color); }
     .streak-item.win { color: var(--success); border-color: rgba(166,227,161,0.3); }
     .streak-item.loss { color: var(--danger); border-color: rgba(243,139,168,0.3); }
     .recent-trades-header { font-size: 0.76rem; color: var(--text-muted); font-weight: 900; letter-spacing: 1px; margin-bottom: 10px; }
@@ -1406,20 +1406,20 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .settings-section:last-of-type { border-bottom: none; }
     .settings-label { font-size: 0.82rem; color: var(--accent-primary); font-weight: 900; letter-spacing: 1px; margin-bottom: 12px; }
     .settings-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-    .settings-btn { padding: 6px 14px; background: #141f30; border: 1px solid var(--border-color); color: #7f8fa6; font-size: 0.86rem; font-weight: 800; border-radius: 6px; cursor: pointer; transition: all 0.2s; }
+    .settings-btn { padding: 6px 14px; background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-secondary); font-size: 0.86rem; font-weight: 800; border-radius: 6px; cursor: pointer; transition: all 0.2s; }
     .settings-btn:hover { background: #252535; color: var(--text-primary); border-color: var(--accent-primary); }
     .settings-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
     .sg-item { background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 4px; }
     .sg-item span { font-size: 0.70rem; color: var(--text-muted); font-weight: 900; text-transform: uppercase; }
     .sg-item strong { font-size: 0.75rem; font-weight: 900; color: var(--accent-primary); }
     .settings-toggles { display: flex; flex-direction: column; gap: 6px; }
-    .st-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.86rem; color: #7f8fa6; }
+    .st-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 6px; font-size: 0.86rem; color: var(--text-secondary); }
     .st-on { font-size: 0.82rem; font-weight: 900; color: var(--success); background: rgba(166,227,161,0.08); padding: 2px 8px; border-radius: 4px; }
-    .st-off { font-size: 0.82rem; font-weight: 900; color: var(--text-muted); background: #141f30; padding: 2px 8px; border-radius: 4px; }
+    .st-off { font-size: 0.82rem; font-weight: 900; color: var(--text-muted); background: var(--bg-tertiary); padding: 2px 8px; border-radius: 4px; }
     .settings-footer-actions { display: flex; gap: 8px; flex-wrap: wrap; padding-top: 8px; }
 
     /* DEEP DATA SECTION */
-    .deep-data-section { padding: 24px; background: rgba(17, 17, 27, 0.5); border-bottom: 1px solid var(--border-color); }
+    .deep-data-section { padding: 24px; background: var(--bg-secondary); border-bottom: 1px solid var(--border-color); }
     .deep-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
     .dc-header { font-size: 0.82rem; color: var(--text-muted); font-weight: 900; margin-bottom: 12px; }
     
@@ -1440,7 +1440,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     
     /* HUD CLOCKS */
     .th-clocks { display: flex; gap: 8px; margin-left: 12px; }
-    .th-clock { font-size: 0.76rem; font-weight: 900; padding: 2px 6px; border-radius: 4px; background: #141f30; border: 1px solid var(--border-color); color: var(--text-tertiary); }
+    .th-clock { font-size: 0.76rem; font-weight: 900; padding: 2px 6px; border-radius: 4px; background: var(--bg-tertiary); border: 1px solid var(--border-color); color: var(--text-tertiary); }
     .th-clock.london { color: var(--accent-primary); border-color: var(--accent-primary); }
     .th-clock.new-york { color: var(--warning); border-color: var(--warning); }
     .th-clock.asia { color: var(--success); border-color: var(--success); }
@@ -1449,7 +1449,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
 
     .th-state-hud { display: flex; gap: 8px; margin-top: 10px; }
-    .state-label { font-size: 0.76rem; font-weight: 800; padding: 2px 8px; border-radius: 100px; background: rgba(49, 50, 68, 0.4); border: 1px solid var(--border-color); color: #7f8fa6; text-transform: uppercase; }
+    .state-label { font-size: 0.76rem; font-weight: 800; padding: 2px 8px; border-radius: 100px; background: rgba(49, 50, 68, 0.4); border: 1px solid var(--border-color); color: var(--text-secondary); text-transform: uppercase; }
     .state-label.bullish { color: var(--success); border-color: rgba(166, 227, 161, 0.3); background: rgba(166, 227, 161, 0.05); }
     .state-label.bearish { color: var(--danger); border-color: rgba(243, 139, 168, 0.3); background: rgba(243, 139, 168, 0.05); }
     .state-label.neutral { color: var(--warning); border-color: rgba(249, 226, 175, 0.3); background: rgba(249, 226, 175, 0.05); }
@@ -1479,7 +1479,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .sp-step { display: flex; align-items: center; gap: 12px; }
     .sps-p { font-size: 0.8rem; font-weight: 950; color: var(--accent-primary); min-width: 35px; }
     .sps-details { flex: 1; display: flex; justify-content: space-between; align-items: center; }
-    .sps-l { font-size: 0.82rem; color: #7f8fa6; font-weight: 700; }
+    .sps-l { font-size: 0.82rem; color: var(--text-secondary); font-weight: 700; }
     .sps-v { font-size: 0.75rem; color: var(--text-primary); font-weight: 900; }
 
     /* PULLBACK ALERTS */
@@ -1503,7 +1503,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .pi-align-tag.aligned { color: var(--success); }
     .pi-align-tag.conflicting { color: var(--danger); }
     .pi-align-tag.neutral { color: var(--warning); }
-    .pi-read-text { font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin: 0 0 12px; padding: 10px 12px; background: rgba(17,17,27,0.5); border-left: 3px solid var(--text-muted); border-radius: 0 6px 6px 0; }
+    .pi-read-text { font-size: 0.88rem; color: var(--text-secondary); line-height: 1.6; margin: 0 0 12px; padding: 10px 12px; background: var(--bg-secondary); border-left: 3px solid var(--text-muted); border-radius: 0 6px 6px 0; }
     .pi-key-levels { display: flex; gap: 10px; margin-bottom: 10px; }
     .pi-kl { flex: 1; padding: 8px 10px; border-radius: 6px; display: flex; flex-direction: column; gap: 3px; }
     .pi-kl span { font-size: 0.70rem; font-weight: 950; letter-spacing: 1px; text-transform: uppercase; }
@@ -1536,7 +1536,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .mmr-interp.bearish { color: var(--danger); }
     .mmr-interp.neutral { color: var(--warning); }
     .mmr-combined-read { font-size: 0.86rem; color: var(--text-secondary); line-height: 1.6; padding: 10px 12px; background: rgba(137,180,250,0.04); border-left: 3px solid var(--accent-primary); border-radius: 0 6px 6px 0; }
-    .mmr-plan { margin-top: 12px; background: rgba(17,17,27,0.55); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; }
+    .mmr-plan { margin-top: 12px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 8px; padding: 12px; }
     .mmr-plan-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 0.77rem; font-weight: 900; letter-spacing: 0.9px; color: var(--text-primary); }
     .mmr-bias { padding: 3px 8px; border-radius: 10px; font-size: 0.74rem; font-weight: 900; }
     .mmr-bias.bullish { color: var(--success); background: rgba(166,227,161,0.12); border: 1px solid rgba(166,227,161,0.35); }
@@ -1554,7 +1554,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .sc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
     .sc-row span { font-size: 0.72rem; color: var(--text-tertiary); letter-spacing: 0.6px; font-weight: 800; }
     .sc-row strong { font-size: 0.84rem; color: var(--text-primary); font-weight: 900; }
-    .mmr-plan-note { margin-top: 10px; font-size: 0.80rem; color: #7f8fa6; line-height: 1.45; border-top: 1px dashed var(--border-color); padding-top: 8px; }
+    .mmr-plan-note { margin-top: 10px; font-size: 0.80rem; color: var(--text-secondary); line-height: 1.45; border-top: 1px dashed var(--border-color); padding-top: 8px; }
 
     /* TECH SECTION WRAPPERS */
     .tech-section { padding: 20px 24px; border-bottom: 1px solid var(--border-color); }
@@ -1586,7 +1586,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .air-range-row { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; font-size: 0.86rem; }
     .air-range-row.up .air-dir { color: var(--success); font-weight: 900; }
     .air-range-row.down .air-dir { color: var(--danger); font-weight: 900; }
-    .air-range-text { color: #7f8fa6; }
+    .air-range-text { color: var(--text-secondary); }
     .air-data-line { font-size: 0.74rem; color: var(--text-muted); font-weight: 700; font-family: monospace; letter-spacing: 0.5px; padding: 6px 0; border-top: 1px solid var(--border-color); margin-top: 4px; }
 
     /* RISK DUAL PANEL */
@@ -1594,7 +1594,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .risk-panel-card { padding: 20px 18px; }
     .risk-panel-card:first-child { border-right: 1px solid var(--border-color); }
     .risk-panel-card .tile-header { margin-bottom: 12px; }
-    .risk-panel-card .pic-desc { font-size: 0.82rem; color: #7f8fa6; margin: 0 0 10px; line-height: 1.4; }
+    .risk-panel-card .pic-desc { font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 10px; line-height: 1.4; }
 
     /* SIGNAL CONFLICT BANNER */
     .signal-conflict-banner { margin-bottom: 20px; border-radius: 8px; padding: 14px 18px; border: 1px solid; }
@@ -1609,7 +1609,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .scb-headline { font-size: 0.90rem; font-weight: 800; color: var(--text-primary); margin-bottom: 6px; line-height: 1.3; }
     .conflict-high .scb-headline { color: var(--danger); }
     .conflict-medium .scb-headline { color: var(--warning); }
-    .scb-guidance { font-size: 0.82rem; color: #7f8fa6; line-height: 1.5; margin-bottom: 10px; }
+    .scb-guidance { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 10px; }
     .scb-triggers { display: flex; gap: 10px; margin-top: 6px; }
     .scb-trigger { font-size: 0.82rem; font-weight: 900; padding: 4px 10px; border-radius: 4px; }
     .scb-trigger.bullish { background: rgba(166,227,161,0.1); color: var(--success); border: 1px solid rgba(166,227,161,0.3); }
@@ -1624,7 +1624,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .cm-cell strong { font-size: 0.8rem; font-weight: 950; }
     .cm-cell.corr-strong-pos strong { color: var(--success); }
     .cm-cell.corr-pos strong { color: var(--info); }
-    .cm-cell.corr-neutral strong { color: #7f8fa6; }
+    .cm-cell.corr-neutral strong { color: var(--text-secondary); }
     .cm-cell.corr-neg strong { color: var(--warning); }
     .cm-cell.corr-strong-neg strong { color: var(--danger); }
     .cm-interpretation { font-size: 0.80rem; color: var(--text-tertiary); line-height: 1.4; }
@@ -1633,7 +1633,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .sample-size-warning { margin: 10px 0; padding: 8px 12px; background: rgba(249,226,175,0.07); border: 1px solid rgba(249,226,175,0.3); border-radius: 6px; font-size: 0.82rem; color: var(--warning); line-height: 1.4; }
 
     /* MACRO CONTEXT BLOCK (in Risk tab) */
-    .macro-context-block { padding: 16px 20px; border-top: 1px solid var(--border-color); margin-top: 8px; background: rgba(17,17,27,0.4); border-radius: 0 0 8px 8px; }
+    .macro-context-block { padding: 16px 20px; border-top: 1px solid var(--border-color); margin-top: 8px; background: var(--bg-secondary); border-radius: 0 0 8px 8px; }
     .macro-context-block .tile-header { margin-bottom: 10px; }
 
     /* LEVELS INACTIVE (wait state) */
@@ -1645,7 +1645,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .action-rec-badge.bullish { background: rgba(166,227,161,0.15); color: var(--success); border: 1px solid rgba(166,227,161,0.3); }
     .action-rec-badge.bearish { background: rgba(243,139,168,0.15); color: var(--danger); border: 1px solid rgba(243,139,168,0.3); }
     .action-rec-badge.badge-wait { background: rgba(249,226,175,0.1); color: var(--warning); border: 1px solid rgba(249,226,175,0.3); }
-    .action-rec-badge.neutral { background: rgba(108,112,134,0.15); color: #7f8fa6; border: 1px solid rgba(108,112,134,0.3); }
+    .action-rec-badge.neutral { background: rgba(108,112,134,0.15); color: var(--text-secondary); border: 1px solid rgba(108,112,134,0.3); }
 
     /* CONFLICT BADGE ON STATUS PILL */
     .th-conflict-badge { font-size: 0.70rem; font-weight: 900; padding: 2px 6px; border-radius: 3px; letter-spacing: 0.5px; }
@@ -1676,7 +1676,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .pea-countdown { font-size: 0.82rem; font-weight: 900; padding: 2px 8px; border-radius: 4px; }
     .pea-active .pea-countdown { background: rgba(243,139,168,0.15); color: var(--danger); }
     .pea-caution .pea-countdown { background: rgba(249,226,175,0.15); color: var(--warning); }
-    .pea-body { font-size: 0.82rem; color: #7f8fa6; line-height: 1.5; margin-bottom: 6px; }
+    .pea-body { font-size: 0.82rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 6px; }
     .pea-event { font-size: 0.82rem; color: var(--text-primary); font-weight: 700; margin-bottom: 6px; }
     .pea-multiplier { font-size: 0.80rem; color: var(--text-tertiary); }
     .pea-multiplier strong { color: var(--accent-secondary); }
@@ -1730,7 +1730,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .bf-direction { font-size: 0.82rem; font-weight: 950; padding: 4px 12px; border-radius: 5px; letter-spacing: 1px; }
     .bf-dir-bullish { background: rgba(166,227,161,0.1); color: var(--success); border: 1px solid rgba(166,227,161,0.3); }
     .bf-dir-bearish { background: rgba(243,139,168,0.1); color: var(--danger); border: 1px solid rgba(243,139,168,0.3); }
-    .bf-dir-neutral { background: rgba(69,71,90,0.3); color: #7f8fa6; border: 1px solid var(--border-color); }
+    .bf-dir-neutral { background: rgba(69,71,90,0.3); color: var(--text-secondary); border: 1px solid var(--border-color); }
     .bf-counts { display: flex; gap: 10px; font-size: 0.82rem; font-weight: 700; }
     .bf-events { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
     .bf-event { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; background: var(--bg-tertiary); border: 1px solid var(--border-color); }
@@ -1765,7 +1765,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .geo-kw-tag { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.8px; padding: 3px 8px; border-radius: 3px; background: rgba(203,166,247,0.1); border: 1px solid rgba(203,166,247,0.25); color: var(--accent-secondary); text-transform: uppercase; }
 
     .geo-impact-row  { display: grid; grid-template-columns: repeat(3,1fr); gap: 8px; margin-bottom: 14px; }
-    .geo-impact-cell { background: rgba(30,30,46,0.6); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+    .geo-impact-cell { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
     .geo-cell-label  { font-size: 0.70rem; font-weight: 950; letter-spacing: 1.5px; color: var(--text-tertiary); }
     .geo-cell-val    { font-size: 0.86rem; font-weight: 800; color: var(--text-primary); }
     .geo-cell-val.bullish { color: var(--success); }
@@ -1786,7 +1786,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
     .geo-ind-name    { font-size: 0.74rem; font-weight: 950; letter-spacing: 1px; color: var(--accent-primary); }
     .geo-ind-desc    { font-size: 0.80rem; color: var(--text-secondary); line-height: 1.35; }
 
-    .geo-narrative { font-size: 0.82rem; color: var(--text-primary); line-height: 1.6; padding: 10px 12px; background: rgba(17,17,27,0.5); border-radius: 6px; border-left: 3px solid var(--accent-primary); margin-bottom: 12px; }
+    .geo-narrative { font-size: 0.82rem; color: var(--text-primary); line-height: 1.6; padding: 10px 12px; background: var(--bg-secondary); border-radius: 6px; border-left: 3px solid var(--accent-primary); margin-bottom: 12px; }
 
     .geo-action-bias { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 6px; }
     .geo-action-trade   { background: rgba(166,227,161,0.1); border: 1px solid rgba(166,227,161,0.3); }

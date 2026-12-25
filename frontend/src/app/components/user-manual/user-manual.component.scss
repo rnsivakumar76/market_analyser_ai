@@ -22,7 +22,7 @@
 
 .modal-header {
     padding: 24px 32px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    border-bottom: 1px solid var(--bg-secondary);
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -66,8 +66,8 @@
 
     .sidebar {
         width: 240px;
-        background: rgba(255, 255, 255, 0.02);
-        border-right: 1px solid rgba(255, 255, 255, 0.05);
+        background: var(--bg-secondary);
+        border-right: 1px solid var(--bg-secondary);
         padding: 16px;
         display: flex;
         flex-direction: column;
@@ -89,7 +89,7 @@
             text-align: left;
 
             &:hover {
-                background: rgba(255, 255, 255, 0.05);
+                background: var(--bg-secondary);
                 color: #fff;
             }
 
@@ -140,7 +140,7 @@
             .term-section {
                 margin-bottom: 24px;
                 padding: 16px;
-                background: rgba(255, 255, 255, 0.02);
+                background: var(--bg-secondary);
                 border-radius: 8px;
                 border-left: 3px solid #6366f1;
 
@@ -209,14 +209,14 @@
     }
 
     .level-1 {
-        background: rgba(255, 255, 255, 0.05);
+        background: var(--bg-secondary);
         width: 70%;
     }
 }
 
 .modal-footer {
     padding: 20px 32px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid var(--bg-secondary);
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -296,7 +296,7 @@
 
 .arch-source {
     padding: 6px 12px;
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-secondary);
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 6px;
     color: #cbd5e1;
@@ -304,8 +304,8 @@
 }
 
 .arch-box {
-    background: rgba(255, 255, 255, 0.02);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: var(--bg-secondary);
+    border: 1px solid var(--bg-secondary);
     border-radius: 8px;
     padding: 12px;
     display: flex;
@@ -331,7 +331,7 @@
 }
 
 .arch-ui-box {
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--bg-secondary);
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-radius: 8px;
     padding: 12px;
@@ -345,7 +345,7 @@
     gap: 12px;
     align-items: flex-start;
     padding: 8px;
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--bg-secondary);
     border-radius: 6px;
 }
 
@@ -385,12 +385,12 @@
     tbody {
         tr {
             &:nth-child(even) {
-                background: rgba(255, 255, 255, 0.02);
+                background: var(--bg-secondary);
             }
 
             td {
                 padding: 10px 12px;
-                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+                border-bottom: 1px solid var(--bg-secondary);
                 color: #cbd5e1;
             }
         }
@@ -421,9 +421,9 @@
 .decision-flow {
     margin: 24px 0;
     padding: 20px;
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--bg-secondary);
     border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid var(--bg-secondary);
 
     h4 {
         margin-top: 0;

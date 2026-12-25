@@ -104,7 +104,7 @@ import {
 
     .quick-btn {
       border: 1px solid rgba(203, 166, 247, 0.35);
-      background: rgba(30, 30, 46, 0.7);
+      background: var(--bg-secondary);
       color: var(--text-primary);
       font-size: 0.66rem;
       padding: 4px 8px;
@@ -172,7 +172,7 @@ import {
       min-height: 48px;
       border-radius: 8px;
       border: 1px solid rgba(137, 180, 250, 0.3);
-      background: rgba(17, 17, 27, 0.8);
+      background: var(--bg-secondary);
       color: var(--text-primary);
       padding: 8px;
       font-size: 0.73rem;

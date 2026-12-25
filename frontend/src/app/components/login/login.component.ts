@@ -60,7 +60,7 @@ import { environment } from '../../../environments/environment';
     }
 
     .login-box {
-      background: rgba(255, 255, 255, 0.05);
+      background: var(--bg-secondary);
       backdrop-filter: blur(10px);
       padding: 3rem;
       border-radius: 24px;

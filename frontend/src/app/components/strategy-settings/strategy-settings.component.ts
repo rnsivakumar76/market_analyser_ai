@@ -281,7 +281,7 @@ import { MarketAnalyzerService, StrategySettings } from '../../services/market-a
     .saving-overlay {
         position: absolute;
         top: 0; left: 0; width: 100%; height: 100%;
-        background: rgba(30, 30, 46, 0.9);
+        background: var(--bg-secondary);
         display: flex; flex-direction: column;
         align-items: center; justify-content: center;
         gap: 16px; z-index: 10;

@@ -477,7 +477,7 @@ import { InstrumentAnalysis, IntradaySignal, ScanDiagnostic } from '../../servic
     .se-title { font-weight: 800; color: var(--text-secondary); margin-bottom: 4px; }
     .se-sub { font-size: 0.70rem; color: #4e6480; margin-bottom: 8px; }
     .se-diag-list { display: flex; flex-direction: column; gap: 4px; text-align: left; }
-    .se-diag { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 5px 8px; background: rgba(255,255,255,0.02); border-radius: 4px; border: 1px solid rgba(255,255,255,0.04); }
+    .se-diag { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 5px 8px; background: var(--bg-secondary); border-radius: 4px; border: 1px solid var(--bg-secondary); }
     .se-sym { font-weight: 900; color: #cbd5e1; font-size: 0.72rem; letter-spacing: 0.5px; }
     .se-bias { font-size: 0.66rem; color: #6b8299; }
     .se-reason { font-size: 0.66rem; color: #4e6480; flex-basis: 100%; }
