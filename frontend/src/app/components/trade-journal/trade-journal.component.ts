@@ -8,14 +8,13 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="modal-overlay" (click)="close.emit()">
-      <div class="journal-modal" (click)="$event.stopPropagation()">
+    <div class="page-wrap">
+      <div class="journal-modal">
         <div class="modal-header">
           <div class="modal-title-area">
             <h2>📒 Trade Journal</h2>
             <span class="trade-count">{{ trades.length }} trades logged</span>
           </div>
-          <button class="close-btn" (click)="close.emit()">✕</button>
         </div>
 
         <!-- Add Trade Form -->
@@ -146,24 +145,17 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     </div>
   `,
   styles: [`
-    .modal-overlay {
-      position: fixed;
-      inset: 0;
-      background: rgba(0,0,0,0.6);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 5000;
-      backdrop-filter: blur(4px);
+    .page-wrap {
+      padding: 24px;
     }
 
     .journal-modal {
       background: #1e1e2e;
       border: 1px solid #313244;
       border-radius: 16px;
-      width: 90%;
+      width: 100%;
       max-width: 880px;
-      max-height: 85vh;
+      margin: 0 auto;
       display: flex;
       flex-direction: column;
       box-shadow: 0 20px 60px rgba(0,0,0,0.5);
@@ -446,7 +438,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     .empty-journal p { font-size: 0.9rem; }
 
     @media (max-width: 600px) {
-      .journal-modal { width: 95%; max-height: 90vh; }
+      .journal-modal { width: 95%; }
       .form-row { flex-direction: column; }
       .trade-prices { margin-left: 0; }
       .journal-stats { gap: 12px; padding: 10px 16px; }

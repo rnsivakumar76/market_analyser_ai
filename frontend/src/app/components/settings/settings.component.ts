@@ -8,11 +8,10 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     standalone: true,
     imports: [CommonModule, FormsModule],
     template: `
-    <div class="settings-backdrop" (click)="close.emit()">
-      <div class="settings-modal" (click)="$event.stopPropagation()">
+    <div class="page-wrap">
+      <div class="settings-modal">
         <header class="settings-header">
           <h2>Manage Symbols</h2>
-          <button class="close-btn" (click)="close.emit()">&times;</button>
         </header>
 
         <section class="add-symbol-section">
@@ -65,24 +64,15 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     </div>
   `,
     styles: [`
-    .settings-backdrop {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(0, 0, 0, 0.7);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 1000;
-      backdrop-filter: blur(5px);
+    .page-wrap {
+      padding: 24px;
     }
 
     .settings-modal {
       background: #1e1e2e;
-      width: 90%;
-      max-width: 500px;
+      width: 100%;
+      max-width: 640px;
+      margin: 0 auto;
       border-radius: 12px;
       padding: 24px;
       border: 1px solid #313244;

@@ -8,11 +8,10 @@ import { MarketAnalyzerService, StrategySettings } from '../../services/market-a
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="modal-overlay" (click)="close.emit()">
-      <div class="modal-content" (click)="$event.stopPropagation()">
+    <div class="page-wrap">
+      <div class="modal-content">
         <div class="modal-header">
           <h2>Strategy Optimization</h2>
-          <button class="close-btn" (click)="close.emit()">&times;</button>
         </div>
         
         <div class="modal-body">
@@ -92,31 +91,21 @@ import { MarketAnalyzerService, StrategySettings } from '../../services/market-a
         </div>
 
         <div class="modal-footer">
-          <button class="cancel-btn" (click)="close.emit()">Cancel</button>
           <button class="save-btn" (click)="save()">Apply & Recalculate</button>
         </div>
       </div>
     </div>
   `,
   styles: [`
-    .modal-overlay {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(17, 17, 27, 0.85);
-      backdrop-filter: blur(8px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 2000;
+    .page-wrap {
+      padding: 24px;
     }
 
     .modal-content {
       background: #1e1e2e;
-      width: 90%;
-      max-width: 500px;
+      width: 100%;
+      max-width: 640px;
+      margin: 0 auto;
       border-radius: 16px;
       border: 1px solid #313244;
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
@@ -149,8 +138,6 @@ import { MarketAnalyzerService, StrategySettings } from '../../services/market-a
 
     .modal-body {
       padding: 24px;
-      max-height: 70vh;
-      overflow-y: auto;
     }
 
     .section-desc {
@@ -347,7 +334,6 @@ export class StrategySettingsComponent implements OnInit {
         setTimeout(() => {
           this.saving.set(false);
           this.updated.emit();
-          this.close.emit();
         }, 800);
       },
       error: (err) => {

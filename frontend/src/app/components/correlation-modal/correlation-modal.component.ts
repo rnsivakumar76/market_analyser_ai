@@ -8,11 +8,10 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
     standalone: true,
     imports: [CommonModule, CorrelationHeatmapComponent],
     template: `
-    <div class="modal-overlay" (click)="close.emit()">
-      <div class="modal-content" (click)="$event.stopPropagation()">
+    <div class="page-wrap">
+      <div class="modal-content">
         <div class="modal-header">
           <h2>Market Correlation Analysis</h2>
-          <button class="close-btn" (click)="close.emit()">&times;</button>
         </div>
         
         <div class="modal-body">
@@ -31,24 +30,15 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
     </div>
   `,
     styles: [`
-    .modal-overlay {
-      position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
-      background: rgba(17, 17, 27, 0.85);
-      backdrop-filter: blur(8px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      z-index: 2000;
+    .page-wrap {
+      padding: 24px;
     }
 
     .modal-content {
       background: #1e1e2e;
-      width: 95%;
+      width: 100%;
       max-width: 900px;
+      margin: 0 auto;
       border-radius: 16px;
       border: 1px solid #313244;
       box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
@@ -80,8 +70,6 @@ import { CorrelationHeatmapComponent } from '../correlation-heatmap/correlation-
 
     .modal-body {
       padding: 24px;
-      max-height: 80vh;
-      overflow-y: auto;
     }
 
     .info-section {

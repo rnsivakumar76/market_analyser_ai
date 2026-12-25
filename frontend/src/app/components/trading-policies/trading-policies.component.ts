@@ -144,8 +144,6 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
   styles: [`
     .policies-container {
       padding: 20px;
-      max-height: 70vh;
-      overflow-y: auto;
     }
 
     .policies-header {

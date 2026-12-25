@@ -166,8 +166,6 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
   styles: [`
     .scanner-container {
       padding: 20px;
-      max-height: 70vh;
-      overflow-y: auto;
     }
 
     .scanner-header {
