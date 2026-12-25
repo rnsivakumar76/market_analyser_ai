@@ -479,6 +479,21 @@ export interface InstrumentAnalysis {
   position_exit?: PositionExitAnalysis;
   intraday_signals?: IntradaySignal[];
   market_regime?: MarketRegime;
+  instrument_profile?: InstrumentProfile;
+}
+
+export interface InstrumentProfile {
+  symbol: string;
+  sample_count: number;
+  regime_counts: Record<string, number>;
+  trade_worthy_count: number;
+  trade_worthy_rate?: number | null;
+  avg_quality_score?: number | null;
+  preferred_regime?: string | null;
+  directional_count: number;
+  first_seen?: string | null;
+  last_seen?: string | null;
+  model_version: string;
 }
 
 export interface MarketRegime {
@@ -654,6 +669,10 @@ export class MarketAnalyzerService {
 
   analyzeSingle(symbol: string, mode: StrategyMode = 'long_term'): Observable<InstrumentAnalysis> {
     return this.http.get<InstrumentAnalysis>(`${this.apiUrl}/analyze/${symbol}?mode=${mode}`);
+  }
+
+  getInstrumentProfile(symbol: string): Observable<InstrumentProfile> {
+    return this.http.get<InstrumentProfile>(`${this.apiUrl}/instruments/${symbol}/profile`);
   }
 
   getInstruments(): Observable<{ instruments: { symbol: string; name: string }[] }> {

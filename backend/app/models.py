@@ -466,6 +466,25 @@ class MarketRegime(BaseModel):
     model_version: str = "regime-rules-v1"
 
 
+class InstrumentProfile(BaseModel):
+    """Accumulated instrument intelligence (SRS V0.2 AI-FR-01).
+
+    Evidence profile built from regime/quality observations over time.
+    Advisory only.
+    """
+    symbol: str
+    sample_count: int = 0
+    regime_counts: Dict[str, int] = {}
+    trade_worthy_count: int = 0
+    trade_worthy_rate: Optional[float] = None
+    avg_quality_score: Optional[float] = None
+    preferred_regime: Optional[str] = None
+    directional_count: int = 0
+    first_seen: Optional[str] = None
+    last_seen: Optional[str] = None
+    model_version: str = "profile-rules-v1"
+
+
 class InstrumentAnalysis(BaseModel):
     symbol: str
     name: str
@@ -503,6 +522,7 @@ class InstrumentAnalysis(BaseModel):
     intraday_signals: Optional[List[IntradaySignal]] = None
     trade_plan: Optional['TradePlan'] = None
     market_regime: Optional[MarketRegime] = None
+    instrument_profile: Optional[InstrumentProfile] = None
 
 
 class PerformanceSummary(BaseModel):

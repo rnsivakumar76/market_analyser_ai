@@ -175,7 +175,8 @@ def analyze_instrument_lazy(
         analyze_market_regime, analyze_trade_quality,
     )
     from .signal_generator import generate_trade_signal
-    from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext
+    from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext, InstrumentProfile
+    from .profile_store import get_profile, record_snapshot
     
     # Default to Long Term if not specified
     if mode is None:
@@ -439,6 +440,35 @@ def analyze_instrument_lazy(
         data_sufficient=execution_data is not None and not execution_data.empty,
     )
 
+    # AI instrument profile (SRS V0.2 AI-FR-01) — accumulate regime/quality
+    # evidence per instrument; writes throttled inside profile_store.
+    instrument_profile = None
+    try:
+        record_snapshot(
+            symbol=symbol,
+            regime=market_regime.regime,
+            trade_worthy=trade_signal.trade_worthy,
+            quality_score=trade_signal.trade_quality.quality_score if trade_signal.trade_quality else None,
+            directional=trade_signal.recommendation.value in ("bullish", "bearish"),
+        )
+        prof = get_profile(symbol)
+        if prof.sample_count > 0:
+            instrument_profile = InstrumentProfile(
+                symbol=symbol,
+                sample_count=prof.sample_count,
+                regime_counts=prof.regime_counts,
+                trade_worthy_count=prof.trade_worthy_count,
+                trade_worthy_rate=prof.trade_worthy_rate,
+                avg_quality_score=prof.avg_quality_score,
+                preferred_regime=prof.preferred_regime,
+                directional_count=prof.directional_count,
+                first_seen=prof.first_seen,
+                last_seen=prof.last_seen,
+                model_version=prof.model_version,
+            )
+    except Exception as _prof_err:
+        logger.warning(f"Instrument profile failed for {symbol}: {_prof_err}")
+
     # ── Canonical trade plan — SINGLE SOURCE OF TRUTH for entry/stop/targets ──
     # Built once from the FINAL volatility levels + structural context. Every UI
     # surface (level card, Strategic Action, Battle Plan, scaling) renders from
@@ -581,6 +611,7 @@ def analyze_instrument_lazy(
         position_exit=position_exit,
         trade_plan=trade_plan,
         market_regime=market_regime,
+        instrument_profile=instrument_profile,
     ), execution_data
 
 # In-memory store for sent alerts
@@ -1201,6 +1232,26 @@ async def validate_instrument_symbol(symbol: str):
     # Validate against data provider
     validation = validate_symbol(symbol_upper)
     return validation
+
+@app.get("/api/instruments/{symbol}/profile")
+async def get_instrument_profile(symbol: str, user_id: str = Depends(get_current_user)):
+    """Return the accumulated AI instrument intelligence profile (AI-FR-01)."""
+    from .profile_store import get_profile
+    from .models import InstrumentProfile
+    prof = get_profile(symbol.upper())
+    return InstrumentProfile(
+        symbol=symbol.upper(),
+        sample_count=prof.sample_count,
+        regime_counts=prof.regime_counts,
+        trade_worthy_count=prof.trade_worthy_count,
+        trade_worthy_rate=prof.trade_worthy_rate,
+        avg_quality_score=prof.avg_quality_score,
+        preferred_regime=prof.preferred_regime,
+        directional_count=prof.directional_count,
+        first_seen=prof.first_seen,
+        last_seen=prof.last_seen,
+        model_version=prof.model_version,
+    )
 
 @app.post("/api/instruments/reset")
 async def reset_instruments(user_id: str = Depends(get_current_user)):

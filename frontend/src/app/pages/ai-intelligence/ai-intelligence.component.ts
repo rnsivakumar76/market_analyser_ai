@@ -73,6 +73,22 @@ interface RegimeGroup {
               <span>Signal: {{ inst.trade_signal.recommendation }}</span>
             </div>
 
+            @if (inst.instrument_profile; as prof) {
+            <div class="profile-line">
+              <span class="pl-tag">PROFILE</span>
+              <span>{{ prof.sample_count }} samples</span>
+              @if (prof.preferred_regime) {
+                <span>fav: {{ prof.preferred_regime.replace('_', ' ') }}</span>
+              }
+              @if (prof.avg_quality_score != null) {
+                <span>avgQ: {{ prof.avg_quality_score }}</span>
+              }
+              @if (prof.trade_worthy_rate != null) {
+                <span>worthy: {{ (prof.trade_worthy_rate * 100) | number:'1.0-0' }}%</span>
+              }
+            </div>
+            }
+
             @if (inst.trade_signal.trade_quality; as tq) {
             <div class="tq-block">
               <div class="tq-row">
@@ -172,6 +188,9 @@ interface RegimeGroup {
     .tq-factors summary { font-size: 0.62rem; color: var(--text-tertiary); cursor: pointer; }
     .tq-factors ul { margin: 6px 0 0; padding-left: 16px; }
     .tq-factors li { font-size: 0.64rem; color: var(--text-tertiary); line-height: 1.5; }
+
+    .profile-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 0.62rem; color: var(--text-tertiary); }
+    .pl-tag { font-size: 0.55rem; font-weight: 800; letter-spacing: 0.5px; color: var(--accent-secondary); background: rgba(99,102,241,0.12); padding: 2px 6px; border-radius: 8px; }
 
     .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
   `]
