@@ -199,10 +199,10 @@ def analyze_instrument_lazy(
         analyze_intermarket_context, analyze_session_context,
         detect_opening_range, calculate_rvol, analyze_commodity_specifics, generate_expert_trade_plan,
         analyze_blowoff_top, analyze_position_exit, build_trade_plan,
-        analyze_market_regime, analyze_trade_quality,
+        analyze_market_regime, analyze_trade_quality, analyze_strategy_selection,
     )
     from .signal_generator import generate_trade_signal
-    from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext, InstrumentProfile
+    from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext, InstrumentProfile, StrategySelectionResult
     from .profile_store import get_profile, record_snapshot
     
     # Default to Long Term if not specified
@@ -500,6 +500,27 @@ def analyze_instrument_lazy(
     except Exception as _ch_err:
         logger.warning(f"Challenger shadow eval failed for {symbol}: {_ch_err}")
 
+    # Strategy selection engine (SRS V0.2 AI-FR-07) — advisory mode
+    # recommendation from regime + profile + drift; never auto-switches.
+    strategy_selection = None
+    try:
+        sel = analyze_strategy_selection(
+            regime=market_regime.regime,
+            regime_confidence=market_regime.confidence,
+            profile_preferred_regime=instrument_profile.preferred_regime if instrument_profile else None,
+            profile_sample_count=instrument_profile.sample_count if instrument_profile else 0,
+            drift_status=instrument_profile.drift_status if instrument_profile else "INSUFFICIENT_DATA",
+        )
+        strategy_selection = StrategySelectionResult(
+            recommended_mode=sel.recommended_mode,
+            action=sel.action.value,
+            confidence=sel.confidence,
+            reasons=sel.reasons,
+            model_version=sel.model_version,
+        )
+    except Exception as _sel_err:
+        logger.warning(f"Strategy selection failed for {symbol}: {_sel_err}")
+
     # ── Canonical trade plan — SINGLE SOURCE OF TRUTH for entry/stop/targets ──
     # Built once from the FINAL volatility levels + structural context. Every UI
     # surface (level card, Strategic Action, Battle Plan, scaling) renders from
@@ -644,6 +665,7 @@ def analyze_instrument_lazy(
         market_regime=market_regime,
         instrument_profile=instrument_profile,
         shadow_evals=shadow_evals,
+        strategy_selection=strategy_selection,
     ), execution_data
 
 # In-memory store for sent alerts

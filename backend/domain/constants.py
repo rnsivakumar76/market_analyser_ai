@@ -205,5 +205,10 @@ DRIFT_REGIME_SHARE_DELTA: float = 0.25   # |recent share − overall share| trig
 DRIFT_QUALITY_DROP: float = 15.0         # avg-quality decline (points) triggering drift
 DRIFT_WORTHY_DROP: float = 0.20          # trade-worthy-rate decline triggering drift
 
+# ── AI Strategy Selection (SRS V0.2 AI-FR-07) ────────────────────────────────
+SEL_MIN_PROFILE_SAMPLES: int = 10        # profile samples needed for agreement boost
+SEL_DRIFT_PENALTY: float = 0.15           # confidence penalty on WARNING drift
+SEL_PROFILE_AGREEMENT_BONUS: float = 0.1  # confidence bonus when profile agrees
+
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

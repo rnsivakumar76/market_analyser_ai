@@ -92,6 +92,19 @@ interface RegimeGroup {
               <span>Signal: {{ inst.trade_signal.recommendation }}</span>
             </div>
 
+            @if (inst.strategy_selection; as sel) {
+            <div class="sel-block">
+              <span class="sel-title">Strategy pick</span>
+              <span class="sel-mode">{{ sel.recommended_mode.replace('_', ' ') }}</span>
+              <span class="sel-action" [class]="'sel-' + sel.action.toLowerCase()">{{ sel.action }}</span>
+              <span class="sel-conf">{{ (sel.confidence * 100) | number:'1.0-0' }}%</span>
+              <details class="sel-reasons">
+                <summary>Why</summary>
+                <ul>@for (r of sel.reasons; track r) { <li>{{ r }}</li> }</ul>
+              </details>
+            </div>
+            }
+
             @if (inst.instrument_profile; as prof) {
             <div class="profile-line">
               <span class="pl-tag">PROFILE</span>
@@ -264,6 +277,18 @@ interface RegimeGroup {
     .sa-diverge, .sa-challenger_only { color: var(--danger); background: rgba(239,68,68,0.12); }
     .sa-champion_only { color: var(--warning); background: rgba(234,179,8,0.12); }
     .shadow-detail { color: var(--text-tertiary); }
+
+    .sel-block { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; font-size: 0.64rem; }
+    .sel-title { font-size: 0.55rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-tertiary); }
+    .sel-mode { font-weight: 700; color: var(--text-primary); text-transform: capitalize; }
+    .sel-action { font-size: 0.55rem; font-weight: 800; padding: 2px 7px; border-radius: 10px; }
+    .sel-trade { color: var(--cell-bullish-text); background: rgba(34,197,94,0.12); }
+    .sel-caution { color: var(--warning); background: rgba(234,179,8,0.12); }
+    .sel-stand_aside { color: var(--danger); background: rgba(239,68,68,0.12); }
+    .sel-conf { color: var(--text-tertiary); }
+    .sel-reasons summary { color: var(--text-tertiary); cursor: pointer; font-size: 0.6rem; }
+    .sel-reasons ul { margin: 4px 0 0; padding-left: 14px; }
+    .sel-reasons li { font-size: 0.6rem; color: var(--text-tertiary); }
 
     .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
   `]

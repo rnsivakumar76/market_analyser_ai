@@ -26,6 +26,7 @@ from .position_exit_analyzer import analyze_position_exit
 from .trade_plan_builder import build_trade_plan
 from .regime_analyzer import analyze_market_regime
 from .trade_quality_analyzer import analyze_trade_quality
+from .selection_analyzer import analyze_strategy_selection
 from .signal_scanner import scan_instrument, scan_all_instruments
 from ..models import (
     CandleAnalysis,
@@ -74,6 +75,7 @@ __all__ = [
     'build_trade_plan',
     'analyze_market_regime',
     'analyze_trade_quality',
+    'analyze_strategy_selection',
     'scan_instrument',
     'scan_all_instruments',
     'TradingPolicy',

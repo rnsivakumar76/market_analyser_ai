@@ -508,6 +508,14 @@ class ChallengerDefinition(BaseModel):
     model_version: str = "challenger-rules-v1"
 
 
+class StrategySelectionResult(BaseModel):
+    recommended_mode: str      # long_term | short_term | intraday | stand_aside
+    action: str                # TRADE | CAUTION | STAND_ASIDE
+    confidence: float
+    reasons: List[str] = []
+    model_version: str = "selection-rules-v1"
+
+
 class ShadowEvaluation(BaseModel):
     challenger_id: str
     challenger_name: str
@@ -567,6 +575,7 @@ class InstrumentAnalysis(BaseModel):
     market_regime: Optional[MarketRegime] = None
     instrument_profile: Optional[InstrumentProfile] = None
     shadow_evals: List[ShadowEvaluation] = []
+    strategy_selection: Optional[StrategySelectionResult] = None
 
 
 class PerformanceSummary(BaseModel):

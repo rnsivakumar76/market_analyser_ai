@@ -481,6 +481,15 @@ export interface InstrumentAnalysis {
   market_regime?: MarketRegime;
   instrument_profile?: InstrumentProfile;
   shadow_evals?: ShadowEvaluation[];
+  strategy_selection?: StrategySelection;
+}
+
+export interface StrategySelection {
+  recommended_mode: 'long_term' | 'short_term' | 'intraday' | 'stand_aside' | string;
+  action: 'TRADE' | 'CAUTION' | 'STAND_ASIDE' | string;
+  confidence: number;
+  reasons: string[];
+  model_version: string;
 }
 
 export interface ShadowEvaluation {
