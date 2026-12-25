@@ -51,7 +51,12 @@ def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str
     
     # Simple cache key: symbol + day + settings hash
     last_date = daily_data.index[-1].strftime('%Y-%m-%d')
-    settings_key = f"{settings.conviction_threshold}_{settings.adx_threshold}" if settings else "default"
+    if settings:
+        settings_key = "_".join(str(getattr(settings, f, "")) for f in (
+            "conviction_threshold", "adx_threshold",
+            "atr_multiplier_tp", "atr_multiplier_sl", "aggressiveness_mode"))
+    else:
+        settings_key = "default"
     cache_key = f"{symbol}_{last_date}_{settings_key}"
     
     if cache_key in cache:

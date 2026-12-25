@@ -13,7 +13,7 @@ from .auth import get_current_user
 from .oauth import router as auth_router
 from .news.geopolitical_routes import router as geopolitical_router
 from .chat_routes import router as chat_router
-from .models import ChallengerCreate, ChallengerStatusUpdate
+from .models import ChallengerCreate, ChallengerStatusUpdate, OptimizerRunRequest
 
 # Base logging
 logging.basicConfig(level=logging.INFO)
@@ -1370,6 +1370,33 @@ async def challenger_decisions(challenger_id: str, limit: int = 50,
     if not challenger_store.get_challenger(challenger_id):
         raise HTTPException(status_code=404, detail="Challenger not found")
     return {"decisions": challenger_store.query_decisions(challenger_id, limit=min(limit, 200))}
+
+
+# ── Parameter Optimisation (SRS V0.2 AI-FR-10) ───────────────────────────────
+# Walk-forward search over StrategySettings signal params; output is a
+# CANDIDATE challenger, never a live-settings change.
+
+@app.post("/api/optimizer/run")
+async def run_optimizer(body: OptimizerRunRequest, user_id: str = Depends(get_current_user)):
+    """Run a walk-forward parameter optimisation for one symbol."""
+    from .optimizer import run_optimization
+    result = run_optimization(
+        symbol=body.symbol,
+        n_trials=body.n_trials,
+        seed=body.seed,
+        create_challenger=body.create_challenger,
+    )
+    if "error" in result:
+        raise HTTPException(status_code=422, detail=result["error"])
+    return result
+
+
+@app.get("/api/optimizer/runs")
+async def list_optimizer_runs(symbol: Optional[str] = None, limit: int = 10,
+                              user_id: str = Depends(get_current_user)):
+    """List recent optimisation runs (trial details stripped)."""
+    from .optimizer import list_runs
+    return {"runs": list_runs(symbol=symbol, limit=min(limit, 26))}
 
 
 @app.post("/api/instruments/reset")

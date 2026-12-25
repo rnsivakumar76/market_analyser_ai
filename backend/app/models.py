@@ -526,6 +526,13 @@ class ShadowEvaluation(BaseModel):
     notes: str = ""
 
 
+class OptimizerRunRequest(BaseModel):
+    symbol: str
+    n_trials: int = 12
+    seed: int = 42
+    create_challenger: bool = False
+
+
 class WeeklyReportMeta(BaseModel):
     report_id: str
     week_key: str
