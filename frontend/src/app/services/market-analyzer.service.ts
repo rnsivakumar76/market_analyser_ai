@@ -727,4 +727,28 @@ export class MarketAnalyzerService {
   triggerSignalScan(): Observable<SignalScanResult> {
     return this.http.post<SignalScanResult>(`${this.apiUrl}/signals/scan`, {}).pipe(timeout(60000));
   }
+
+  // ──────────────────────────────────────────────────────────────────────────────
+  // Trading Decision Agent
+  // ──────────────────────────────────────────────────────────────────────────────
+
+  getTradingPolicies(): Observable<{ policies: any[] }> {
+    return this.http.get<{ policies: any[] }>(`${this.apiUrl}/trading-policies`);
+  }
+
+  saveTradingPolicy(policy: any): Observable<any> {
+    return this.http.post(`${this.apiUrl}/trading-policies`, policy);
+  }
+
+  deleteTradingPolicy(symbol: string): Observable<any> {
+    return this.http.delete(`${this.apiUrl}/trading-policies/${symbol}`);
+  }
+
+  runSignalScan(instruments: any[], useAi: boolean = false, sendTelegram: boolean = false): Observable<{ results: any[]; scanned: number; active_policies: number; ai_enabled: boolean; telegram_enabled: boolean }> {
+    return this.http.post<{ results: any[]; scanned: number; active_policies: number; ai_enabled: boolean; telegram_enabled: boolean }>(`${this.apiUrl}/signal-scan`, { instruments, use_ai: useAi, send_telegram: sendTelegram });
+  }
+
+  testTelegram(): Observable<{ message: string }> {
+    return this.http.post<{ message: string }>(`${this.apiUrl}/telegram-test`, null);
+  }
 }

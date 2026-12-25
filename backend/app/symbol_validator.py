@@ -6,7 +6,7 @@ and provides suggestions for corrections when symbols are not recognized.
 """
 import logging
 from typing import Dict, List, Optional, Tuple
-from .twelvedata_fetcher import TwelveDataFetcher
+from .data_fetcher import get_market_data_fetcher
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ class SymbolValidator:
     """Validates symbols against data provider support."""
     
     def __init__(self, api_key: Optional[str] = None):
-        self.fetcher = TwelveDataFetcher(api_key=api_key)
+        self.fetcher = get_market_data_fetcher(api_key=api_key)
     
     def normalize_symbol(self, symbol: str) -> str:
         """Normalize symbol to standard format (uppercase, remove spaces)."""

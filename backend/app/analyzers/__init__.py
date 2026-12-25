@@ -24,7 +24,18 @@ from .block_flow_analyzer import detect_block_flow
 from .blowoff_top_analyzer import analyze_blowoff_top
 from .position_exit_analyzer import analyze_position_exit
 from .trade_plan_builder import build_trade_plan
-from ..models import CandleAnalysis, PerformanceSummary, CorrelationData, PullbackWarningAnalysis
+from .signal_scanner import scan_instrument, scan_all_instruments
+from ..models import (
+    CandleAnalysis,
+    PerformanceSummary,
+    CorrelationData,
+    PullbackWarningAnalysis,
+    TradingPolicy,
+    SignalScanResult,
+    SignalRecommendation,
+    TradingDirection,
+    EntryStrategy,
+)
 
 __all__ = [
     'analyze_monthly_trend',
@@ -58,5 +69,12 @@ __all__ = [
     'detect_block_flow',
     'analyze_blowoff_top',
     'analyze_position_exit',
-    'build_trade_plan'
+    'build_trade_plan',
+    'scan_instrument',
+    'scan_all_instruments',
+    'TradingPolicy',
+    'SignalScanResult',
+    'SignalRecommendation',
+    'TradingDirection',
+    'EntryStrategy'
 ]

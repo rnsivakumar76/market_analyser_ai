@@ -105,6 +105,32 @@ variable "session_secret" {
   default     = "market-analyser-session-secret-key-change-it"
 }
 
+variable "data_provider" {
+  description = "Market-data provider: oanda or twelvedata"
+  type        = string
+  default     = "oanda"
+}
+
+variable "oanda_environment" {
+  description = "OANDA API environment: live or practice"
+  type        = string
+  default     = "live"
+}
+
+variable "oanda_account_id" {
+  description = "OANDA live account ID"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "oanda_api_token" {
+  description = "OANDA personal access token"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "twelvedata_api_key" {
   description = "Twelve Data API Key"
   type        = string

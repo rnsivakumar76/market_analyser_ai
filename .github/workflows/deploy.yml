@@ -196,6 +196,10 @@ jobs:
             -var="google_client_secret=${{ secrets.GOOGLE_CLIENT_SECRET }}" \
             -var="jwt_secret_key=${{ secrets.JWT_SECRET_KEY }}" \
             -var="session_secret=${{ secrets.SESSION_SECRET || secrets.JWT_SECRET_KEY }}" \
+            -var="data_provider=oanda" \
+            -var="oanda_environment=live" \
+            -var="oanda_account_id=${{ secrets.OANDA_ACCOUNT_ID }}" \
+            -var="oanda_api_token=${{ secrets.OANDA_API_TOKEN }}" \
             -var="twelvedata_api_key=${{ secrets.TWELVEDATA_API_KEY }}" \
             -var="fmp_api_key=${{ secrets.FMP_API_KEY }}" \
             -var="news_api_key=${{ secrets.NEWS_API_KEY }}" \

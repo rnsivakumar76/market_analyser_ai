@@ -18,12 +18,14 @@ import { GeopoliticalAnalysisComponent } from './components/geopolitical-analysi
 import { PyramidManagerComponent } from './components/pyramid-manager/pyramid-manager.component';
 import { ThemeService } from './services/theme.service';
 import { ThemeToggleComponent } from './components/theme-toggle/theme-toggle.component';
+import { TradingPoliciesComponent } from './components/trading-policies/trading-policies.component';
+import { SignalScannerComponent } from './components/signal-scanner/signal-scanner.component';
 import { interval, Subscription, timer } from 'rxjs';
 
 @Component({
   selector: 'app-root',
   standalone: true,
-  imports: [CommonModule, InstrumentCardComponent, SettingsComponent, StrategySettingsComponent, CorrelationModalComponent, UserManualComponent, LoginComponent, WatchlistHeatmapComponent, OrbDashboardComponent, OpportunitiesOverviewComponent, AiCopilotComponent, TradeJournalComponent, SmartAlertsComponent, GeopoliticalAnalysisComponent, PyramidManagerComponent, ThemeToggleComponent],
+  imports: [CommonModule, InstrumentCardComponent, SettingsComponent, StrategySettingsComponent, CorrelationModalComponent, UserManualComponent, LoginComponent, WatchlistHeatmapComponent, OrbDashboardComponent, OpportunitiesOverviewComponent, AiCopilotComponent, TradeJournalComponent, SmartAlertsComponent, GeopoliticalAnalysisComponent, PyramidManagerComponent, ThemeToggleComponent, TradingPoliciesComponent, SignalScannerComponent],
   templateUrl: './app.html',
   styleUrl: './app.scss'
 })
@@ -46,6 +48,8 @@ export class App implements OnInit, OnDestroy {
   showSmartAlerts = signal(false);
   showGeopoliticalAnalysis = signal(false);
   showPyramidManager = signal(false);
+  showTradingPolicies = signal(false);
+  showSignalScanner = signal(false);
   showContextMenu = signal(false);
   lastUpdatedTime = signal<string>('');
   weeklyPerformance = signal<WeeklyPerformance | null>(null);

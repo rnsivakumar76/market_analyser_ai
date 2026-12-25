@@ -528,6 +528,78 @@ class StrategySettings(BaseModel):
     aggressiveness_mode: str = "balanced"  # "conservative" | "balanced" | "aggressive"
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# Trading Decision Agent Models
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TradingDirection(str, Enum):
+    LONG = "long"
+    SHORT = "short"
+    BOTH = "both"
+    OFF = "off"
+
+
+class EntryStrategy(str, Enum):
+    PULLBACK_UPTREND = "pullback_uptrend"  # Buy pullbacks in established uptrend
+    SUPPORT_REBOUND = "support_rebound"  # Buy confirmed support rebounds
+    RALLY_RESISTANCE = "rally_resistance"  # Sell rallies into resistance
+    BREAKOUT = "breakout"  # Trade breakouts with momentum
+    MEAN_REVERSION = "mean_reversion"  # Trade ranges/fades
+
+
+class TradingPolicy(BaseModel):
+    """Per-instrument trading policy configuration."""
+    symbol: str
+    name: str
+    allowed_direction: TradingDirection
+    entry_strategy: EntryStrategy
+    min_ema_trend: int = 20  # Minimum EMA period for trend confirmation
+    max_rsi_entry: float = 70.0  # Don't enter if RSI above this (for longs)
+    min_rsi_entry: float = 30.0  # Don't enter if RSI below this (for shorts)
+    max_risk_per_trade_percent: float = 0.5  # Override global if needed
+    max_position_size: Optional[int] = None  # Max units/lots
+    require_atr_filter: bool = True  # Check ATR regime before entry
+    require_adx_filter: bool = True  # Check ADX trend strength
+    enabled: bool = True
+    notes: str = ""
+
+
+class SignalRecommendation(str, Enum):
+    LONG = "LONG"
+    SHORT = "SHORT"
+    WAIT = "WAIT"
+
+
+class SignalCondition(BaseModel):
+    """Individual condition contributing to the signal."""
+    name: str
+    status: str  # "PASS" | "FAIL" | "NEUTRAL"
+    value: float
+    threshold: float
+    description: str
+
+
+class SignalScanResult(BaseModel):
+    """Result of scanning an instrument against its trading policy."""
+    symbol: str
+    policy: TradingPolicy
+    current_price: float
+    timestamp: str
+    recommendation: SignalRecommendation
+    confidence: float  # 0-100
+    conditions: List[SignalCondition]
+    trend_status: str  # "bullish" | "bearish" | "neutral"
+    rsi_value: float
+    atr_value: float
+    entry_zone: Optional[float] = None
+    stop_loss: Optional[float] = None
+    take_profit: Optional[float] = None
+    risk_reward_ratio: Optional[float] = None
+    reason: str = ""
+    violation_reason: str = ""  # If recommendation is WAIT due to policy violation
+    ai_explanation: Optional[Dict[str, Any]] = None  # AI-generated explanation
+
+
 class PositionExitAnalysis(BaseModel):
     """Systematic loss-cutting analysis for existing positions."""
     should_exit: bool

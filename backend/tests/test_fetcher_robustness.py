@@ -245,8 +245,8 @@ class TestNormalizeDf:
 class TestDataFetcherWrapper:
 
     def test_interval_1d_normalised_to_1day(self):
-        """data_fetcher.fetch_historical_data('1d') → calls TwelveData with '1day'."""
-        with patch("app.data_fetcher.get_td_fetcher") as mock_get:
+        """data_fetcher.fetch_historical_data('1d') → calls provider with '1day'."""
+        with patch("app.data_fetcher.get_market_data_fetcher") as mock_get:
             mock_td = MagicMock(spec=TwelveDataFetcher)
             mock_td._normalize_interval.side_effect = lambda x: TwelveDataFetcher._INTERVAL_ALIASES.get(x.lower(), x)
             mock_td.fetch_historical_data.return_value = _make_ohlcv()

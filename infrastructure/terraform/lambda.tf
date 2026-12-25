@@ -9,8 +9,8 @@ resource "aws_lambda_function" "api" {
   image_uri     = var.backend_image
 
   # Max 15 minutes timeout to ensure long data fetching (like yfinance) isn't killed
-  timeout       = 900
-  memory_size   = 3008
+  timeout     = 900
+  memory_size = 3008
 
   environment {
     variables = {
@@ -21,14 +21,18 @@ resource "aws_lambda_function" "api" {
       GOOGLE_CLIENT_SECRET = var.google_client_secret
       JWT_SECRET_KEY       = var.jwt_secret_key
       SESSION_SECRET       = var.session_secret
+      DATA_PROVIDER        = var.data_provider
+      OANDA_ENVIRONMENT    = var.oanda_environment
+      OANDA_ACCOUNT_ID     = var.oanda_account_id
+      OANDA_API_TOKEN      = var.oanda_api_token
       TWELVEDATA_API_KEY   = var.twelvedata_api_key
       FMP_API_KEY          = var.fmp_api_key
       NEWS_API_KEY         = var.news_api_key
       TELEGRAM_BOT_TOKEN   = var.telegram_bot_token
       TELEGRAM_CHAT_ID     = var.telegram_chat_id
-      FRONTEND_URL          = var.domain_name != "" ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}"
-      GOOGLE_REDIRECT_URI   = var.domain_name != "" ? "https://${var.domain_name}/api/auth/callback" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}/api/auth/callback"
-      LOG_LEVEL             = "INFO"
+      FRONTEND_URL         = var.domain_name != "" ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}"
+      GOOGLE_REDIRECT_URI  = var.domain_name != "" ? "https://${var.domain_name}/api/auth/callback" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}/api/auth/callback"
+      LOG_LEVEL            = "INFO"
     }
   }
 
@@ -99,22 +103,22 @@ resource "aws_cloudwatch_event_target" "lambda_target" {
 
   # Mangum handler expects an API Gateway v2 event payload. We mock an HTTP GET request to /api/analyze here!
   input = jsonencode({
-    "version": "2.0",
-    "routeKey": "GET /api/analyze",
-    "rawPath": "/api/analyze",
-    "rawQueryString": "",
-    "headers": {
-      "host": "localhost",
-      "x-internal-trigger": "scheduler"
+    "version" : "2.0",
+    "routeKey" : "GET /api/analyze",
+    "rawPath" : "/api/analyze",
+    "rawQueryString" : "",
+    "headers" : {
+      "host" : "localhost",
+      "x-internal-trigger" : "scheduler"
     },
-    "requestContext": {
-      "http": {
-        "method": "GET",
-        "path": "/api/analyze",
-        "sourceIp": "127.0.0.1"
+    "requestContext" : {
+      "http" : {
+        "method" : "GET",
+        "path" : "/api/analyze",
+        "sourceIp" : "127.0.0.1"
       }
     },
-    "isBase64Encoded": false
+    "isBase64Encoded" : false
   })
 }
 
@@ -142,24 +146,24 @@ resource "aws_cloudwatch_event_target" "signal_scan_target" {
   arn       = aws_lambda_function.api.arn
 
   input = jsonencode({
-    "version"        : "2.0",
-    "routeKey"       : "POST /api/signals/scan",
-    "rawPath"        : "/api/signals/scan",
+    "version" : "2.0",
+    "routeKey" : "POST /api/signals/scan",
+    "rawPath" : "/api/signals/scan",
     "rawQueryString" : "",
-    "headers"        : {
-      "host"                : "localhost",
-      "x-internal-trigger"  : "signal-scanner",
-      "content-type"        : "application/json"
+    "headers" : {
+      "host" : "localhost",
+      "x-internal-trigger" : "signal-scanner",
+      "content-type" : "application/json"
     },
     "requestContext" : {
       "http" : {
-        "method"   : "POST",
-        "path"     : "/api/signals/scan",
+        "method" : "POST",
+        "path" : "/api/signals/scan",
         "sourceIp" : "127.0.0.1"
       }
     },
-    "body"           : "{}",
-    "isBase64Encoded": false
+    "body" : "{}",
+    "isBase64Encoded" : false
   })
 }
 

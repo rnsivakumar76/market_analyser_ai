@@ -660,8 +660,8 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         benchmarks_data = _BENCHMARK_CACHE["data"]
     else:
         logger.info(f"[BENCHMARKS] Cache miss or expired — fetching fresh via BATCH (bench={bench_interval}, exec={exec_interval})")
-        from .twelvedata_fetcher import TwelveDataFetcher
-        shared_fetcher = TwelveDataFetcher()
+        from .data_fetcher import get_market_data_fetcher
+        shared_fetcher = get_market_data_fetcher()
         # Fetch SPX/BTC in their own batch — isolate DXY/TNX so a DXY failure
         # cannot contaminate the SPX/BTC chunk (DXY is invalid on some API plans)
         core_bench = ["SPX", "BTC"]
@@ -716,8 +716,8 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
     # Macro/Pullback are cached for 4 hours in analyze_instrument_lazy because they change slowly.
     # Note: Use the ALREADY DEFINED shared_fetcher or create if benchmarking was skipped
     if 'shared_fetcher' not in locals():
-        from .twelvedata_fetcher import TwelveDataFetcher
-        shared_fetcher = TwelveDataFetcher()
+        from .data_fetcher import get_market_data_fetcher
+        shared_fetcher = get_market_data_fetcher()
         
     sym_list = [inst['symbol'] for inst in instruments]
     exec_fetch_interval = "1day" if mode == StrategyMode.LONG_TERM else "1h"
@@ -1495,6 +1495,220 @@ async def delete_trade(trade_id: str, user_id: str = Depends(get_current_user)):
     _save_journal_legacy(trades, user_id)
     return {"message": "Trade removed"}
 
+
+# ─── Trading Decision Agent ────────────────────────────────────────
+
+from .ai_explainer import get_ai_explainer
+from .telegram_notifier import get_telegram_notifier
+
+_TRADING_POLICIES_CACHE = {}  # user_id -> [TradingPolicy]
+
+
+def _load_trading_policies(user_id: str) -> list:
+    """Load trading policies from DynamoDB or local file."""
+    if nexus_db.is_dynamo_enabled():
+        try:
+            # Query for policies (we'll use a simple pattern: POLICY#{symbol})
+            import boto3
+            table_name = os.environ.get('DYNAMODB_TABLE')
+            dynamodb = boto3.resource('dynamodb')
+            table = dynamodb.Table(table_name)
+            response = table.query(
+                KeyConditionExpression='PK = :pk AND begins_with(SK, :sk_prefix)',
+                ExpressionAttributeValues={
+                    ':pk': f"USER#{user_id}",
+                    ':sk_prefix': 'POLICY#'
+                }
+            )
+            # Clean items (convert Decimals to float)
+            from decimal import Decimal
+            cleaned = []
+            for item in response.get('Items', []):
+                cleaned_item = {}
+                for k, v in item.items():
+                    if k in ('PK', 'SK', 'entity_type'):
+                        continue
+                    if isinstance(v, Decimal):
+                        cleaned_item[k] = float(v)
+                    else:
+                        cleaned_item[k] = v
+                cleaned.append(cleaned_item)
+            return cleaned
+        except Exception as e:
+            logger.error(f"DynamoDB policy load failed: {e}")
+
+    # Fallback: local file
+    from pathlib import Path
+    path = Path(__file__).parent.parent / "cache" / f"policies_{user_id}.json"
+    if path.exists():
+        import json
+        with open(path, 'r') as f:
+            return json.load(f)
+    return []
+
+
+def _save_trading_policies(policies: list, user_id: str):
+    """Save trading policies to DynamoDB or local file."""
+    if nexus_db.is_dynamo_enabled():
+        try:
+            import boto3
+            from decimal import Decimal
+            table_name = os.environ.get('DYNAMODB_TABLE')
+            dynamodb = boto3.resource('dynamodb')
+            table = dynamodb.Table(table_name)
+
+            # Delete existing policies
+            existing = _load_trading_policies(user_id)
+            for pol in existing:
+                table.delete_item(
+                    Key={
+                        'PK': f"USER#{user_id}",
+                        'SK': f"POLICY#{pol.get('symbol', '').upper()}"
+                    }
+                )
+
+            # Save new policies
+            for pol in policies:
+                def convert_value(v):
+                    if isinstance(v, float):
+                        return Decimal(str(v))
+                    if isinstance(v, dict):
+                        return {k: convert_value(val) for k, val in v.items()}
+                    if isinstance(v, list):
+                        return [convert_value(item) for item in v]
+                    return v
+
+                item = {
+                    'PK': f"USER#{user_id}",
+                    'SK': f"POLICY#{pol.get('symbol', '').upper()}",
+                    'entity_type': 'policy',
+                    **{k: convert_value(v) for k, v in pol.items() if k not in ('PK', 'SK', 'entity_type')}
+                }
+                table.put_item(Item=item)
+
+            logger.info(f"Saved {len(policies)} policies to DynamoDB")
+            return
+        except Exception as e:
+            logger.error(f"DynamoDB policy save failed: {e}")
+
+    # Fallback: local file
+    from pathlib import Path
+    import json
+    path = Path(__file__).parent.parent / "cache" / f"policies_{user_id}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, 'w') as f:
+        json.dump(policies, f)
+
+
+@app.get("/api/trading-policies")
+async def get_trading_policies(user_id: str = Depends(get_current_user)):
+    """Get all trading policies for the user."""
+    policies = _load_trading_policies(user_id)
+    return {"policies": policies}
+
+
+@app.post("/api/trading-policies")
+async def save_trading_policy(request: Request, user_id: str = Depends(get_current_user)):
+    """Save or update a trading policy."""
+    from .analyzers import TradingPolicy
+    from .models import TradingDirection, EntryStrategy
+
+    data = await request.json()
+
+    # Convert string enums to actual enums
+    if isinstance(data.get('allowed_direction'), str):
+        data['allowed_direction'] = TradingDirection(data['allowed_direction'])
+    if isinstance(data.get('entry_strategy'), str):
+        data['entry_strategy'] = EntryStrategy(data['entry_strategy'])
+
+    policy = TradingPolicy(**data)
+
+    # Load existing policies
+    policies = _load_trading_policies(user_id)
+
+    # Update or add
+    existing_idx = None
+    for i, p in enumerate(policies):
+        if p.get('symbol', '').upper() == policy.symbol.upper():
+            existing_idx = i
+            break
+
+    if existing_idx is not None:
+        policies[existing_idx] = policy.model_dump()
+    else:
+        policies.append(policy.model_dump())
+
+    _save_trading_policies(policies, user_id)
+    return {"message": "Policy saved", "policy": policy.model_dump()}
+
+
+@app.delete("/api/trading-policies/{symbol}")
+async def delete_trading_policy(symbol: str, user_id: str = Depends(get_current_user)):
+    """Delete a trading policy."""
+    policies = _load_trading_policies(user_id)
+    policies = [p for p in policies if p.get('symbol', '').upper() != symbol.upper()]
+    _save_trading_policies(policies, user_id)
+    return {"message": "Policy removed"}
+
+
+@app.post("/api/signal-scan")
+async def run_signal_scan(request: Request, user_id: str = Depends(get_current_user)):
+    """Run a signal scan on all instruments with active policies."""
+    from .analyzers import scan_all_instruments, TradingPolicy
+    from .models import TradingDirection, EntryStrategy
+    from .ai_explainer import get_ai_explainer
+    from .telegram_notifier import get_telegram_notifier
+
+    data = await request.json()
+    instruments = data.get('instruments', [])
+    use_ai = data.get('use_ai', False)
+    send_telegram = data.get('send_telegram', False)
+
+    # Load policies
+    policies_data = _load_trading_policies(user_id)
+    policies = [
+        TradingPolicy(
+            **{
+                **p,
+                'allowed_direction': TradingDirection(p['allowed_direction']) if isinstance(p.get('allowed_direction'), str) else p['allowed_direction'],
+                'entry_strategy': EntryStrategy(p['entry_strategy']) if isinstance(p.get('entry_strategy'), str) else p['entry_strategy'],
+            }
+        )
+        for p in policies_data
+    ]
+
+    if not policies:
+        return {"results": [], "message": "No active trading policies configured"}
+
+    # Get AI explainer and Telegram notifier if requested
+    ai_explainer = get_ai_explainer() if use_ai else None
+    telegram_notifier = get_telegram_notifier() if send_telegram else None
+
+    # Run scan
+    results = scan_all_instruments(instruments, policies, ai_explainer, telegram_notifier)
+
+    return {
+        "results": [r.model_dump() for r in results],
+        "scanned": len(instruments),
+        "active_policies": len(policies),
+        "ai_enabled": use_ai,
+        "telegram_enabled": send_telegram,
+    }
+
+
+@app.post("/api/telegram-test")
+async def test_telegram(user_id: str = Depends(get_current_user)):
+    """Send a test message to verify Telegram configuration."""
+    from .telegram_notifier import get_telegram_notifier
+
+    notifier = get_telegram_notifier()
+    success = await notifier.send_test_message()
+
+    if success:
+        return {"message": "Test message sent successfully"}
+    else:
+        return {"message": "Failed to send test message. Check BOT_TOKEN and CHAT_ID environment variables."}
+
 # ─── Admin: Migration & Status ───────────────────────────────────
 
 @app.get("/api/db-status")
@@ -1634,8 +1848,8 @@ async def scan_signals(user_id: str = Depends(get_current_user)):
     # Expire stale signals first
     expire_old_signals()
 
-    from .twelvedata_fetcher import TwelveDataFetcher
-    fetcher   = TwelveDataFetcher()
+    from .data_fetcher import get_market_data_fetcher
+    fetcher = get_market_data_fetcher()
     sym_list  = [i["symbol"].upper() for i in instruments]
 
     # Fetch all three timeframes in parallel

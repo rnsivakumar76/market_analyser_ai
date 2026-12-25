@@ -8,6 +8,10 @@ services:
     environment:
       - USE_MOCK_DATA=false
       - PYTHONUNBUFFERED=1
+      - DATA_PROVIDER=oanda
+      - OANDA_ENVIRONMENT=live
+      - OANDA_ACCOUNT_ID=${OANDA_ACCOUNT_ID}
+      - OANDA_API_TOKEN=${OANDA_API_TOKEN}
     volumes:
       - ./backend:/app
       - /app/venv # Don't overwrite container venv with host if it exists

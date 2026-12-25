@@ -40,6 +40,8 @@
           <button class="ctx-item" (click)="showTradeJournal.set(true); showContextMenu.set(false)">&#128210; Trade Journal</button>
           <button class="ctx-item" (click)="showSmartAlerts.set(true); showContextMenu.set(false)">&#128276; Smart Alerts</button>
           <button class="ctx-item" (click)="showGeopoliticalAnalysis.set(true); showContextMenu.set(false)">&#127758; Geopolitical</button>
+          <button class="ctx-item" (click)="showTradingPolicies.set(true); showContextMenu.set(false)">&#128214; Trading Policies</button>
+          <button class="ctx-item" (click)="showSignalScanner.set(true); showContextMenu.set(false)">&#128269; Signal Scanner</button>
         </div>
         }
       </div>
@@ -643,6 +645,14 @@
 
   @if (showGeopoliticalAnalysis()) {
   <app-geopolitical-analysis (close)="showGeopoliticalAnalysis.set(false)"></app-geopolitical-analysis>
+  }
+
+  @if (showTradingPolicies()) {
+  <app-trading-policies [show]="true" (close)="showTradingPolicies.set(false)"></app-trading-policies>
+  }
+
+  @if (showSignalScanner()) {
+  <app-signal-scanner [instruments]="instruments()" (close)="showSignalScanner.set(false)"></app-signal-scanner>
   }
 </div>
 } @else {
