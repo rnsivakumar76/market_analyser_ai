@@ -68,10 +68,33 @@ interface RegimeGroup {
               }
             </ul>
             <div class="rc-meta">
-              <span>ADX {{ inst.daily_strength?.adx | number:'1.1-1' }}</span>
-              <span>ATR regime: {{ inst.volatility_risk?.atr_regime }}</span>
-              <span>Signal: {{ inst.trade_signal?.recommendation }}</span>
+              <span>ADX {{ inst.daily_strength.adx | number:'1.1-1' }}</span>
+              <span>ATR regime: {{ inst.volatility_risk.atr_regime }}</span>
+              <span>Signal: {{ inst.trade_signal.recommendation }}</span>
             </div>
+
+            @if (inst.trade_signal.trade_quality; as tq) {
+            <div class="tq-block">
+              <div class="tq-row">
+                <span class="tq-label">Trade Quality</span>
+                <span class="tq-score" [class]="'tq-' + tq.confidence.toLowerCase()">{{ tq.quality_score }}</span>
+                <span class="tq-conf">{{ tq.confidence }}</span>
+              </div>
+              <div class="rc-conf-bar"><div class="rc-conf-fill" [style.width.%]="tq.quality_score"></div></div>
+              @if (tq.win_probability != null) {
+              <div class="tq-stats">
+                <span>Win prob: <strong>{{ (tq.win_probability * 100) | number:'1.0-0' }}%</strong></span>
+                <span>Exp: <strong [class.positive]="(tq.expected_r ?? 0) > 0" [class.negative]="(tq.expected_r ?? 0) <= 0">{{ tq.expected_r != null ? (tq.expected_r > 0 ? '+' : '') + tq.expected_r + 'R' : '—' }}</strong></span>
+              </div>
+              }
+              <details class="tq-factors">
+                <summary>Why this score</summary>
+                <ul>
+                  @for (f of tq.factors; track f) { <li>{{ f }}</li> }
+                </ul>
+              </details>
+            </div>
+            }
           </div>
           }
         }
@@ -133,6 +156,22 @@ interface RegimeGroup {
     .rc-reasons li { font-size: 0.68rem; color: var(--text-tertiary); line-height: 1.5; }
 
     .rc-meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 0.62rem; color: var(--text-tertiary); border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+
+    .tq-block { margin-top: 10px; border-top: 1px dashed var(--border-color); padding-top: 10px; }
+    .tq-row { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .tq-label { font-size: 0.62rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-tertiary); flex: 1; }
+    .tq-score { font-size: 0.85rem; font-weight: 800; }
+    .tq-conf { font-size: 0.58rem; font-weight: 800; padding: 2px 7px; border-radius: 10px; background: var(--bg-tertiary); color: var(--text-secondary); }
+    .tq-high .tq-score, .tq-conf.tq-high { color: var(--cell-bullish-text); }
+    .tq-medium .tq-score { color: var(--cell-neutral-text); }
+    .tq-low .tq-score, .tq-insufficient .tq-score { color: var(--cell-bearish-text); }
+    .tq-stats { display: flex; gap: 14px; margin-top: 6px; font-size: 0.68rem; color: var(--text-secondary); }
+    .tq-stats .positive { color: var(--cell-bullish-text); }
+    .tq-stats .negative { color: var(--cell-bearish-text); }
+    .tq-factors { margin-top: 6px; }
+    .tq-factors summary { font-size: 0.62rem; color: var(--text-tertiary); cursor: pointer; }
+    .tq-factors ul { margin: 6px 0 0; padding-left: 16px; }
+    .tq-factors li { font-size: 0.64rem; color: var(--text-tertiary); line-height: 1.5; }
 
     .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
   `]

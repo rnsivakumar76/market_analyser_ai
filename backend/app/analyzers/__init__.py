@@ -25,6 +25,7 @@ from .blowoff_top_analyzer import analyze_blowoff_top
 from .position_exit_analyzer import analyze_position_exit
 from .trade_plan_builder import build_trade_plan
 from .regime_analyzer import analyze_market_regime
+from .trade_quality_analyzer import analyze_trade_quality
 from .signal_scanner import scan_instrument, scan_all_instruments
 from ..models import (
     CandleAnalysis,
@@ -72,6 +73,7 @@ __all__ = [
     'analyze_position_exit',
     'build_trade_plan',
     'analyze_market_regime',
+    'analyze_trade_quality',
     'scan_instrument',
     'scan_all_instruments',
     'TradingPolicy',

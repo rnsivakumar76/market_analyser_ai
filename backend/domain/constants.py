@@ -178,5 +178,25 @@ REGIME_ADX_TRENDING: float = 30.0      # ADX >= this + direction = trending regi
 REGIME_ADX_RANGING: float = 20.0       # ADX < this (or neutral bias) = ranging regime
 REGIME_VOLATILITY_BLOCKING: tuple = ("EXTREME",)  # ATR regimes that suppress new entries
 
+# ── AI Trade Quality Scoring (SRS V0.2 AI-FR-03, rule-based baseline) ────────
+TQ_BASE_SCORE: int = 50
+TQ_REGIME_ALIGNED_BONUS: int = 20       # regime trend direction matches signal
+TQ_REGIME_MISALIGNED_PENALTY: int = 20  # regime trend opposes signal
+TQ_REGIME_RANGING_PENALTY: int = 10     # trend signal inside a range
+TQ_REGIME_VOL_PENALTY: int = 25         # ELEVATED_VOL regime
+TQ_ADX_STRONG_BONUS: int = 10           # ADX >= REGIME_ADX_TRENDING
+TQ_ADX_WEAK_PENALTY: int = 10           # ADX < REGIME_ADX_RANGING
+TQ_RSI_EXTREME_PENALTY: int = 10        # RSI overbought/oversold vs signal
+TQ_ATR_LOW_BONUS: int = 5               # compressed volatility = tighter stops
+TQ_ATR_ELEVATED_PENALTY: int = 10
+TQ_ATR_EXTREME_PENALTY: int = 20
+TQ_WORTHY_BONUS: int = 10               # composite signal already trade-worthy
+TQ_PULLBACK_WARNING_PENALTY: int = 15
+TQ_OUTPERFORM_BONUS: int = 8            # relative strength vs benchmark
+TQ_PROB_BASE: float = 0.35              # win-probability mapping: base + score% * range
+TQ_PROB_RANGE: float = 0.35             # → probability band 35%–70%
+TQ_AVG_WIN_R: float = 1.5               # assumed average win in R (research baseline)
+TQ_COST_R: float = 0.1                  # modeled round-trip cost in R
+
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

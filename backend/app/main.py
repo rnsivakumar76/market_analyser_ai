@@ -172,7 +172,7 @@ def analyze_instrument_lazy(
         analyze_intermarket_context, analyze_session_context,
         detect_opening_range, calculate_rvol, analyze_commodity_specifics, generate_expert_trade_plan,
         analyze_blowoff_top, analyze_position_exit, build_trade_plan,
-        analyze_market_regime,
+        analyze_market_regime, analyze_trade_quality,
     )
     from .signal_generator import generate_trade_signal
     from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext
@@ -420,6 +420,22 @@ def analyze_instrument_lazy(
         direction=strength.signal.value if strength.signal is not None else "neutral",
         atr_regime=volatility.atr_regime,
         atr_percentile=volatility.atr_percentile_rank,
+        data_sufficient=execution_data is not None and not execution_data.empty,
+    )
+
+    # AI trade quality assessment (SRS V0.2 AI-FR-03) — advisory score
+    # attached to the signal; never gates orders.
+    trade_signal.trade_quality = analyze_trade_quality(
+        direction=trade_signal.recommendation.value,
+        trade_worthy=trade_signal.trade_worthy,
+        signal_score=trade_signal.score,
+        adx=float(strength.adx) if strength.adx is not None else None,
+        rsi=float(strength.rsi) if strength.rsi is not None else None,
+        atr_regime=volatility.atr_regime,
+        atr_percentile=volatility.atr_percentile_rank,
+        regime=market_regime.regime,
+        pullback_warning=bool(pullback_warning and pullback_warning.is_warning),
+        is_outperforming=bool(rs_analysis and rs_analysis.is_outperforming),
         data_sufficient=execution_data is not None and not execution_data.empty,
     )
 

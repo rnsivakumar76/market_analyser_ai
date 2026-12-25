@@ -208,6 +208,19 @@ class TradeVerdict(BaseModel):
     color: str          # "green" | "red" | "amber" | "slate"
 
 
+class TradeQuality(BaseModel):
+    """AI trade quality assessment (SRS V0.2 AI-FR-03).
+
+    Advisory annotation on a candidate signal — never an order instruction.
+    """
+    quality_score: int                 # 0–100
+    win_probability: Optional[float] = None
+    expected_r: Optional[float] = None
+    confidence: str = "MEDIUM"         # HIGH | MEDIUM | LOW | INSUFFICIENT
+    factors: List[str] = []
+    model_version: str = "trade-quality-rules-v1"
+
+
 class TradeSignal(BaseModel):
     recommendation: Signal
     score: int  # -100 to +100
@@ -224,6 +237,7 @@ class TradeSignal(BaseModel):
     executive_summary: str = ""
     signal_conflict: Optional['SignalConflict'] = None
     trade_verdict: Optional['TradeVerdict'] = None
+    trade_quality: Optional[TradeQuality] = None
 
 
 class TradePlan(BaseModel):

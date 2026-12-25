@@ -207,6 +207,16 @@ export interface TradeSignal {
   executive_summary: string;
   signal_conflict?: SignalConflict;
   trade_verdict?: TradeVerdict;
+  trade_quality?: TradeQuality;
+}
+
+export interface TradeQuality {
+  quality_score: number;
+  win_probability?: number | null;
+  expected_r?: number | null;
+  confidence: 'HIGH' | 'MEDIUM' | 'LOW' | 'INSUFFICIENT' | string;
+  factors: string[];
+  model_version: string;
 }
 
 export interface TradeVerdict {
