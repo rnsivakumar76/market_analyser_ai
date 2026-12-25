@@ -498,6 +498,17 @@ export interface InstrumentProfile {
   drift_signals?: string[];
 }
 
+export interface WeeklyReport {
+  report_id: string;
+  week_key: string;
+  generated_at: string;
+  source: 'bedrock' | 'template' | string;
+  model_id?: string | null;
+  model_version: string;
+  instrument_count: number;
+  markdown: string;
+}
+
 export interface MarketRegime {
   regime: 'TRENDING_BULL' | 'TRENDING_BEAR' | 'RANGING' | 'ELEVATED_VOL' | 'ABNORMAL' | 'UNKNOWN' | string;
   confidence: number;
@@ -675,6 +686,16 @@ export class MarketAnalyzerService {
 
   getInstrumentProfile(symbol: string): Observable<InstrumentProfile> {
     return this.http.get<InstrumentProfile>(`${this.apiUrl}/instruments/${symbol}/profile`);
+  }
+
+  // ─── Weekly AI Analyst ────────────────────────────────
+
+  getWeeklyReport(): Observable<WeeklyReport> {
+    return this.http.get<WeeklyReport>(`${this.apiUrl}/analyst/weekly`);
+  }
+
+  generateWeeklyReport(): Observable<WeeklyReport> {
+    return this.http.post<WeeklyReport>(`${this.apiUrl}/analyst/weekly`, {});
   }
 
   getInstruments(): Observable<{ instruments: { symbol: string; name: string }[] }> {

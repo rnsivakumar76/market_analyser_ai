@@ -176,6 +176,45 @@ def get_profile(symbol: str) -> ProfileSnapshot:
     return _load(symbol)
 
 
+def list_profiles() -> dict:
+    """Return {symbol: ProfileSnapshot} for all stored profiles."""
+    from . import db as nexus_db
+    out: dict = {}
+    if nexus_db.is_dynamo_enabled():
+        try:
+            table = nexus_db._get_table()
+            resp = table.scan(
+                FilterExpression='SK = :sk AND entity_type = :et',
+                ExpressionAttributeValues={':sk': 'PROFILE', ':et': 'instrument_profile'},
+            )
+            for item in resp.get('Items', []):
+                sym = item.get('symbol')
+                if sym:
+                    out[sym] = _from_item(sym, item)
+            return out
+        except Exception as e:
+            logger.warning(f"Profile DynamoDB scan failed: {e}")
+            return {}
+    data = _fallback_load_all()
+    for sym, raw in data.items():
+        try:
+            out[sym] = ProfileSnapshot(
+                regime_counts=raw.get('regime_counts') or {},
+                sample_count=int(raw.get('sample_count') or 0),
+                trade_worthy_count=int(raw.get('trade_worthy_count') or 0),
+                quality_score_sum=float(raw.get('quality_score_sum') or 0.0),
+                quality_scored_count=int(raw.get('quality_scored_count') or 0),
+                directional_count=int(raw.get('directional_count') or 0),
+                first_seen=raw.get('first_seen'),
+                last_seen=raw.get('last_seen'),
+                model_version=raw.get('model_version') or 'profile-rules-v1',
+                recent_observations=raw.get('recent_observations') or [],
+            )
+        except Exception:
+            continue
+    return out
+
+
 def record_snapshot(
     symbol: str,
     regime: str,

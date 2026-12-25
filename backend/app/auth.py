@@ -37,7 +37,7 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
 async def get_current_user(request: Request):
     # 1. Bypass check for system scheduler / signal scanner (EventBridge)
     internal_trigger = request.headers.get("x-internal-trigger", "")
-    if internal_trigger in ("scheduler", "signal-scanner"):
+    if internal_trigger in ("scheduler", "signal-scanner", "analyst"):
         return "global_default"
 
     # 2. Standard JWT check

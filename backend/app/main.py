@@ -1254,6 +1254,32 @@ async def get_instrument_profile(symbol: str, user_id: str = Depends(get_current
     prof = get_profile(symbol.upper())
     return _profile_to_model(symbol.upper(), prof)
 
+# ── Weekly AI Analyst (SRS V0.2 AI-FR-13) ────────────────────────────────────
+
+@app.post("/api/analyst/weekly")
+async def generate_weekly_analyst_report(user_id: str = Depends(get_current_user)):
+    """Generate and store the weekly AI analyst report (Bedrock or template fallback)."""
+    from .analyst import generate_weekly_report
+    return generate_weekly_report()
+
+
+@app.get("/api/analyst/weekly")
+async def get_weekly_analyst_report(user_id: str = Depends(get_current_user)):
+    """Return the most recent weekly analyst report."""
+    from .analyst import get_latest_report
+    report = get_latest_report()
+    if not report:
+        raise HTTPException(status_code=404, detail="No weekly report generated yet")
+    return report
+
+
+@app.get("/api/analyst/reports")
+async def list_weekly_analyst_reports(limit: int = 10, user_id: str = Depends(get_current_user)):
+    """List recent weekly report metadata (markdown excluded)."""
+    from .analyst import list_reports
+    return {"reports": list_reports(min(limit, 26))}
+
+
 @app.post("/api/instruments/reset")
 async def reset_instruments(user_id: str = Depends(get_current_user)):
     """Reset instrument list to the four default symbols (XAU, XAG, WTI, BTC)."""

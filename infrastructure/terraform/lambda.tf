@@ -33,6 +33,8 @@ resource "aws_lambda_function" "api" {
       FRONTEND_URL         = var.domain_name != "" ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}"
       GOOGLE_REDIRECT_URI  = var.domain_name != "" ? "https://${var.domain_name}/api/auth/callback" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}/api/auth/callback"
       LOG_LEVEL            = "INFO"
+      BEDROCK_MODEL_ID     = var.bedrock_model_id
+      BEDROCK_REGION       = var.aws_region
     }
   }
 
@@ -173,4 +175,49 @@ resource "aws_lambda_permission" "eventbridge_signal_scan" {
   function_name = aws_lambda_function.api.function_name
   principal     = "events.amazonaws.com"
   source_arn    = aws_cloudwatch_event_rule.signal_scan.arn
+}
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Weekly AI Analyst — generates the read-only Bedrock/template report every
+# Monday 06:00 UTC via POST /api/analyst/weekly (SRS V0.2 AI-FR-13)
+# ──────────────────────────────────────────────────────────────────────────────
+resource "aws_cloudwatch_event_rule" "weekly_analyst" {
+  name                = "${var.app_name}-weekly-analyst${local.env_suffix}"
+  description         = "Generate weekly AI analyst report every Monday 06:00 UTC"
+  schedule_expression = "cron(0 6 ? * MON *)"
+}
+
+resource "aws_cloudwatch_event_target" "weekly_analyst_target" {
+  rule      = aws_cloudwatch_event_rule.weekly_analyst.name
+  target_id = "TriggerWeeklyAnalyst"
+  arn       = aws_lambda_function.api.arn
+
+  input = jsonencode({
+    "version" : "2.0",
+    "routeKey" : "POST /api/analyst/weekly",
+    "rawPath" : "/api/analyst/weekly",
+    "rawQueryString" : "",
+    "headers" : {
+      "host" : "localhost",
+      "x-internal-trigger" : "analyst",
+      "content-type" : "application/json"
+    },
+    "requestContext" : {
+      "http" : {
+        "method" : "POST",
+        "path" : "/api/analyst/weekly",
+        "sourceIp" : "127.0.0.1"
+      }
+    },
+    "body" : "{}",
+    "isBase64Encoded" : false
+  })
+}
+
+resource "aws_lambda_permission" "eventbridge_weekly_analyst" {
+  statement_id  = "AllowWeeklyAnalystFromEventBridge"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.weekly_analyst.arn
 }

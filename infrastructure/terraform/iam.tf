@@ -77,6 +77,30 @@ resource "aws_iam_role_policy" "lambda_dynamodb" {
   })
 }
 
+# Bedrock access for the weekly AI analyst (read-only report generation)
+resource "aws_iam_role_policy" "lambda_bedrock" {
+  name = "${var.app_name}-lambda-bedrock-${var.environment}"
+  role = aws_iam_role.lambda_exec.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "bedrock:InvokeModel",
+          "bedrock:InvokeModelWithResponseStream"
+        ]
+        Resource = [
+          "arn:aws:bedrock:*::foundation-model/${var.bedrock_model_id}",
+          "arn:aws:bedrock:*:*:inference-profile/${var.bedrock_model_id}",
+          "arn:aws:bedrock:*:*:inference-profile/*${var.bedrock_model_id}*"
+        ]
+      }
+    ]
+  })
+}
+
 # ─── Shared: GitLab CI/CD deployer (production only) ─────────────
 
 resource "aws_iam_user" "gitlab_deployer" {

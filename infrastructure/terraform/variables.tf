@@ -165,3 +165,9 @@ variable "telegram_chat_id" {
   sensitive   = true
   default     = ""
 }
+
+variable "bedrock_model_id" {
+  description = "Bedrock model ID for the weekly AI analyst report"
+  type        = string
+  default     = "us.anthropic.claude-3-5-haiku-20241022-v1:0"
+}
