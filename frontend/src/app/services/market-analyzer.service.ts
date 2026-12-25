@@ -468,6 +468,15 @@ export interface InstrumentAnalysis {
   oil_market_context?: OilMarketContext;
   position_exit?: PositionExitAnalysis;
   intraday_signals?: IntradaySignal[];
+  market_regime?: MarketRegime;
+}
+
+export interface MarketRegime {
+  regime: 'TRENDING_BULL' | 'TRENDING_BEAR' | 'RANGING' | 'ELEVATED_VOL' | 'ABNORMAL' | 'UNKNOWN' | string;
+  confidence: number;
+  label: string;
+  reasons: string[];
+  model_version: string;
 }
 
 export interface VolumeProfileBucket {

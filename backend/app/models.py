@@ -438,6 +438,20 @@ class IntradaySignal(BaseModel):
     notes: str = ""
 
 
+class MarketRegime(BaseModel):
+    """AI market regime classification (SRS V0.2 AI-FR-02).
+
+    Advisory only — produced by the rule-based baseline classifier
+    (domain.ai.regime). Never gates orders directly; consumers may use it
+    for display, strategy selection and risk-policy hints.
+    """
+    regime: str            # "TRENDING_BULL" | "TRENDING_BEAR" | "RANGING" | "ELEVATED_VOL" | "ABNORMAL" | "UNKNOWN"
+    confidence: float      # 0.0–1.0
+    label: str             # Human-readable label
+    reasons: List[str] = []
+    model_version: str = "regime-rules-v1"
+
+
 class InstrumentAnalysis(BaseModel):
     symbol: str
     name: str
@@ -474,6 +488,7 @@ class InstrumentAnalysis(BaseModel):
     position_exit: Optional['PositionExitAnalysis'] = None
     intraday_signals: Optional[List[IntradaySignal]] = None
     trade_plan: Optional['TradePlan'] = None
+    market_regime: Optional[MarketRegime] = None
 
 
 class PerformanceSummary(BaseModel):

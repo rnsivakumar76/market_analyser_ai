@@ -173,5 +173,10 @@ COMMODITY_BTC_DXY_SPIKE: float = 0.3
 # ── Signal Conflict Detection ───────────────────────────────────────────────
 CONFLICT_STRONG_ADX: float = 35.0      # ADX >= this triggers ADX/direction mismatch check
 
+# ── AI Market Regime Classification (SRS V0.2 AI-FR-02, rule-based baseline) ──
+REGIME_ADX_TRENDING: float = 30.0      # ADX >= this + direction = trending regime
+REGIME_ADX_RANGING: float = 20.0       # ADX < this (or neutral bias) = ranging regime
+REGIME_VOLATILITY_BLOCKING: tuple = ("EXTREME",)  # ATR regimes that suppress new entries
+
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

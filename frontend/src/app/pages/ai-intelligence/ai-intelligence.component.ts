@@ -1,0 +1,167 @@
+import { Component, inject, computed } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { MarketDataStore } from '../../services/market-data.store';
+
+interface RegimeGroup {
+  key: string;
+  label: string;
+  icon: string;
+  count: number;
+  symbols: string;
+}
+
+/**
+ * AI Intelligence — market regime overview (SRS V0.2 AI-FR-02, P1).
+ * Read-only view of the rule-based regime classifier output attached to
+ * each instrument analysis. Advisory only; never gates orders.
+ */
+@Component({
+  selector: 'app-ai-intelligence-page',
+  standalone: true,
+  imports: [CommonModule],
+  template: `
+  <div class="ai-page">
+    <div class="ai-header">
+      <div>
+        <h2>AI Market Intelligence</h2>
+        <p class="ai-sub">Regime classification &middot; model <code>{{ modelVersion }}</code> &middot; advisory only</p>
+      </div>
+      <button class="ai-refresh" (click)="store.refreshAnalysis()" [disabled]="store.loading()">
+        {{ store.loading() ? 'Analyzing…' : 'Refresh' }}
+      </button>
+    </div>
+
+    @if (store.instruments().length === 0) {
+      <div class="ai-empty">
+        @if (store.loading()) { Running analysis… } @else { No analysis data yet — visit the Dashboard first. }
+      </div>
+    } @else {
+
+      <!-- Regime distribution -->
+      <div class="regime-strip">
+        @for (g of regimeGroups(); track g.key) {
+          <div class="regime-chip" [class]="'rc-' + g.key" [title]="g.symbols">
+            <span class="rc-icon">{{ g.icon }}</span>
+            <span class="rc-count">{{ g.count }}</span>
+            <span class="rc-label">{{ g.label }}</span>
+          </div>
+        }
+      </div>
+
+      <!-- Per-instrument regime cards -->
+      <div class="regime-grid">
+        @for (inst of store.instruments(); track inst.symbol) {
+          @if (inst.market_regime; as reg) {
+          <div class="regime-card" [class]="'rc-' + regimeKey(reg.regime)">
+            <div class="rc-card-top">
+              <span class="rc-symbol">{{ inst.symbol }}</span>
+              <span class="rc-badge">{{ reg.label }}</span>
+            </div>
+            <div class="rc-confidence">
+              <div class="rc-conf-bar"><div class="rc-conf-fill" [style.width.%]="reg.confidence * 100"></div></div>
+              <span class="rc-conf-val">{{ (reg.confidence * 100) | number:'1.0-0' }}% confidence</span>
+            </div>
+            <div class="rc-price">{{ inst.name }} &middot; {{ inst.current_price | number:'1.2-2' }}</div>
+            <ul class="rc-reasons">
+              @for (r of reg.reasons; track r) {
+                <li>{{ r }}</li>
+              }
+            </ul>
+            <div class="rc-meta">
+              <span>ADX {{ inst.daily_strength?.adx | number:'1.1-1' }}</span>
+              <span>ATR regime: {{ inst.volatility_risk?.atr_regime }}</span>
+              <span>Signal: {{ inst.trade_signal?.recommendation }}</span>
+            </div>
+          </div>
+          }
+        }
+      </div>
+
+      <p class="ai-disclaimer">
+        Regimes are produced by the deterministic rule-based baseline ({{ modelVersion }}).
+        They are advisory inputs to analysis and strategy selection — they do not place,
+        size, or block orders. ABNORMAL / ELEVATED_VOL regimes flag conditions where
+        new entries should be treated with caution.
+      </p>
+    }
+  </div>
+  `,
+  styles: [`
+    .ai-page { padding: 20px; max-width: 1400px; margin: 0 auto; }
+    .ai-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; flex-wrap: wrap; gap: 12px; }
+    .ai-header h2 { margin: 0; font-size: 1.3rem; }
+    .ai-sub { margin: 4px 0 0; color: var(--text-secondary); font-size: 0.8rem; }
+    .ai-sub code { background: var(--bg-tertiary); padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; }
+    .ai-refresh { padding: 8px 18px; border-radius: 8px; border: 1px solid var(--border-color); background: var(--bg-tertiary); color: var(--text-primary); font-weight: 700; cursor: pointer; }
+    .ai-refresh:disabled { opacity: 0.5; cursor: default; }
+    .ai-empty { padding: 60px; text-align: center; color: var(--text-secondary); }
+
+    .regime-strip { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; }
+    .regime-chip { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-secondary); }
+    .rc-icon { font-size: 1.1rem; }
+    .rc-count { font-size: 1.3rem; font-weight: 800; }
+    .rc-label { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); }
+
+    .rc-TRENDING_BULL .rc-count, .regime-chip.rc-TRENDING_BULL .rc-count { color: var(--cell-bullish-text); }
+    .rc-TRENDING_BEAR .rc-count, .regime-chip.rc-TRENDING_BEAR .rc-count { color: var(--cell-bearish-text); }
+    .rc-RANGING .rc-count, .regime-chip.rc-RANGING .rc-count { color: var(--cell-neutral-text); }
+    .rc-ELEVATED_VOL .rc-count, .regime-chip.rc-ELEVATED_VOL .rc-count { color: var(--warning); }
+    .rc-ABNORMAL .rc-count, .regime-chip.rc-ABNORMAL .rc-count, .rc-UNKNOWN .rc-count { color: var(--danger); }
+
+    .regime-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+    .regime-card { background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: 12px; padding: 16px; border-left: 3px solid var(--border-color); }
+    .regime-card.rc-TRENDING_BULL { border-left-color: var(--success); }
+    .regime-card.rc-TRENDING_BEAR { border-left-color: var(--danger); }
+    .regime-card.rc-RANGING { border-left-color: var(--warning); }
+    .regime-card.rc-ELEVATED_VOL { border-left-color: var(--warning); }
+    .regime-card.rc-ABNORMAL, .regime-card.rc-UNKNOWN { border-left-color: var(--danger); }
+
+    .rc-card-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .rc-symbol { font-weight: 800; font-size: 1rem; }
+    .rc-badge { font-size: 0.6rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; padding: 3px 8px; border-radius: 20px; background: var(--bg-tertiary); color: var(--text-secondary); }
+    .regime-card.rc-TRENDING_BULL .rc-badge { color: var(--cell-bullish-text); }
+    .regime-card.rc-TRENDING_BEAR .rc-badge { color: var(--cell-bearish-text); }
+    .regime-card.rc-ELEVATED_VOL .rc-badge, .regime-card.rc-ABNORMAL .rc-badge { color: var(--warning); }
+
+    .rc-confidence { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .rc-conf-bar { flex: 1; height: 5px; border-radius: 3px; background: var(--bg-tertiary); overflow: hidden; }
+    .rc-conf-fill { height: 100%; background: var(--accent-primary); border-radius: 3px; }
+    .rc-conf-val { font-size: 0.65rem; color: var(--text-tertiary); white-space: nowrap; }
+    .rc-price { font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 10px; }
+
+    .rc-reasons { margin: 0 0 10px; padding-left: 16px; }
+    .rc-reasons li { font-size: 0.68rem; color: var(--text-tertiary); line-height: 1.5; }
+
+    .rc-meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 0.62rem; color: var(--text-tertiary); border-top: 1px solid var(--border-subtle); padding-top: 8px; }
+
+    .ai-disclaimer { margin-top: 24px; font-size: 0.72rem; color: var(--text-tertiary); line-height: 1.6; max-width: 800px; }
+  `]
+})
+export class AiIntelligencePageComponent {
+  store = inject(MarketDataStore);
+  modelVersion = 'regime-rules-v1';
+
+  regimeGroups = computed<RegimeGroup[]>(() => {
+    const groups: Record<string, { key: string; label: string; icon: string; count: number; symbols: string[] }> = {
+      TRENDING_BULL: { key: 'TRENDING_BULL', label: 'Bull Trend', icon: '📈', count: 0, symbols: [] },
+      TRENDING_BEAR: { key: 'TRENDING_BEAR', label: 'Bear Trend', icon: '📉', count: 0, symbols: [] },
+      RANGING:      { key: 'RANGING',      label: 'Ranging',    icon: '↔️', count: 0, symbols: [] },
+      ELEVATED_VOL: { key: 'ELEVATED_VOL', label: 'High Vol',   icon: '🌊', count: 0, symbols: [] },
+      ABNORMAL:     { key: 'ABNORMAL',     label: 'Abnormal',   icon: '⚠️', count: 0, symbols: [] },
+      UNKNOWN:      { key: 'UNKNOWN',      label: 'Unknown',    icon: '❔', count: 0, symbols: [] },
+    };
+    for (const inst of this.store.instruments()) {
+      const key = inst.market_regime?.regime ?? 'UNKNOWN';
+      const g = groups[key] ?? groups['UNKNOWN'];
+      g.count++;
+      g.symbols.push(inst.symbol);
+    }
+    return Object.values(groups)
+      .filter(g => g.count > 0)
+      .map(g => ({ ...g, symbols: g.symbols.join(', ') }));
+  });
+
+  regimeKey(regime: string): string {
+    return regime ?? 'UNKNOWN';
+  }
+}
