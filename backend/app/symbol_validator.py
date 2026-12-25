@@ -78,7 +78,14 @@ class SymbolValidator:
     """Validates symbols against data provider support."""
     
     def __init__(self, api_key: Optional[str] = None):
-        self.fetcher = get_market_data_fetcher(api_key=api_key)
+        self._api_key = api_key
+        self.fetcher = None
+
+    def _get_fetcher(self):
+        """Lazily construct the market-data fetcher on first provider call."""
+        if self.fetcher is None:
+            self.fetcher = get_market_data_fetcher(api_key=self._api_key)
+        return self.fetcher
     
     def normalize_symbol(self, symbol: str) -> str:
         """Normalize symbol to standard format (uppercase, remove spaces)."""
@@ -114,23 +121,25 @@ class SymbolValidator:
         
         # Try to fetch price to validate with provider
         try:
-            # Map to TwelveData format
-            td_symbol = self.fetcher.get_symbol_mapping(normalized)
+            fetcher = self._get_fetcher()
+            # Map to provider format
+            td_symbol = fetcher.get_symbol_mapping(normalized)
             if not td_symbol:
                 td_symbol = normalized
-            
+
             # Try primary mapping
-            price = self.fetcher._fetch_price_call(td_symbol)
+            price = fetcher._fetch_price_call(td_symbol)
             if price and price > 0:
                 return (True, normalized, None)
         except Exception as e:
             logger.debug(f"Primary fetch failed for {normalized}: {e}")
-        
+
         # Try fallback mapping
         try:
-            fallback = self.fetcher.get_fallback_mapping(normalized)
+            fetcher = self._get_fetcher()
+            fallback = fetcher.get_fallback_mapping(normalized)
             if fallback:
-                price = self.fetcher._fetch_price_call(fallback)
+                price = fetcher._fetch_price_call(fallback)
                 if price and price > 0:
                     return (True, normalized, f"Using fallback ticker {fallback}")
         except Exception as e:
