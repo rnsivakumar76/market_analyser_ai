@@ -1,7 +1,7 @@
 <div class="dashboard">
   <!-- Dashboard toolbar: mode, freshness, refresh (header/nav live in app shell) -->
   <div class="dashboard-toolbar">
-    <button class="mode-toggle-btn" (click)="toggleStrategyMode()"
+    <button class="mode-toggle-btn" data-section="2" (click)="toggleStrategyMode()"
       [class.short-term]="strategyMode() === 'short_term'"
       [class.intraday]="strategyMode() === 'intraday'">
       <span class="mode-name">{{ strategyMode() === 'long_term' ? 'Long Term' : strategyMode() === 'short_term' ? 'Short Term' : 'Intraday' }}</span>
@@ -9,7 +9,7 @@
     </button>
 
     @if (lastUpdated()) {
-    <div class="header-freshness-chip" [class]="dataFreshnessClass()">
+    <div class="header-freshness-chip" data-section="3" [class]="dataFreshnessClass()">
       <span class="hfc-time">&#128336; {{ lastUpdatedTime() }}</span>
       <span class="hfc-sep">&#183;</span>
       <span class="hfc-next" [class.syncing]="loading()">
@@ -19,7 +19,7 @@
     </div>
     }
 
-    <button class="refresh-btn" (click)="runAnalysis()" [disabled]="loading()">
+    <button class="refresh-btn" data-section="4" (click)="runAnalysis()" [disabled]="loading()">
       @if (loading()) {
       <span class="spinner"></span> Analyzing...
       } @else {
@@ -259,16 +259,14 @@
   </main>
   } @else {
 
-  <main class="split-view-container" [class.restricted]="psychologicalGuardrail()?.status === 'restricted'">
     <!-- Mobile panel switcher (visible only on small screens) -->
     <div class="dash-mobile-tabs">
-      <button class="dmt-tab" [class.active]="mobileTab() === 'analysis'" (click)="mobileTab.set('analysis')">📊 Analysis</button>
-      <button class="dmt-tab" [class.active]="mobileTab() === 'context'" (click)="mobileTab.set('context')">🌐 Context</button>
+      <button class="dmt-tab" [class.active]="mobileTab() === 'analysis'" (click)="mobileTab.set('analysis')">Analysis</button>
+      <button class="dmt-tab" [class.active]="mobileTab() === 'context'" (click)="mobileTab.set('context')">Context</button>
     </div>
 
-    <div class="detail-panel" [class.mobile-hidden]="mobileTab() !== 'analysis'">
       <!-- Instrument switcher strip (replaces heatmap/ORB sidebar) -->
-      <div class="instrument-switcher">
+      <div class="instrument-switcher" data-section="5">
         <button class="back-to-overview-btn" (click)="backToOverview()">‹ Opportunities</button>
         <div class="switcher-pills">
           @for (inst of instruments(); track inst.symbol) {
@@ -286,6 +284,8 @@
         </div>
       </div>
 
+  <main class="split-view-container" [class.restricted]="psychologicalGuardrail()?.status === 'restricted'">
+    <div class="detail-panel" [class.mobile-hidden]="mobileTab() !== 'analysis'">
       @if (selectedInstrument()) {
       <div class="detail-view-inner">
         <app-instrument-card [analysis]="selectedInstrument()!"
@@ -303,13 +303,10 @@
       }
     </div>
 
-    <button class="panel-toggle right-toggle" (click)="toggleRightPanel()" [class.collapsed]="!rightPanelOpen()" title="Toggle context panel">
-      {{ rightPanelOpen() ? '›' : '‹' }}
-    </button>
 
     <!-- Column 3: Context Intelligence Panel -->
-    <div class="performance-panel context-intelligence-panel" [class.collapsed]="!rightPanelOpen()" [class.mobile-context-active]="mobileTab() === 'context'">
-      <div class="perf-panel-header">
+    <div class="performance-panel context-intelligence-panel" [class.mobile-context-active]="mobileTab() === 'context'">
+      <div class="perf-panel-header" data-section="18">
         <h3 class="perf-panel-title">CONTEXT INTELLIGENCE</h3>
         <div class="perf-panel-tabs">
           <button class="perf-tab" [class.active]="contextPanelTab() === 'context'" (click)="contextPanelTab.set('context')">Context</button>
@@ -320,7 +317,7 @@
       @if (contextPanelTab() === 'context') {
       <!-- ECONOMIC EVENTS -->
       @if (selectedInstrument(); as inst) {
-      <div class="ctx-card ctx-economic">
+      <div class="ctx-card ctx-economic" data-section="19">
         <div class="ctx-card-label">📅 ECONOMIC EVENTS</div>
         @if (inst.fundamentals?.has_high_impact_events) {
         <div class="ctx-event-alert">⚠️ HIGH-IMPACT EVENTS PENDING</div>
@@ -341,7 +338,7 @@
       </div>
 
       <!-- MARKET INTELLIGENCE — NEWS SENTIMENT -->
-      <div class="ctx-card ctx-news">
+      <div class="ctx-card ctx-news" data-section="20">
         <div class="ctx-card-label">📰 MARKET INTELLIGENCE</div>
         <div class="ctx-sentiment-badge-row">
           <div class="ctx-sentiment-badge" [class]="inst.news_sentiment?.label?.toLowerCase()">
@@ -365,6 +362,24 @@
           }
         </div>
       </div>
+      <section class="ctx-card" data-section="21">
+        <h3 class="ctx-card-label">Geopolitical risk</h3>
+        @if (inst.geopolitical_risk; as geo) {
+          <div class="ctx-risk-level">{{ geo.risk_level }} · {{ geo.risk_score }}/100</div>
+          <p class="ctx-context-read">{{ geo.ai_narrative || geo.expected_impact }}</p>
+        } @else { <p class="ctx-context-read">Geopolitical risk data unavailable.</p> }
+      </section>
+      <section class="ctx-card" data-section="22">
+        <h3 class="ctx-card-label">Correlated exposure</h3>
+        @if (inst.instrument_correlations; as correlations) {
+          <div class="ctx-correlation-grid">
+            <div><span>DXY</span><strong>{{ correlations.vs_dxy != null ? (correlations.vs_dxy | number:'1.2-2') : '—' }}</strong></div>
+            <div><span>S&amp;P 500</span><strong>{{ correlations.vs_spx != null ? (correlations.vs_spx | number:'1.2-2') : '—' }}</strong></div>
+            <div><span>BTC</span><strong>{{ correlations.vs_btc != null ? (correlations.vs_btc | number:'1.2-2') : '—' }}</strong></div>
+          </div>
+          <p class="ctx-context-read">{{ correlations.interpretation }}</p>
+        } @else { <p class="ctx-context-read">Correlation data unavailable.</p> }
+      </section>
       }
       }
 

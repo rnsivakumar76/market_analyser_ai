@@ -10,10 +10,10 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
   standalone: true,
   imports: [CommonModule, InstrumentChartComponent, MultiTimeframeOverlayComponent, TradeJournalComponent],
   template: `
-    <div class="instrument-terminal" [class.compact]="!expanded()">
+    <div class="instrument-terminal">
       <div class="terminal-body" [class]="getCardClass()">
         <!-- 2. SMART HUD HEADER (COMPACT) -->
-        <header class="terminal-header">
+        <header class="terminal-header" data-section="6">
           <div class="th-left">
             <div class="th-symbol-row">
               <span class="th-symbol">{{ analysis.symbol }}</span>
@@ -32,9 +32,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
           </div>
 
           <div class="th-right-compact">
-            <button class="btn-density" (click)="expanded.set(!expanded())" title="Toggle detail view">
-              {{ expanded() ? '▲' : '▼' }}
-            </button>
+
             <div class="th-status-pill" [class]="getVerdictState().toLowerCase()">
                <span class="th-verdict">{{ getVerdictState() }}</span>
                <span class="th-score">{{ analysis.trade_signal.score }}</span>
@@ -46,14 +44,18 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
 
         <!-- TRADE VERDICT — SINGLE DECISIVE INSTRUCTION (hero) -->
         @if (analysis.trade_signal.trade_verdict; as verdict) {
-        <div class="trade-verdict" [class]="'tv-' + verdict.color">
+        <div class="trade-verdict" data-section="7" [class]="'tv-' + verdict.color">
+          <div class="section-caption">The call</div>
           <div class="tv-headline">{{ verdict.headline }}</div>
           <div class="tv-detail">{{ verdict.detail }}</div>
         </div>
+        } @else {
+          <div class="trade-verdict tv-slate" data-section="7"><div class="section-caption">The call</div><div class="tv-detail">No validated verdict available. Refresh analysis before acting.</div></div>
         }
 
         <!-- WHY — reasons aligned with the call (expand for full list) -->
-        <div class="signal-reasons-strip signal-reasons-compact">
+        <div class="signal-reasons-strip signal-reasons-compact" data-section="8">
+          <span class="section-caption">Why</span>
           @for (reason of getAlignedReasons(); track reason) {
             <span class="syn-tag" [class]="getReasonImpactClass(reason)">{{ reason }}</span>
           }
@@ -110,7 +112,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
         }
 
         <!-- EXECUTION CHECK — only what is blocking the call (Zone B) -->
-        <div class="exec-check-card">
+        <div class="exec-check-card" data-section="9">
           <div class="ec-header">
             <span class="ec-title">⚡ EXECUTION CHECK</span>
             <span class="ec-score">{{ getExecPassCount() }}/{{ analysis.strategy_mode === 'intraday' ? '7' : '5' }} GATES PASSED</span>
@@ -131,10 +133,8 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
         </div>
 
         <!-- ZONE C: THE PLAN — always visible (entry/stop/target, R:R, scaling) -->
-        <div class="tech-section action-section plan-zone">
-          <div class="tile-header">
-            🎯 STRATEGIC ACTION & SCALING
-          </div>
+        <div class="tech-section action-section plan-zone" data-section="10">
+          <div class="tile-header">The plan</div>
           <div class="action-hero">
              <div class="aph-sub">{{ analysis.trade_signal.action_plan_details }}</div>
           </div>
@@ -151,74 +151,22 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
             <div class="levels-dormant">⏸ No directional edge yet — trade levels activate once the bias is confirmed (currently stand-aside).</div>
           }
 
-          @if (analysis.trade_signal.recommendation !== 'neutral') {
-          <div class="rr-visual-diagram">
-            <div class="rrd-header">VISUAL R/R DIAGRAM</div>
-            <div class="rrd-chart">
-              <div class="rrd-row">
-                <span class="rrd-tag tp-tag">TARGET</span>
-                <div class="rrd-bar tp-bar"></div>
-                <span class="rrd-price bullish">\${{ analysis.volatility_risk.take_profit.toFixed(2) }}</span>
-              </div>
-              <div class="rrd-row reward-row">
-                <span class="rrd-amount bullish">▲ +\${{ getRRReward() }} REWARD</span>
-              </div>
-              <div class="rrd-row">
-                <span class="rrd-tag entry-tag">ENTRY ●</span>
-                <div class="rrd-bar entry-bar"></div>
-                <span class="rrd-price">\${{ getEntryZone() }}</span>
-              </div>
-              <div class="rrd-row risk-row">
-                <span class="rrd-amount bearish">▼ -\${{ getRRRisk() }} RISK</span>
-              </div>
-              <div class="rrd-row">
-                <span class="rrd-tag sl-tag">STOP</span>
-                <div class="rrd-bar sl-bar"></div>
-                <span class="rrd-price bearish">\${{ analysis.volatility_risk.stop_loss.toFixed(2) }}</span>
-              </div>
-            </div>
-            <div class="rrd-stats">
-              <div class="rrd-stat"><span>R/R RATIO</span><strong class="bullish">{{ getRRRatio() }}:1</strong></div>
-              <div class="rrd-stat"><span>EXP. VALUE</span><strong class="bullish">+\${{ getExpectedValue() }}</strong></div>
-              <div class="rrd-stat"><span>ACC. RISK</span><strong>{{ getRiskAmount() }}</strong></div>
-              <div class="rrd-stat"><span>SIGNAL SCORE</span><strong [class]="getSignalClass()">{{ analysis.trade_signal.score }}</strong></div>
-            </div>
+          @if (hasDirectionalPlan() && analysis.trade_signal.recommendation !== 'neutral') {
+          <div class="rr-visual-diagram" data-section="11">
+            <div class="rrd-header">VISUAL R/R DIAGRAM · {{ getRRRatio() }}:1</div>
+            <div class="compact-rr-bar" aria-hidden="true"><span class="risk"></span><span class="reward" [style.flex]="getRRRatio()"></span></div>
+            <div class="compact-rr-labels"><span>Risk: {{ getRRRisk() }}</span><span>Reward: {{ getRRReward() }}</span></div>
           </div>
+          } @else {
+            <div class="rr-visual-diagram" data-section="11"><div class="rrd-header">Visual R/R diagram</div><p class="summary-note">Available when a directional trade plan is confirmed.</p></div>
           }
 
-          <div class="terminal-gauge">
-             <div class="tg-track">
-                <div class="tg-fill" [style.left.%]="getPricePositionPercent()"></div>
-                <div class="tg-marker pivot" style="left: 50%"></div>
-             </div>
-             <div class="tg-labels"><span>S1</span><span>PIVOT</span><span>R1</span></div>
-          </div>
 
-          <div class="scaling-zone">
-              <div class="sz-header">📊 PROFIT TARGETS (T1 / T2 / T3)</div>
-              <div class="sz-grid">
-                  @for (step of getScalingStrategy(); track step.stage) {
-                    <div class="sz-item" [class.sz-item--hit]="isTargetHit(step.target)" [class.sz-item--next]="isNextTarget(step.target)">
-                       <div class="sz-top"><span>{{ step.percent }}% ALLOC</span><strong>{{ step.stage }}</strong></div>
-                       <div class="sz-val">{{ step.target }}</div>
-                       <div class="sz-dist">{{ getTargetDistance(step.target) }}</div>
-                    </div>
-                  }
-              </div>
-              <div class="sz-interpretation">
-                <p class="sz-action-read">{{ getScalingActionRead() }}</p>
-              </div>
-          </div>
-
-          <div class="mm-footer">
-             <div class="mmf-item"><span>LOTS</span><strong>{{ getCalculatedLotSize() }}</strong></div>
-             <div class="mmf-item"><span>ENTRY</span><strong>\${{ (analysis.position_sizing?.entry_price ?? analysis.current_price)?.toFixed(2) }}</strong></div>
-          </div>
         </div>
 
         <!-- EXPERT BATTLE PLAN (Zone D — above drawers) -->
         @if (analysis.expert_trade_plan) {
-        <div class="expert-above-tabs" [class.high-intent]="analysis.expert_trade_plan.is_high_intent">
+        <div class="expert-above-tabs" data-section="12" [class.high-intent]="analysis.expert_trade_plan.is_high_intent">
           <div class="eat-header-row">
             <span class="eat-title">🎖️ EXPERT BATTLE PLAN</span>
             <span class="eat-rvol" [class.rvol-hot]="analysis.expert_trade_plan.rvol >= 1.8">
@@ -229,21 +177,79 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
           </div>
           <p class="eat-text">{{ analysis.expert_trade_plan.battle_plan }}</p>
         </div>
+        } @else {
+          <div class="expert-above-tabs" data-section="12"><div class="eat-title">Expert battle plan</div><p class="summary-note">No expert narrative available for this analysis.</p></div>
         }
 
         <!-- ZONE E: ACCORDION DRAWERS (replace tabs) -->
-        <div class="accordion-drawers">
+        <div class="deep-analysis" data-section="13">
+          <div class="detail-tabs" role="tablist" aria-label="Deep analysis">
+            @for (tab of analysisTabs; track tab.id) {
+              <button type="button" role="tab" [id]="'analysis-tab-' + tab.id" [attr.aria-selected]="analysisTab() === tab.id"
+                [attr.aria-controls]="'analysis-panel-' + tab.id" [class.active]="analysisTab() === tab.id" (click)="analysisTab.set(tab.id)">{{ tab.label }}</button>
+            }
+          </div>
 
         <!-- ① SIGNAL & ACTION DRAWER -->
-        <div class="acc-drawer">
-          <div class="acc-header" (click)="toggleDrawer('signal')">
-            <span class="acc-icon">⚡</span>
-            <span class="acc-title">SIGNAL & ACTION</span>
-            <span class="acc-badge" [class]="isWaitAction() ? 'acc-badge-wait' : 'acc-badge-' + analysis.trade_signal.recommendation">{{ analysis.trade_signal.action_plan }}</span>
-            <span class="acc-arrow" [class.open]="drawerOpen['signal']">▶</span>
+        <div class="analysis-panel" [hidden]="analysisTab() !== 'intelligence'" role="tabpanel" id="analysis-panel-intelligence" aria-labelledby="analysis-tab-intelligence">
+          @if (analysisTab() === 'intelligence') {
+          <div class="analysis-content">
+            <div class="overview-tiles">
+              <section class="summary-tile" data-section="14">
+                <h3>Momentum</h3>
+                <div class="summary-metrics">
+                  <div><span>RSI</span><strong>{{ analysis.daily_strength.rsi.toFixed(1) }}</strong></div>
+                  <div><span>ADX</span><strong>{{ analysis.daily_strength.adx.toFixed(1) }}</strong></div>
+                  <div><span>ATR</span><strong>{{ analysis.volatility_risk.atr.toFixed(2) }}</strong></div>
+                  <div><span>VWAP</span><strong>{{ analysis.session_vwap?.vwap != null ? (analysis.session_vwap!.vwap | number:'1.2-2') : 'Unavailable' }}</strong></div>
+                </div>
+              </section>
+              <section class="summary-tile" data-section="15">
+                <h3>Pivot matrix</h3>
+                @if (analysis.technical_indicators?.pivot_points; as pivots) {
+                  <div class="summary-metrics">
+                    <div><span>R1</span><strong>{{ pivots.r1 | number:'1.2-2' }}</strong></div>
+                    <div><span>Pivot</span><strong>{{ pivots.pivot | number:'1.2-2' }}</strong></div>
+                    <div><span>S1</span><strong>{{ pivots.s1 | number:'1.2-2' }}</strong></div>
+                  </div>
+                } @else { <p>Pivot data unavailable.</p> }
+              </section>
+              <section class="summary-tile summary-chart" data-section="16">
+                <h3>Price chart</h3>
+                @if (chartData.length) {
+                  <app-instrument-chart [data]="chartData" [symbol]="analysis.symbol" [overlayLevels]="getChartOverlays()"></app-instrument-chart>
+                } @else { <p>{{ isLoadingChart ? 'Loading price chart…' : 'Chart data unavailable. Refresh analysis to retry.' }}</p> }
+              </section>
+              <section class="summary-tile" data-section="17">
+                <h3>AI read</h3>
+                <div class="summary-metrics">
+                  <div><span>Regime</span><strong>{{ analysis.market_regime?.label || 'Unavailable' }}</strong></div>
+                  <div><span>Quality</span><strong>{{ analysis.trade_signal.trade_quality?.quality_score ?? '—' }} / 100</strong></div>
+                  <div><span>Confidence</span><strong>{{ analysis.trade_signal.trade_quality?.confidence || 'Unavailable' }}</strong></div>
+                  <div><span>Drift</span><strong>{{ analysis.instrument_profile?.drift_status || 'Insufficient data' }}</strong></div>
+                </div>
+              </section>
+            </div>
           </div>
-          @if (drawerOpen['signal']) {
-          <div class="acc-body">
+          }
+        </div>
+        <div class="analysis-panel" [hidden]="analysisTab() !== 'technicals'" role="tabpanel" id="analysis-panel-technicals" aria-labelledby="analysis-tab-technicals">
+          @if (analysisTab() === 'technicals') {
+          <div class="analysis-content">
+            <section class="scaling-zone">
+              <div class="sz-header">Profit targets</div>
+              <div class="sz-grid">
+                @for (step of getScalingStrategy(); track step.stage) {
+                  <div class="sz-item" [class.sz-item--hit]="isTargetHit(step.target)" [class.sz-item--next]="isNextTarget(step.target)">
+                    <div class="sz-top"><span>{{ step.percent }}% ALLOC</span><strong>{{ step.stage }}</strong></div>
+                    <div class="sz-val">{{ step.target }}</div>
+                    <div class="sz-dist">{{ getTargetDistance(step.target) }}</div>
+                  </div>
+                }
+              </div>
+              <p class="sz-action-read">{{ getScalingActionRead() }}</p>
+              <div class="mmf-item"><span>LOTS</span><strong>{{ getCalculatedLotSize() }}</strong></div>
+            </section>
           <!-- MTF Alignment (full component) -->
           <div class="drawer-mtf-full">
             <app-multi-timeframe-overlay [analysis]="analysis"></app-multi-timeframe-overlay>
@@ -410,15 +416,9 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
         </div><!-- end signal drawer -->
 
         <!-- ② RISK FACTORS DRAWER -->
-        <div class="acc-drawer">
-          <div class="acc-header" (click)="toggleDrawer('risk')">
-            <span class="acc-icon">🛡️</span>
-            <span class="acc-title">RISK FACTORS</span>
-            <span class="acc-badge acc-badge-risk">{{ getRiskDrawerBadge() }}</span>
-            <span class="acc-arrow" [class.open]="drawerOpen['risk']">▶</span>
-          </div>
-          @if (drawerOpen['risk']) {
-          <div class="acc-body">
+        <div class="analysis-panel" [hidden]="analysisTab() !== 'risk'" role="tabpanel" id="analysis-panel-risk" aria-labelledby="analysis-tab-risk">
+          @if (analysisTab() === 'risk') {
+          <div class="analysis-content">
           <section class="t-tile status-tile tab-content-tile">
             <div class="risk-dual-panel">
               <div class="risk-panel-card">
@@ -780,15 +780,9 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
         </div><!-- end risk drawer -->
 
         <!-- ③ PERFORMANCE DRAWER -->
-        <div class="acc-drawer">
-          <div class="acc-header" (click)="toggleDrawer('performance')">
-            <span class="acc-icon">📈</span>
-            <span class="acc-title">PERFORMANCE</span>
-            <span class="acc-badge acc-badge-ok">Win {{ analysis.backtest_results.win_rate.toFixed(0) }}%</span>
-            <span class="acc-arrow" [class.open]="drawerOpen['performance']">▶</span>
-          </div>
-          @if (drawerOpen['performance']) {
-          <div class="acc-body">
+        <div class="analysis-panel" [hidden]="analysisTab() !== 'performance'" role="tabpanel" id="analysis-panel-performance" aria-labelledby="analysis-tab-performance">
+          @if (analysisTab() === 'performance') {
+          <div class="analysis-content">
           <section class="t-tile perf-tab-tile tab-content-tile">
             <div class="perf-content">
               <div class="probability-box-v2">
@@ -870,15 +864,31 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
         <div class="alert-toast">{{ alertToastMsg }}</div>
       }
 
-      @if (!expanded()) {
-      <div class="compact-fade" (click)="expanded.set(true)">
-        <button class="expand-btn">Show full analysis ▼</button>
-      </div>
-      }
+
     </div>
   `,
   styles: [`
     :host { display: block; width: 100%; margin-bottom: 30px; }
+    .detail-tabs { display: flex; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid var(--border-color); overflow-x: auto; }
+    .detail-tabs button { flex-shrink: 0; padding: 10px 14px; border: 1px solid var(--border-color); border-radius: 8px 8px 0 0; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 700; cursor: pointer; }
+    .detail-tabs button.active { background: var(--bg-primary); color: var(--accent-primary); border-bottom-color: var(--bg-primary); }
+    .analysis-content { padding: 20px; }
+    .overview-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .summary-tile { min-width: 0; padding: 18px; background: var(--bg-tertiary); border: 1px solid var(--border-color); border-radius: 8px; }
+    .summary-tile h3 { margin: 0 0 14px; font-size: 0.78rem; text-transform: uppercase; color: var(--text-secondary); letter-spacing: 0.6px; }
+    .summary-tile p { font-size: 0.82rem; color: var(--text-secondary); }
+    .summary-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    .summary-metrics span { display: block; color: var(--text-secondary); font-size: 0.68rem; margin-bottom: 4px; }
+    .summary-metrics strong { font-size: 0.9rem; color: var(--text-primary); overflow-wrap: anywhere; }
+    .summary-chart, .summary-tile:last-child { grid-column: 1 / -1; }
+    .summary-note { font-size: 0.8rem; color: var(--text-secondary); margin-top: 8px; }
+    .deep-analysis { margin-top: 18px; border-top: 1px solid var(--border-color); }
+    .section-caption { font-size: 0.7rem; font-weight: 800; text-transform: uppercase; margin-bottom: 6px; letter-spacing: 0.8px; }
+    .compact-rr-bar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; margin: 10px 0; }
+    .compact-rr-bar .risk { flex: 1; background: var(--danger); opacity: 0.5; }
+    .compact-rr-bar .reward { background: var(--success); opacity: 0.5; }
+    .compact-rr-labels { display: flex; justify-content: space-between; font-size: 0.76rem; color: var(--text-secondary); }
+    @media (max-width: 600px) { .overview-tiles { grid-template-columns: 1fr; } .analysis-content { padding: 16px; } }
     .instrument-terminal { background: var(--card-bg, var(--bg-secondary)); border-radius: 16px; border: 1px solid var(--card-border, var(--border-color)); overflow: hidden; position: relative; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
     .instrument-terminal.compact { max-height: 1000px; }
 
@@ -2001,8 +2011,13 @@ export class InstrumentCardComponent implements OnChanges {
   alertToastVisible = false;
   activeLevelAlerts = new Set<string>();
   showMoreIntel = false;
-  drawerOpen: Record<string, boolean> = { signal: false, risk: false, performance: false };
-  toggleDrawer(name: string): void { this.drawerOpen[name] = !this.drawerOpen[name]; }
+  readonly analysisTabs = [
+    { id: 'intelligence', label: 'Intelligence' },
+    { id: 'technicals', label: 'Technicals' },
+    { id: 'risk', label: 'Risk & liquidity' },
+    { id: 'performance', label: 'Performance' },
+  ];
+  analysisTab = signal('intelligence');
   getTopReasons(): string[] { return (this.analysis.trade_signal.reasons ?? []).slice(0, 3); }
   getRemainingReasonCount(): number { return Math.max(0, (this.analysis.trade_signal.reasons ?? []).length - 3); }
 
@@ -2048,10 +2063,9 @@ export class InstrumentCardComponent implements OnChanges {
   }
 
   ngOnChanges(changes: SimpleChanges) {
-    if (changes['analysis'] && !changes['analysis'].firstChange) {
-      if (this.showChart && this.chartData.length === 0) {
-        this.fetchChartData();
-      }
+    if (changes['analysis']) {
+      this.chartData = [];
+      this.fetchChartData();
     }
   }
 
@@ -2071,14 +2085,19 @@ export class InstrumentCardComponent implements OnChanges {
     }
   }
 
+  private chartRequest = 0;
+
   private fetchChartData() {
+    const request = ++this.chartRequest;
     this.isLoadingChart = true;
     this.marketAnalyzerService.getChartData(this.analysis.symbol).subscribe({
       next: (data) => {
+        if (request !== this.chartRequest) return;
         this.chartData = data;
         this.isLoadingChart = false;
       },
       error: (err) => {
+        if (request !== this.chartRequest) return;
         console.error('Error fetching chart data:', err);
         this.isLoadingChart = false;
       }
