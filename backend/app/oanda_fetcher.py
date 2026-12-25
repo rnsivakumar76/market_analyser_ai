@@ -24,6 +24,26 @@ class OandaFetcher:
         "WTI": "WTICO_USD",
         "BTC": "BTC_USD",
         "SPX": "SPX500_USD",
+        # OANDA instrument names use BASE_QUOTE; app symbols often arrive
+        # as concatenated pairs (EURUSD) or vendor-style tickers (BTC-USD).
+        "EURUSD": "EUR_USD",
+        "GBPUSD": "GBP_USD",
+        "AUDUSD": "AUD_USD",
+        "NZDUSD": "NZD_USD",
+        "USDCAD": "USD_CAD",
+        "USDCHF": "USD_CHF",
+        "USDJPY": "USD_JPY",
+        "EURJPY": "EUR_JPY",
+        "GBPJPY": "GBP_JPY",
+        "AUDJPY": "AUD_JPY",
+        "BTC-USD": "BTC_USD",
+        "ETH-USD": "ETH_USD",
+        "BCO": "BCO_USD",
+        "NDX": "NAS100_USD",
+        "DJI": "US30_USD",
+        "US30": "US30_USD",
+        "GER30": "DE30_EUR",
+        "UK100": "UK100_GBP",
     }
 
     FALLBACK_MAPPINGS = {}
@@ -104,6 +124,9 @@ class OandaFetcher:
             return mapped
         if "/" in normalized:
             return normalized.replace("/", "_")
+        # 6-letter forex-style pairs (EURGBP, USDNOK) -> BASE_QUOTE
+        if len(normalized) == 6 and normalized.isalpha():
+            return f"{normalized[:3]}_{normalized[3:]}"
         return normalized
 
     def get_fallback_mapping(self, symbol: str) -> Optional[str]:
@@ -208,15 +231,34 @@ class OandaFetcher:
         instruments = list(instrument_to_symbol.keys())
         self._rate_limit_wait()
         url = f"{self.base_url}/v3/accounts/{self.account_id}/pricing"
-        response = self.session.get(
-            url,
-            params={"instruments": ",".join(instruments)},
-            timeout=30,
-        )
-        response.raise_for_status()
+        try:
+            response = self.session.get(
+                url,
+                params={"instruments": ",".join(instruments)},
+                timeout=30,
+            )
+            response.raise_for_status()
+            prices_payload = response.json().get("prices", [])
+        except requests.HTTPError:
+            # One invalid instrument fails the whole batch request on OANDA;
+            # fall back to per-instrument lookups so bad symbols are skipped.
+            logger.warning("OANDA batch pricing failed; retrying per instrument")
+            prices_payload = []
+            for instrument in instruments:
+                try:
+                    self._rate_limit_wait()
+                    single = self.session.get(
+                        url,
+                        params={"instruments": instrument},
+                        timeout=30,
+                    )
+                    single.raise_for_status()
+                    prices_payload.extend(single.json().get("prices", []))
+                except Exception as exc:
+                    logger.warning("OANDA pricing failed for %s: %s", instrument, exc)
 
         result = {}
-        for price in response.json().get("prices", []):
+        for price in prices_payload:
             instrument = price.get("instrument")
             symbol = instrument_to_symbol.get(instrument)
             if not symbol:
