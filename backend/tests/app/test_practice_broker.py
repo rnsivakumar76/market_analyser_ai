@@ -63,7 +63,7 @@ def test_transaction_page_cannot_redirect_credentials_to_another_host(broker_dat
 
 def test_live_configuration_cannot_be_used_for_execution(monkeypatch):
     monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
-    with pytest.raises(ValueError, match='practice'):
+    with pytest.raises(ValueError, match='OANDA_ENVIRONMENT=live'):
         broker.configuration()
 
 

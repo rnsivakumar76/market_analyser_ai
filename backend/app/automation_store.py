@@ -11,7 +11,7 @@ from . import db
 
 def table():
     if not db.is_dynamo_enabled():
-        raise ValueError('Durable DynamoDB storage is required for practice execution')
+        raise ValueError('Durable DynamoDB storage is required for order execution')
     return db._get_table()
 
 

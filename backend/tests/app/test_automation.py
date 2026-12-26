@@ -37,6 +37,7 @@ RULES = {'conviction_threshold': 70, 'adx_threshold': 25, 'atr_multiplier_tp': 3
 
 @pytest.fixture
 def setup(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'practice')
     monkeypatch.setenv('AUTOMATION_OWNER_ID', 'owner')
     monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'true')
     monkeypatch.setenv('JWT_SECRET_KEY', 'test-only-explicit-key')

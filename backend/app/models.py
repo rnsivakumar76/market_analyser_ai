@@ -3,7 +3,8 @@ from typing import Optional, List, Dict, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from domain.constants import (EXEC_MAX_RISK_PCT_TRADE, EXEC_DEFAULT_MIN_QUALITY, EXEC_MAX_AUTOMATION_DAYS,
                               EXEC_DEFAULT_AUTOMATION_HOURS, EXEC_MAX_RISK_PCT_AGGREGATE,
-                              EXEC_MAX_DAILY_LOSS_PCT, EXEC_MAX_OPEN_POSITIONS, EXEC_MAX_ENTRY_DEVIATION_PCT)
+                              EXEC_MAX_DAILY_LOSS_PCT, EXEC_MAX_OPEN_POSITIONS, EXEC_MAX_ENTRY_DEVIATION_PCT,
+                              EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY)
 from enum import Enum
 from datetime import date
 
@@ -531,6 +532,8 @@ class ShadowEvaluation(BaseModel):
 
 
 class AutomationPlanRequest(BaseModel):
+    environment: Literal['practice', 'live'] = 'practice'
+    allocation_currency: Optional[str] = None
     name: str = Field(min_length=1, max_length=80)
     symbol: str = Field(min_length=1, max_length=20, pattern=r'^[A-Za-z0-9_./-]+$')
     mode: StrategyMode = StrategyMode.LONG_TERM
@@ -569,6 +572,8 @@ class AutomationPlanRequest(BaseModel):
 
 class AutomationArmRequest(BaseModel):
     confirm_practice: bool = False
+    confirm_live: bool = False
+    account_id: Optional[str] = None
 
 
 class ExecutionRequest(BaseModel):
@@ -699,12 +704,17 @@ class PracticeExecutionLimits(BaseModel):
     minimum_quality_default: int = EXEC_DEFAULT_MIN_QUALITY
     expiry_hours_default: int = EXEC_DEFAULT_AUTOMATION_HOURS
     expiry_hours_max: int = EXEC_MAX_AUTOMATION_DAYS * 24
+    live_allocation_max: float = EXEC_LIVE_ALLOCATION_MAX
+    live_currency: str = EXEC_LIVE_CURRENCY
 
 
 class PracticeAccountStatus(BaseModel):
     limits: PracticeExecutionLimits = Field(default_factory=PracticeExecutionLimits)
     connected: bool
-    environment: Literal['practice'] = 'practice'
+    environment: Literal['practice', 'live'] = 'practice'
+    owner_authorized: bool = True
+    authenticated_user_id: Optional[str] = None
+    allocation_eligible: bool = False
     execution_enabled: bool = False
     storage_ready: bool = False
     account_id: Optional[str] = None
@@ -719,6 +729,8 @@ class PracticeAccountStatus(BaseModel):
 
 
 class AutomationPlanStatus(AutomationPlanRequest):
+    live_authorized: bool = False
+    live_authorized_at: Optional[str] = None
     plan_id: str
     account_id: str
     currency: str
@@ -755,6 +767,8 @@ class PracticeExecutionIntent(BaseModel):
 
 
 class PracticeExecutionDecision(BaseModel):
+    environment: Literal['practice', 'live'] = 'practice'
+    risk_basis: Optional[float] = None
     symbol: str
     evaluated_at: str
     approved: bool

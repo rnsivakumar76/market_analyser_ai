@@ -20,15 +20,14 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
     <app-practice-automation></app-practice-automation>
     <div class="ex-header">
       <div>
-        <h2>Manual practice evaluation</h2>
-        <p class="ex-sub">Practice-only &middot; champion signals &middot; risk gateway enforced</p>
+        <h2>Read-only setup evaluation</h2>
+        <p class="ex-sub">No orders &middot; champion signals &middot; risk gateway enforced</p>
       </div>
     </div>
 
     <div class="ex-banner">
-      Orders can only be placed on the OANDA <strong>practice</strong> account, and only when
-      the backend has <code>AUTO_PRACTICE_ENABLED</code> set. Challenger and AI-advisory
-      outputs have no path to this console.
+      Evaluation does not place an order. Live entries require a saved account-bound plan, explicit live-money authorisation and a separately enabled server switch.
+      Challenger and AI-advisory outputs cannot authorise execution.
     </div>
 
     <div class="ex-controls">
@@ -48,10 +47,6 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
       </label>
       <button class="ex-btn ex-eval" (click)="evaluate()" [disabled]="busy()">
         {{ busy() ? 'Evaluating…' : 'Evaluate' }}
-      </button>
-      <label><input type="checkbox" [(ngModel)]="manualConfirmed">I confirm one manual practice market order</label>
-      <button class="ex-btn ex-exec" (click)="execute()" [disabled]="busy() || !manualConfirmed">
-        Execute (practice)
       </button>
     </div>
 

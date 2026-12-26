@@ -2,7 +2,8 @@ from datetime import datetime
 from decimal import Decimal, ROUND_DOWN
 from math import isfinite
 
-from ..constants import EXEC_MAX_ENTRY_DEVIATION_PCT, EXEC_MAX_RISK_PCT_TRADE, EXEC_MAX_UNITS_PRECISION
+from ..constants import (EXEC_MAX_ENTRY_DEVIATION_PCT, EXEC_MAX_RISK_PCT_TRADE,
+                         EXEC_MAX_UNITS_PRECISION, EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY)
 
 
 def finite_positive(value: float) -> float:
@@ -10,6 +11,15 @@ def finite_positive(value: float) -> float:
     if not isfinite(number) or number <= 0:
         raise ValueError('A finite positive value is required')
     return number
+
+
+def live_allocation(allocation, currency):
+    if currency != EXEC_LIVE_CURRENCY:
+        raise ValueError(f'Live execution requires a {EXEC_LIVE_CURRENCY} account; no assumed currency conversion is allowed')
+    value = finite_positive(EXEC_LIVE_ALLOCATION_MAX if allocation is None else allocation)
+    if value > EXEC_LIVE_ALLOCATION_MAX:
+        raise ValueError(f'Live allocation cannot exceed {EXEC_LIVE_ALLOCATION_MAX:g} {EXEC_LIVE_CURRENCY}')
+    return value
 
 
 def effective_risk_pct(requested: float, configured: float) -> float:

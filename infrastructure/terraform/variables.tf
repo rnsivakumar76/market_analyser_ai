@@ -117,8 +117,24 @@ variable "auto_practice_enabled" {
   default     = false
 }
 
+variable "execution_environment" {
+  description = "OANDA execution environment; live account status is readable while order execution is disabled"
+  type        = string
+  default     = "live"
+  validation {
+    condition     = contains(["practice", "live"], var.execution_environment)
+    error_message = "Execution environment must be practice or live."
+  }
+}
+
+variable "live_trading_enabled" {
+  description = "Explicit live-money execution switch; keep false until separately authorised for deployment"
+  type        = bool
+  default     = false
+}
+
 variable "automation_owner_id" {
-  description = "Authenticated user subject allowed to manage the single practice execution account"
+  description = "Exact authenticated user subject allowed to manage the selected execution account"
   type        = string
   default     = ""
 }

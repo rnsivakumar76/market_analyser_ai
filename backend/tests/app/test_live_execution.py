@@ -1,0 +1,170 @@
+import copy
+import uuid
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+
+from app import execution_config, practice_broker as broker, practice_execution as engine, automation
+from domain.trading.practice import live_allocation
+from test_execution import _analysis, _snapshot, _isolated
+from test_automation import setup, draft, ApiClient
+from app.practice_access import get_trading_user
+
+
+@pytest.fixture
+def live(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    monkeypatch.setenv('OANDA_ENVIRONMENT', 'live')
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'live-account')
+    monkeypatch.setenv('OANDA_API_TOKEN', 'test-live-token')
+    monkeypatch.delenv('LIVE_TRADING_ENABLED', raising=False)
+
+
+@pytest.mark.parametrize('currency,amount', [('USD', 1000), ('SGD', 1001), ('SGD', 0), ('SGD', float('nan')), ('SGD', float('inf'))])
+def test_live_allocation_fails_closed(currency, amount):
+    with pytest.raises(ValueError):
+        live_allocation(amount, currency)
+
+
+def test_allocation_defaults_to_agreed_sgd_ceiling():
+    assert live_allocation(None, 'SGD') == 1000
+    assert live_allocation(500, 'SGD') == 500
+
+
+def test_practice_flag_never_enables_live(live, monkeypatch):
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'true')
+    assert execution_config.enabled() is False
+
+
+def test_live_credentials_are_not_taken_from_practice_settings(live, monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-account')
+    monkeypatch.setenv('OANDA_TRADING_API_TOKEN', 'test-practice-token')
+    assert broker.configuration() == ('live-account', 'test-live-token')
+
+
+def test_read_only_live_request_uses_live_origin_without_enabling_orders(live, monkeypatch):
+    calls = []
+    def request(method, url, **kwargs):
+        calls.append((method, url))
+        return SimpleNamespace(status_code=200, json=lambda: {'account': {}})
+    monkeypatch.setattr(broker.requests, 'request', request)
+    assert broker.request('GET', '/summary') == {'account': {}}
+    assert calls == [('GET', 'https://api-fxtrade.oanda.com/v3/accounts/live-account/summary')]
+    with pytest.raises(ValueError, match='disabled'):
+        broker.request('POST', '/orders', json={})
+    assert len(calls) == 1
+
+
+def test_legacy_plan_cannot_become_a_live_plan(live):
+    with pytest.raises(ValueError, match='different broker environment'):
+        execution_config.require_plan_context({'allocation': 1000, 'currency': 'SGD'})
+
+
+def test_live_plan_requires_separate_authorisation(live):
+    with pytest.raises(ValueError, match='explicitly authorised'):
+        execution_config.require_plan_context({'environment': 'live', 'allocation': 1000, 'currency': 'SGD'})
+
+
+def test_owner_check_is_not_bypassed_by_live_mode(live, monkeypatch):
+    monkeypatch.setenv('AUTOMATION_OWNER_ID', 'owner')
+    with pytest.raises(ValueError, match='configured account owner'):
+        engine.require_owner('other-user')
+
+
+@pytest.mark.usefixtures('_isolated')
+def test_generic_confirmation_cannot_submit_live_money(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    result = engine.execute(_analysis(), 'test-owner', confirm=True, request_id=uuid.uuid4().hex)
+    assert result['order_placed'] is False
+    assert result['status'] == 'BLOCKED'
+
+
+@pytest.mark.usefixtures('_isolated')
+def test_live_risk_uses_allocation_not_entire_account(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    snapshot = {**_snapshot(), 'currency': 'SGD', 'open_risk_amounts': []}
+    monkeypatch.setattr(broker, 'snapshot', lambda symbol: snapshot)
+    decision, _ = engine.assess(_analysis(), user_id='test-owner')
+    assert decision['approved'] is True
+    assert decision['allocation'] == 1000
+    assert decision['equity'] == 10000
+    assert decision['risk_basis'] == 1000
+    assert decision['intent']['risk_amount'] <= 2.5
+
+
+@pytest.mark.usefixtures('_isolated')
+def test_existing_live_risk_cannot_use_the_larger_account_as_denominator(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    snapshot = {**_snapshot(), 'currency': 'SGD', 'open_risk_amounts': [10]}
+    monkeypatch.setattr(broker, 'snapshot', lambda symbol: snapshot)
+    decision, _ = engine.assess(_analysis(), user_id='test-owner')
+    assert decision['approved'] is False
+
+
+@pytest.mark.usefixtures('_isolated')
+def test_authorised_live_execution_uses_the_existing_risk_path_with_a_mocked_broker(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    monkeypatch.setenv('OANDA_ENVIRONMENT', 'live')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    snapshot = {**_snapshot(), 'environment': 'live', 'currency': 'SGD', 'open_risk_amounts': []}
+    monkeypatch.setattr(broker, 'snapshot', lambda symbol: snapshot)
+    calls = []
+    def submit(*args):
+        calls.append(args)
+        return {'orderFillTransaction': {'id': '5', 'tradeOpened': {'tradeID': '6'}}, 'stopLossOrderTransaction': {'id': '7'}}
+    monkeypatch.setattr(broker, 'submit', submit)
+    decision = engine.execute(_analysis(), 'test-owner', confirm=True, confirm_live=True,
+                              request_id=uuid.uuid4().hex, expected_account='test-account', before_submit=lambda: None)
+    assert decision['status'] == 'OPEN'
+    assert decision['environment'] == 'live'
+    assert decision['intent']['risk_amount'] <= 2.5
+    assert len(calls) == 1
+
+
+def configure_live_plan(setup, monkeypatch):
+    client, rows, calls = setup
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    monkeypatch.setattr(broker, 'account_status', lambda: {'account_id': 'live-account', 'currency': 'SGD', 'equity': 10000, 'environment': 'live', 'balance': 10000})
+    monkeypatch.setattr(broker, 'snapshot', lambda symbol: {'account_id': 'live-account', 'currency': 'SGD', 'equity': 10000})
+    plan = draft(client, environment='live', allocation_currency='SGD')
+    return client, rows, calls, plan
+
+
+def test_draft_live_plan_is_not_authorised(setup, monkeypatch):
+    client, rows, calls, plan = configure_live_plan(setup, monkeypatch)
+    assert plan['state'] == 'DRAFT'
+    assert plan['live_authorized'] is False
+    assert calls == []
+
+
+@pytest.mark.parametrize('body', [{'confirm_practice': True}, {'confirm_live': True}, {'confirm_live': True, 'account_id': 'wrong-account'}])
+def test_live_arm_rejects_practice_confirmation_or_wrong_account(setup, monkeypatch, body):
+    client, rows, calls, plan = configure_live_plan(setup, monkeypatch)
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json=body)
+    assert response.status_code == 422
+    assert rows[('owner', plan['plan_id'])]['state'] == 'DRAFT'
+    assert calls == []
+
+
+def test_live_authorisation_is_bound_to_account_and_revoked_on_pause(setup, monkeypatch):
+    client, rows, calls, plan = configure_live_plan(setup, monkeypatch)
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_live': True, 'account_id': 'live-account'})
+    assert response.status_code == 200
+    assert response.json()['live_authorized'] is True
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/pause")
+    assert response.json()['live_authorized'] is False
+    assert calls == []
+
+
+def test_wrong_owner_status_exposes_only_their_own_identity(setup, monkeypatch):
+    client, rows, calls = setup
+    client.app.dependency_overrides[get_trading_user] = lambda: 'not-owner'
+    response = client.get('/api/automation/account')
+    assert response.status_code == 200
+    assert response.json()['owner_authorized'] is False
+    assert response.json()['authenticated_user_id'] == 'not-owner'
+    assert response.json()['account_id'] is None
+    assert response.json()['execution_enabled'] is False

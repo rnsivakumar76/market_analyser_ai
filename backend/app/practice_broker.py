@@ -8,9 +8,14 @@ import requests
 from domain.constants import EXEC_MAX_QUOTE_AGE_SECONDS
 from domain.trading.practice import finite_positive, open_risk_amount, account_risk_pct, transaction_losses
 from .oanda_fetcher import OandaFetcher
+from . import execution_config
 
 
 BASE = 'https://api-fxpractice.oanda.com'
+
+
+def base_url():
+    return 'https://api-fxtrade.oanda.com' if execution_config.environment() == 'live' else BASE
 
 
 class OrderOutcomeUnknown(RuntimeError):
@@ -20,7 +25,7 @@ class OrderOutcomeUnknown(RuntimeError):
 class BrokerResponseError(RuntimeError):
     def __init__(self, status_code):
         self.status_code = status_code
-        super().__init__(f'OANDA practice request failed (HTTP {status_code})')
+        super().__init__(f'OANDA broker request failed (HTTP {status_code})')
 
 
 class BrokerOrderRejected(ValueError):
@@ -28,11 +33,17 @@ class BrokerOrderRejected(ValueError):
 
 
 def configuration() -> tuple:
-    environment = os.environ.get('OANDA_TRADING_ENVIRONMENT', os.environ.get('OANDA_ENVIRONMENT', ''))
-    account = os.environ.get('OANDA_TRADING_ACCOUNT_ID', os.environ.get('OANDA_ACCOUNT_ID', ''))
-    token = os.environ.get('OANDA_TRADING_API_TOKEN', os.environ.get('OANDA_API_TOKEN', ''))
-    if environment != 'practice' or not account or not token:
-        raise ValueError('A server-configured OANDA practice account is required')
+    environment = execution_config.environment()
+    if environment == 'live':
+        if os.environ.get('OANDA_ENVIRONMENT') != 'live':
+            raise ValueError('Live execution requires OANDA_ENVIRONMENT=live and matching live credentials')
+        account = os.environ.get('OANDA_ACCOUNT_ID', '')
+        token = os.environ.get('OANDA_API_TOKEN', '')
+    else:
+        account = os.environ.get('OANDA_TRADING_ACCOUNT_ID', os.environ.get('OANDA_ACCOUNT_ID', ''))
+        token = os.environ.get('OANDA_TRADING_API_TOKEN', os.environ.get('OANDA_API_TOKEN', ''))
+    if not account or not token:
+        raise ValueError(f'A server-configured OANDA {environment} account is required')
     if '/' in account or '?' in account:
         raise ValueError('Invalid account configuration')
     return account, token
@@ -40,7 +51,9 @@ def configuration() -> tuple:
 
 def request(method: str, suffix: str, **kwargs) -> dict:
     account, token = configuration()
-    response = requests.request(method, f'{BASE}/v3/accounts/{account}{suffix}',
+    if method != 'GET' and not execution_config.enabled():
+        raise ValueError('Broker order execution is disabled on the server')
+    response = requests.request(method, f'{base_url()}/v3/accounts/{account}{suffix}',
                                 headers={'Authorization': f'Bearer {token}'}, timeout=15,
                                 allow_redirects=False, **kwargs)
     if not 200 <= response.status_code < 300:
@@ -50,7 +63,7 @@ def request(method: str, suffix: str, **kwargs) -> dict:
 
 def instrument_name(symbol: str) -> str:
     account, token = configuration()
-    return OandaFetcher(token, account, 'practice').get_symbol_mapping(symbol)
+    return OandaFetcher(token, account, execution_config.environment()).get_symbol_mapping(symbol)
 
 
 def account_status() -> dict:
@@ -58,7 +71,7 @@ def account_status() -> dict:
     summary = request('GET', '/summary')['account']
     if summary.get('id') != account:
         raise ValueError('Broker account identity mismatch')
-    return {'account_id': account, 'environment': 'practice', 'currency': summary['currency'],
+    return {'account_id': account, 'environment': execution_config.environment(), 'currency': summary['currency'],
             'balance': float(summary['balance']), 'equity': finite_positive(summary['NAV']),
             'unrealized_pl': float(summary['unrealizedPL']), 'margin_available': float(summary['marginAvailable']),
             'last_transaction_id': summary['lastTransactionID'],
@@ -78,12 +91,12 @@ def snapshot(symbol: str) -> dict:
     if len(trades) != status['open_trade_count'] or len(pending) != status['pending_order_count']:
         raise ValueError('Open trade/order snapshot is incomplete or changed during evaluation')
     if any(order.get('type') not in ('STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP_LOSS', 'GUARANTEED_STOP_LOSS') for order in pending):
-        raise ValueError('Unmanaged pending entry orders exist on the practice account')
+        raise ValueError('Unmanaged pending entry orders exist on the selected broker account')
     instrument = instrument_name(symbol)
     instruments = request('GET', '/instruments')['instruments']
     metadata = next((item for item in instruments if item['name'] == instrument), None)
     if metadata is None:
-        raise ValueError('Instrument is not available on the selected practice account')
+        raise ValueError('Instrument is not available on the selected broker account')
     names = sorted({instrument, *(trade['instrument'] for trade in trades)})
     prices = request('GET', '/pricing', params={'instruments': ','.join(names), 'includeHomeConversions': 'true'})
     quotes = {price['instrument']: price for price in prices['prices']}
@@ -118,7 +131,7 @@ def snapshot(symbol: str) -> dict:
     account, _ = configuration()
     for page in pages:
         parsed = urlsplit(page)
-        if parsed.scheme != 'https' or parsed.netloc != urlsplit(BASE).netloc or parsed.path != f'/v3/accounts/{account}/transactions/idrange':
+        if parsed.scheme != 'https' or parsed.netloc != urlsplit(base_url()).netloc or parsed.path != f'/v3/accounts/{account}/transactions/idrange':
             raise ValueError('Unexpected broker transaction page')
         transactions.extend(request('GET', '/transactions/idrange?' + parsed.query)['transactions'])
     losses = []
@@ -135,7 +148,7 @@ def snapshot(symbol: str) -> dict:
         raise ValueError('Home-currency conversion unavailable for the selected instrument')
     return {**status, 'instrument': instrument, 'metadata': metadata, 'quotes': quotes[instrument],
             'conversion': conversion, 'open_symbols': tuple(trade['instrument'] for trade in trades),
-            'open_trades': trades, 'aggregate_risk_pct': account_risk_pct(risks, status['equity']), 'daily_losses': losses}
+            'open_trades': trades, 'open_risk_amounts': risks, 'aggregate_risk_pct': account_risk_pct(risks, status['equity']), 'daily_losses': losses}
 
 
 def submit(intent: dict, snapshot_data: dict, request_id: str) -> dict:

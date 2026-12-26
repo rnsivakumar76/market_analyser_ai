@@ -1,7 +1,7 @@
 import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { forkJoin, interval, Subscription } from 'rxjs';
+import { forkJoin, interval, of, Subscription, switchMap } from 'rxjs';
 import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { apiErrorMessage } from '../../services/api-error';
@@ -12,26 +12,30 @@ import { apiErrorMessage } from '../../services/api-error';
   imports: [CommonModule, FormsModule],
   template: `
     <section class="automation-page">
-      <div class="section-top"><h2>Automated practice trading</h2><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
-      <p>1. Verify the practice account. 2. Save a plan. 3. Explicitly arm it for one automated entry. 4. Monitor Activity.</p>
-      <p class="notice">Practice only. Each plan can submit at most one entry attempt per arming. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
+      <div class="section-top"><h2>Live-account automated trading</h2><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
+      <p>1. Verify your live account. 2. Save a draft. 3. Explicitly authorise a live-money plan only after server activation. 4. Monitor Activity.</p>
+      <p class="notice">LIVE MONEY: losses are real. Connecting or saving a draft never enables execution. Each plan can submit at most one entry attempt per arming. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
       <section class="panel">
         <h3>1 · Broker account and balance</h3>
         @if (account(); as a) {
           @if (a.connected) {
             <div class="account-grid">
-              <div><span>Environment</span><strong>PRACTICE</strong></div>
+              <div><span>Environment</span><strong>{{ a.environment | uppercase }}{{ a.environment === 'live' ? ' · REAL MONEY' : ' · NOT LIVE' }}</strong></div>
               <div><span>Account</span><strong>{{ a.account_id }}</strong></div>
               <div><span>Balance ({{ a.currency }})</span><strong>{{ a.balance | number:'1.2-2' }}</strong></div>
               <div><span>Equity / NAV ({{ a.currency }})</span><strong>{{ a.equity | number:'1.2-2' }}</strong></div>
               <div><span>Server execution switch</span><strong>{{ a.execution_enabled ? 'ENABLED' : 'DISABLED' }}</strong></div>
               <div><span>Durable plan storage</span><strong>{{ a.storage_ready ? 'Available' : 'Unavailable — cannot trade' }}</strong></div>
             </div>
+            @if (a.error) { <p class="error">{{ a.error }}</p> }
           } @else { <p class="error">Not connected: {{ a.error }}</p> }
+          @if (a.owner_authorized === false) {
+            <p>Signed-in user ID: <code>{{ a.authenticated_user_id }}</code>. Ask the administrator to set AUTOMATION_OWNER_ID to this exact subject. No broker account details or trading controls are available until ownership is verified.</p>
+          }
         } @else { <p>Account not verified. Automation controls remain disabled.</p> }
-        @if (account()?.limits; as limits) { <p>Hard limits: {{ limits.risk_pct_max }}% planned risk per entry, {{ limits.aggregate_risk_pct_max }}% aggregate open risk, {{ limits.daily_loss_pct_max }}% daily loss limit, {{ limits.open_positions_max }} open trades maximum. Daily loss counts losing realised trades, fees and current unrealised losses since UTC midnight; profits do not offset this conservative loss measure. Stops can slip through gaps, so these are planned-risk controls, not guaranteed loss caps.</p> }
-        <p>Balance is read from OANDA, never entered here. Allocation below is a sizing budget, not a deposit or reserved cash. This release uses one server-configured practice account restricted to its configured owner. Broker sign-in/account switching is not available in the browser; tokens must be configured through deployment secrets.</p>
+        @if (account()?.limits; as limits) { <p>Hard limits: {{ limits.risk_pct_max }}% planned risk per entry, {{ limits.aggregate_risk_pct_max }}% aggregate open risk, {{ limits.daily_loss_pct_max }}% daily loss limit, {{ limits.open_positions_max }} open trades maximum. Live risk limits use the sizing allocation, not your full account balance. Maximum live allocation: {{ limits.live_allocation_max }} {{ limits.live_currency }}; an account in another currency is blocked. Daily loss counts losing realised trades, fees and current unrealised losses since UTC midnight; profits do not offset this conservative loss measure. Stops can slip through gaps, so these are planned-risk controls, not guaranteed loss caps.</p> }
+        <p>Balance is read from OANDA, never entered here. Allocation below is a sizing budget, not a deposit or reserved cash. This workflow uses your existing server-configured live OANDA account/token and is restricted to its configured owner. The separate LIVE_TRADING_ENABLED switch defaults to off. Broker sign-in/account switching is not available in the browser; tokens must be configured through deployment secrets.</p>
       </section>
       <section class="panel">
         <h3>2 · Create a draft trading plan</h3>
@@ -41,7 +45,7 @@ import { apiErrorMessage } from '../../services/api-error';
             <label>Watched instrument<select name="symbol" [(ngModel)]="draft.symbol" required><option value="">Select instrument</option>@for (inst of store.instruments(); track inst.symbol) { <option [value]="inst.symbol">{{ inst.symbol }} · {{ inst.name }}</option> }</select></label>
             <label>Strategy horizon<select name="mode" [(ngModel)]="draft.mode"><option value="long_term">Long term</option><option value="short_term">Short term</option><option value="intraday">Intraday</option></select></label>
             <label>Permitted direction<select name="direction" [(ngModel)]="draft.direction"><option value="either">Either confirmed direction</option><option value="long">Long only</option><option value="short">Short only</option></select></label>
-            <label>Allocation ({{ account()?.currency || 'account currency' }})<input name="allocation" type="number" [(ngModel)]="draft.allocation" min="1" [max]="account()?.equity ?? 0" required /></label>
+            <label>Allocation ({{ account()?.currency || 'account currency' }})<input name="allocation" type="number" [(ngModel)]="draft.allocation" min="1" [max]="allocationCeiling()" required /></label>
             <label>Risk per entry (%) · maximum {{ account()?.limits?.risk_pct_max }}<input name="risk" type="number" [(ngModel)]="draft.risk_pct" min="0.01" [max]="account()?.limits?.risk_pct_max ?? 0" step="0.01" required /></label>
             <label>Minimum setup quality / 100<input name="quality" type="number" [(ngModel)]="draft.minimum_quality" min="0" max="100" step="1" required /></label>
             <label>IANA timezone<input name="timezone" [(ngModel)]="draft.timezone" placeholder="Asia/Singapore" required /></label>
@@ -51,22 +55,25 @@ import { apiErrorMessage } from '../../services/api-error';
           </div>
           <fieldset><legend>Session starting days</legend>@for (day of days; track day.value) { <label class="inline"><input type="checkbox" [checked]="draft.weekdays.includes(day.value)" (change)="toggleDay(day.value)" />{{ day.label }}</label> }</fieldset>
           <p>Overnight sessions belong to the day they start. All plans require the backend's ready verdict, an actionable canonical TradePlan, fresh prices, and account risk checks. Active economic-event risk blocks entries. Orders use the canonical stop and first target; automated scale-outs and pyramiding are not included. Your current Strategy settings are captured with the draft; changing them requires a new plan.</p>
-          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || busy()">Save draft — no trading yet</button>
+          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || account()?.environment !== 'live' || !account()?.allocation_eligible || busy()">Save draft — no trading yet</button>
         </form>
       </section>
       <section class="panel">
         <h3>3 · Plans and current status</h3>
         @for (plan of plans(); track plan.plan_id) {
           <article class="plan-card">
-            <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }}</h4><strong>{{ plan.state }} / {{ liveStatus(plan) }}</strong></div>
+            <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }} · {{ (plan.environment || 'practice') | uppercase }}</h4><strong>{{ plan.state }} / {{ liveStatus(plan) }}</strong></div>
             <p>{{ plan.reason }}</p>
             <p>{{ plan.mode.replace('_', ' ') }} horizon · {{ plan.direction }} · {{ plan.allocation | number:'1.2-2' }} {{ plan.currency }} allocation · {{ plan.risk_pct }}% risk · minimum quality {{ plan.minimum_quality }}</p>
             <p>{{ dayNames(plan.weekdays) }} · {{ plan.start_time }}–{{ plan.end_time }} {{ plan.timezone }}</p>
             <p>Saved rules: conviction {{ plan.strategy_settings.conviction_threshold }}, ADX {{ plan.strategy_settings.adx_threshold }}, stop {{ plan.strategy_settings.atr_multiplier_sl }}× ATR, target {{ plan.strategy_settings.atr_multiplier_tp }}× ATR, {{ plan.strategy_settings.aggressiveness_mode }}.</p>
             <p>Last checked: {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'Not checked yet' }} · Expires: {{ plan.expires_at ? (plan.expires_at | date:'medium') : 'Set on arming' }}</p>
             @if (plan.state === 'DRAFT' || plan.state === 'PAUSED') {
-              <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I authorise one automated practice entry on account {{ plan.account_id }} under these rules.</label>
-              <button (click)="change(plan, 'arm')" [disabled]="!confirmed.has(plan.plan_id) || !account()?.execution_enabled || !account()?.storage_ready || busy()">Arm practice plan</button>
+              @if (plan.environment === 'live') {
+                <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I understand this uses REAL MONEY and authorise one live entry on account {{ plan.account_id }} under these limits.</label>
+                <label>Type the complete live account ID to confirm<input [name]="'confirm-' + plan.plan_id" [(ngModel)]="accountConfirmations[plan.plan_id]" autocomplete="off" /></label>
+                <button (click)="change(plan, 'arm')" [disabled]="!canArm(plan)">Arm live-money plan</button>
+              } @else { <p>Practice/legacy plans cannot execute on a live account. Create a new live draft.</p> }
             }
             @if (plan.state === 'ARMED') { <button (click)="change(plan, 'pause')" [disabled]="busy()">Pause future checks</button> }
             @if (plan.state !== 'ARMED' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy()">Archive</button> }
@@ -124,8 +131,9 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   error = signal('');
   refreshedAt = signal<Date | null>(null);
   confirmed = new Set<string>();
+  accountConfirmations: Record<string, string> = {};
   readonly days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label, value) => ({ label, value }));
-  draft: AutomationPlanInput = { name: '', symbol: '', mode: 'long_term', direction: 'either', allocation: 1000, risk_pct: 0,
+  draft: AutomationPlanInput = { environment: 'live', allocation_currency: '', name: '', symbol: '', mode: 'long_term', direction: 'either', allocation: 0, risk_pct: 0,
     minimum_quality: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', weekdays: [0, 1, 2, 3, 4], start_time: '08:00', end_time: '17:00', expires_hours: 0 };
 
   ngOnInit() { this.store.init(); this.load(); this.poll = interval(30000).subscribe(() => this.load()); }
@@ -134,10 +142,17 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   load() {
     if (this.loading() || this.busy()) return;
     this.loading.set(true);
-    forkJoin({ account: this.service.getPracticeAccount(), plans: this.service.getAutomationPlans(), activity: this.service.getAutomationActivity() }).subscribe({
+    this.service.getPracticeAccount().pipe(switchMap(account => account.owner_authorized === false
+      ? of({ account, plans: { plans: [] as AutomationPlan[] }, activity: { decisions: [] as ExecutionDecision[] } })
+      : forkJoin({ account: of(account), plans: this.service.getAutomationPlans(), activity: this.service.getAutomationActivity() }))).subscribe({
       next: data => {
+        if (this.account()?.account_id !== data.account.account_id || this.account()?.environment !== data.account.environment) {
+          this.confirmed.clear(); this.accountConfirmations = {};
+        }
         this.account.set(data.account); this.plans.set(data.plans.plans); this.activity.set(data.activity.decisions);
         if (!this.defaultsApplied && data.account.limits) {
+          this.draft.allocation = data.account.limits.live_allocation_max ?? 0;
+          this.draft.allocation_currency = data.account.limits.live_currency ?? '';
           this.draft.risk_pct = data.account.limits.risk_pct_max;
           this.draft.minimum_quality = data.account.limits.minimum_quality_default;
           this.draft.expires_hours = data.account.limits.expiry_hours_default;
@@ -154,15 +169,26 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   dayNames(days: number[]) { return days.map(day => this.days[day].label).join(', '); }
   liveStatus(plan: AutomationPlan) { return this.activity().find(item => item.request_id === plan.request_id)?.status || plan.run_status; }
 
+  allocationCeiling() { return Math.min(this.account()?.equity ?? 0, this.account()?.limits?.live_allocation_max ?? 0); }
+
+  canArm(plan: AutomationPlan) {
+    const account = this.account();
+    return !this.busy() && account?.connected && account.owner_authorized !== false && account.environment === 'live'
+      && account.allocation_eligible && account.execution_enabled && account.storage_ready
+      && plan.environment === 'live' && plan.account_id === account.account_id && plan.currency === account.currency
+      && this.confirmed.has(plan.plan_id) && this.accountConfirmations[plan.plan_id] === plan.account_id;
+  }
+
   create() {
+    if (!this.account()?.connected || !this.account()?.allocation_eligible || this.account()?.environment !== 'live') return;
     this.busy.set(true);
     this.service.createAutomationPlan(this.draft).subscribe({ next: () => { this.draft.name = ''; this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   change(plan: AutomationPlan, action: 'arm' | 'pause' | 'archive') {
-    if (action === 'arm' && !this.confirmed.has(plan.plan_id)) return;
+    if (action === 'arm' && !this.canArm(plan)) return;
     this.busy.set(true);
-    this.service.changeAutomationPlan(plan.plan_id, action).subscribe({ next: () => { this.confirmed.delete(plan.plan_id); this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+    this.service.changeAutomationPlan(plan.plan_id, action, { environment: plan.environment, account_id: plan.account_id }).subscribe({ next: () => { this.confirmed.delete(plan.plan_id); this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   reconcile(item: ExecutionDecision) {

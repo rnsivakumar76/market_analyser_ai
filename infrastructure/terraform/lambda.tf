@@ -25,7 +25,8 @@ resource "aws_lambda_function" "api" {
       OANDA_ENVIRONMENT         = var.oanda_environment
       OANDA_ACCOUNT_ID          = var.oanda_account_id
       OANDA_API_TOKEN           = var.oanda_api_token
-      OANDA_TRADING_ENVIRONMENT = "practice"
+      OANDA_TRADING_ENVIRONMENT = var.execution_environment
+      LIVE_TRADING_ENABLED     = tostring(var.live_trading_enabled)
       OANDA_TRADING_ACCOUNT_ID  = var.practice_account_id
       OANDA_TRADING_API_TOKEN   = var.practice_api_token
       AUTO_PRACTICE_ENABLED     = tostring(var.auto_practice_enabled)
@@ -48,6 +49,10 @@ resource "aws_lambda_function" "api" {
     precondition {
       condition     = !var.auto_practice_enabled || (trimspace(var.automation_owner_id) != "" && var.automation_owner_id != "global_default" && var.practice_account_id != "" && var.practice_api_token != "")
       error_message = "Practice automation requires an explicit owner and dedicated practice account credentials."
+    }
+    precondition {
+      condition     = !var.live_trading_enabled || (!var.auto_practice_enabled && var.execution_environment == "live" && var.oanda_environment == "live" && trimspace(var.automation_owner_id) != "" && var.automation_owner_id != "global_default" && var.oanda_account_id != "" && var.oanda_api_token != "")
+      error_message = "Live execution requires the live environment, an explicit owner, live credentials and practice execution disabled."
     }
   }
 
@@ -107,9 +112,9 @@ resource "aws_lambda_permission" "apigw" {
 # ──────────────────────────────────────────────────────────────────────────────
 resource "aws_cloudwatch_event_rule" "practice_automation" {
   name                = "${var.app_name}-practice-automation${local.env_suffix}"
-  description         = "Check explicitly armed one-shot practice plans every minute"
+  description         = "Check explicitly armed account-bound one-shot trading plans every minute"
   schedule_expression = "rate(1 minute)"
-  state               = var.auto_practice_enabled ? "ENABLED" : "DISABLED"
+  state               = (var.execution_environment == "live" ? var.live_trading_enabled : var.auto_practice_enabled) ? "ENABLED" : "DISABLED"
 }
 
 resource "aws_cloudwatch_event_target" "practice_automation" {

@@ -6,18 +6,17 @@ from datetime import datetime, timezone
 from domain.constants import EXEC_MAX_ANALYSIS_AGE_SECONDS, EXEC_MAX_RISK_PCT_TRADE
 from domain.trading.practice import finite_positive, conservative_loss_pct, account_risk_pct, effective_risk_pct
 from domain.trading.risk_gateway import AccountState, evaluate_intent
-from . import automation_store as storage, practice_broker as broker
+from . import automation_store as storage, practice_broker as broker, execution_config
 
 
 def require_owner(user_id):
     owner = os.environ.get('AUTOMATION_OWNER_ID', '')
     if not owner or owner == 'global_default' or user_id != owner:
-        raise ValueError('Practice execution is restricted to the configured account owner')
+        raise ValueError('Trading is restricted to the configured account owner. An administrator must set AUTOMATION_OWNER_ID to the signed-in user subject; account access cannot be self-authorised.')
 
 
 def enabled():
-    from .execution import auto_practice_enabled
-    return auto_practice_enabled()
+    return execution_config.enabled()
 
 
 def current_strategy(user_id):
@@ -52,7 +51,7 @@ def require_guardrail(analysis, user_id):
 
 def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=None):
     from .execution import _advisory_gate_reasons, build_intent
-    decision = {'symbol': analysis.symbol, 'evaluated_at': datetime.now(timezone.utc).isoformat(),
+    decision = {'environment': execution_config.environment(), 'symbol': analysis.symbol, 'evaluated_at': datetime.now(timezone.utc).isoformat(),
                 'approved': False, 'order_placed': False, 'status': 'BLOCKED',
                 'gateway_reasons': [], 'advisory_gate_reasons': [], 'intent': None,
                 'account_state_source': 'unavailable'}
@@ -74,14 +73,18 @@ def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=
             return decision, snapshot
         snapshot = broker.snapshot(analysis.symbol)
         equity = finite_positive(snapshot['equity'])
+        allocation = execution_config.validate_allocation(allocation, snapshot['currency'])
         allocation = finite_positive(allocation if allocation is not None else equity)
         if allocation > equity:
             raise ValueError('Trading allocation exceeds current broker equity')
-        account = AccountState(equity=equity, state_source='live',
+        live = execution_config.environment() == 'live'
+        risk_basis = allocation if live else equity
+        aggregate = account_risk_pct(snapshot['open_risk_amounts'], allocation) if live else snapshot['aggregate_risk_pct']
+        account = AccountState(equity=risk_basis, state_source='live',
                                open_position_symbols=snapshot['open_symbols'],
-                               aggregate_risk_pct=snapshot['aggregate_risk_pct'],
+                               aggregate_risk_pct=aggregate,
                                daily_pnl_pct=conservative_loss_pct(snapshot['daily_losses'], snapshot['unrealized_pl'], allocation))
-        decision.update(equity=equity, currency=snapshot['currency'], allocation=allocation,
+        decision.update(equity=equity, risk_basis=risk_basis, currency=snapshot['currency'], allocation=allocation,
                         account_state_source='live', account_id=snapshot['account_id'],
                         daily_loss_pct=account.daily_pnl_pct, aggregate_risk_pct=account.aggregate_risk_pct)
         intent, reason = build_intent(analysis, equity, risk_pct, snapshot=snapshot, allocation=allocation)
@@ -90,7 +93,7 @@ def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=
         result = evaluate_intent(intent, account)
         decision.update(approved=result.approved, gateway_reasons=result.reasons,
                         status='EVALUATED' if result.approved else 'BLOCKED',
-                        intent={**asdict(intent), 'risk_pct': account_risk_pct([intent.risk_amount], equity)})
+                        intent={**asdict(intent), 'risk_pct': account_risk_pct([intent.risk_amount], risk_basis)})
     except Exception as exc:
         decision['gateway_reasons'] = [str(exc)]
     return decision, snapshot
@@ -106,12 +109,13 @@ def evaluate(analysis, user_id, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRAD
 
 
 def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
-            risk_pct=EXEC_MAX_RISK_PCT_TRADE, expected_account=None, before_submit=None):
+            risk_pct=EXEC_MAX_RISK_PCT_TRADE, expected_account=None, before_submit=None, confirm_live=False):
     require_owner(user_id)
-    if not confirm or not enabled():
-        return {'symbol': analysis.symbol, 'approved': False, 'order_placed': False,
+    live = execution_config.environment() == 'live'
+    if not confirm or not enabled() or (live and (not confirm_live or not expected_account or before_submit is None)):
+        return {'environment': execution_config.environment(), 'symbol': analysis.symbol, 'approved': False, 'order_placed': False,
                 'evaluated_at': datetime.now(timezone.utc).isoformat(), 'status': 'BLOCKED',
-                'execution_blocked': 'Explicit confirmation and AUTO_PRACTICE_ENABLED are required'}
+                'execution_blocked': 'Live trading requires LIVE_TRADING_ENABLED, an account-bound live-authorised plan and final plan verification' if live else 'Explicit confirmation and AUTO_PRACTICE_ENABLED are required'}
     try:
         request_id = uuid.UUID(str(request_id)).hex
     except (ValueError, TypeError, AttributeError):
@@ -142,7 +146,7 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
             verify_lock()
             require_analysis_context(analysis, user_id)
             if not enabled():
-                raise ValueError('Practice execution was disabled before submission')
+                raise ValueError('Order execution was disabled before submission')
             if before_submit is not None:
                 before_submit()
             response = broker.submit(decision['intent'], snapshot, decision['client_order_id'])

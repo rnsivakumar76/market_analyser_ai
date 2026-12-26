@@ -224,6 +224,8 @@ EXEC_MAX_AUTOMATION_DAYS: int = 7
 EXEC_DEFAULT_MIN_QUALITY: int = 60
 EXEC_DEFAULT_AUTOMATION_HOURS: int = 24
 EXEC_MAX_UNITS_PRECISION: int = 8
+EXEC_LIVE_ALLOCATION_MAX: float = 1000.0
+EXEC_LIVE_CURRENCY: str = 'SGD'
 
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

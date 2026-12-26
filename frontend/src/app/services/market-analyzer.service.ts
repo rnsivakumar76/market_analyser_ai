@@ -503,9 +503,12 @@ export interface InstrumentAnalysis {
 }
 
 export interface PracticeAccount {
+  owner_authorized?: boolean;
+  authenticated_user_id?: string;
+  allocation_eligible?: boolean;
   limits?: { risk_pct_max: number; aggregate_risk_pct_max: number; daily_loss_pct_max: number;
     open_positions_max: number; entry_deviation_pct_max: number; minimum_quality_default: number;
-    expiry_hours_default: number; expiry_hours_max: number };
+    expiry_hours_default: number; expiry_hours_max: number; live_allocation_max?: number; live_currency?: string };
   connected: boolean;
   environment: string;
   execution_enabled: boolean;
@@ -519,6 +522,8 @@ export interface PracticeAccount {
 }
 
 export interface AutomationPlanInput {
+  environment?: 'live' | 'practice';
+  allocation_currency?: string;
   name: string;
   symbol: string;
   mode: StrategyMode;
@@ -870,8 +875,11 @@ export class MarketAnalyzerService {
     return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans`, plan);
   }
 
-  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive'): Observable<AutomationPlan> {
-    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}`, { confirm_practice: action === 'arm' });
+  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive', context?: { environment?: string; account_id: string }): Observable<AutomationPlan> {
+    const live = context?.environment === 'live';
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}`, {
+      confirm_practice: action === 'arm' && !live, confirm_live: action === 'arm' && live, account_id: context?.account_id,
+    });
   }
 
   getAutomationActivity(): Observable<{ decisions: ExecutionDecision[] }> {
