@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { MarketAnalyzerService, AutomationPlanInput } from './market-analyzer.service';
+import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput } from './market-analyzer.service';
 
 describe('Account-bound automation requests', () => {
   let service: MarketAnalyzerService;
@@ -63,6 +63,20 @@ describe('Account-bound automation requests', () => {
       expect(history.request.params.get('environment')).toBe(environment);
       expect(history.request.params.get('symbol')).toBe('SPX');
       history.flush({ decisions: [] });
+    });
+
+    it(`binds ${environment} unused-plan removal to its account and reviewed version without authorizing trading`, () => {
+      const plan: AutomationPlan = { environment, allocation_currency: 'SGD', name: 'Draft', symbol: 'SPX', mode: 'short_term',
+        direction: 'either', allocation: 1000, risk_pct: 0.25, minimum_quality: 60, timezone: 'UTC', weekdays: [1],
+        start_time: '08:00', end_time: '17:00', expires_hours: 24, plan_id: 'plan', account_id: 'account', currency: 'SGD',
+        state: 'DRAFT', run_status: 'NOT_ARMED', reason: '', strategy_settings: { conviction_threshold: 70, adx_threshold: 25,
+          atr_multiplier_sl: 1.5, atr_multiplier_tp: 3, portfolio_value: 1000, risk_per_trade_percent: 0.25, aggressiveness_mode: 'balanced' },
+        updated_at: '', version: 3 };
+      service.deleteUnusedAutomationPlan(plan, 'Draft').subscribe();
+      const request = http.expectOne(`/api/automation/plans/plan/delete?environment=${environment}`);
+      expect(request.request.method).toBe('POST');
+      expect(request.request.body).toEqual({ confirm: true, account_id: 'account', confirm_name: 'Draft', version: 3 });
+      request.flush({});
     });
 
     it(`binds ${environment} draft creation to the same query and payload`, () => {

@@ -101,6 +101,88 @@ def arm(client, plan):
     return response.json()
 
 
+@pytest.mark.parametrize('state', ['DRAFT', 'PAUSED', 'ARCHIVED'])
+def test_soft_delete_retains_unused_plan_audit_record_but_hides_it(setup, state):
+    client, rows, calls = setup
+    plan = draft(client)
+    rows[('owner', plan['plan_id'])]['state'] = state
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/delete", json={
+        'confirm': True, 'account_id': plan['account_id'], 'confirm_name': plan['name'], 'version': plan['version']})
+    assert response.status_code == 200, response.text
+    saved = rows[('owner', plan['plan_id'])]
+    assert saved['state'] == 'DELETED'
+    assert saved['deleted_at']
+    assert saved['live_authorized'] is False
+    assert saved['management_authorized'] is False
+    assert client.get('/api/automation/plans').json()['plans'] == []
+    assert client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': True}).status_code == 404
+    assert client.post(f"/api/automation/plans/{plan['plan_id']}/archive").status_code == 404
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+
+
+@pytest.mark.parametrize('override', [{'confirm': False}, {'account_id': 'wrong'}, {'confirm_name': 'wrong'}, {'version': 99}])
+def test_delete_requires_exact_account_name_confirmation_and_current_version(setup, override):
+    client, rows, calls = setup
+    plan = draft(client)
+    body = {'confirm': True, 'account_id': plan['account_id'], 'confirm_name': plan['name'], 'version': plan['version'], **override}
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/delete", json=body)
+    assert response.status_code == 409
+    assert rows[('owner', plan['plan_id'])]['state'] == 'DRAFT'
+    assert calls == []
+
+
+@pytest.mark.parametrize('state', ['ARMED', 'ACTIVE', 'FIRING', 'COMPLETED', 'NEEDS_REVIEW'])
+def test_delete_cannot_remove_executable_inflight_or_completed_plans(setup, state):
+    client, rows, calls = setup
+    plan = draft(client)
+    rows[('owner', plan['plan_id'])]['state'] = state
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/delete", json={
+        'confirm': True, 'account_id': plan['account_id'], 'confirm_name': plan['name'], 'version': plan['version']})
+    assert response.status_code == 409
+    assert rows[('owner', plan['plan_id'])]['state'] == state
+    assert calls == []
+
+
+def test_delete_rejects_archived_plan_with_durable_execution_history(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = draft(client)
+    rows[('owner', plan['plan_id'])]['state'] = 'ARCHIVED'
+    listing = automation_store.listing
+    monkeypatch.setattr(automation_store, 'listing', lambda user, prefix: (
+        [{'plan_id': plan['plan_id'], 'account_id': plan['account_id'], 'environment': 'practice'}]
+        if prefix == 'ATTEMPT#' else listing(user, prefix)))
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/delete", json={
+        'confirm': True, 'account_id': plan['account_id'], 'confirm_name': plan['name'], 'version': plan['version']})
+    assert response.status_code == 409
+    assert rows[('owner', plan['plan_id'])]['state'] == 'ARCHIVED'
+    assert calls == []
+
+
+def test_delete_rejects_a_plan_from_another_environment_or_owner(setup):
+    client, rows, calls = setup
+    plan = draft(client)
+    body = {'confirm': True, 'account_id': plan['account_id'], 'confirm_name': plan['name'], 'version': plan['version']}
+    assert client.post(f"/api/automation/plans/{plan['plan_id']}/delete?environment=live", json=body).status_code == 404
+    client.app.dependency_overrides[get_practice_owner] = lambda: 'another-owner'
+    assert client.post(f"/api/automation/plans/{plan['plan_id']}/delete", json=body).status_code == 404
+    assert rows[('owner', plan['plan_id'])]['state'] == 'DRAFT'
+    assert calls == []
+
+
+def test_delete_fails_closed_on_concurrent_plan_change(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = draft(client)
+    def conflict(*args, **kwargs):
+        raise ClientError({'Error': {'Code': 'ConditionalCheckFailedException'}}, 'PutItem')
+    monkeypatch.setattr(automation_store, 'put_plan', conflict)
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/delete", json={
+        'confirm': True, 'account_id': plan['account_id'], 'confirm_name': plan['name'], 'version': plan['version']})
+    assert response.status_code == 409
+    assert rows[('owner', plan['plan_id'])]['state'] == 'DRAFT'
+    assert calls == []
+
+
 def test_draft_is_not_armed_and_cannot_fire(setup):
     client, rows, calls = setup
     plan = draft(client)

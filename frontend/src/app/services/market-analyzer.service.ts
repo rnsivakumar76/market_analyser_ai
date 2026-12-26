@@ -649,6 +649,8 @@ export interface AutomationPlanInput {
 }
 
 export interface AutomationPlan extends AutomationPlanInput {
+  version?: number;
+  deleted_at?: string | null;
   management_policy_version?: string | null;
   management_authorized?: boolean;
   campaign_stage?: number;
@@ -1048,6 +1050,12 @@ export class MarketAnalyzerService {
 
   getAutomationPlans(environment?: string): Observable<{ plans: AutomationPlan[] }> {
     return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans${this.tradingQuery(environment)}`);
+  }
+
+  deleteUnusedAutomationPlan(plan: AutomationPlan, confirmName: string): Observable<AutomationPlan> {
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(plan.plan_id)}/delete${this.tradingQuery(plan.environment)}`, {
+      confirm: true, account_id: plan.account_id, confirm_name: confirmName, version: plan.version,
+    });
   }
 
   createAutomationPlan(plan: AutomationPlanInput): Observable<AutomationPlan> {

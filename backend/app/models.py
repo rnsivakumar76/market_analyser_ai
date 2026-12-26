@@ -623,6 +623,13 @@ class AutomationPlanRequest(BaseModel):
         return self
 
 
+class AutomationDeleteRequest(BaseModel):
+    confirm: bool = False
+    account_id: str
+    confirm_name: str
+    version: int = Field(ge=1)
+
+
 class AutomationArmRequest(BaseModel):
     confirm_management: bool = False
     confirm_practice: bool = False
@@ -889,6 +896,7 @@ class PracticeAccountStatus(BaseModel):
 
 
 class AutomationPlanStatus(AutomationPlanRequest):
+    deleted_at: Optional[str] = None
     management_policy_version: Optional[str] = None
     management_authorized: bool = False
     campaign_stage: int = 0

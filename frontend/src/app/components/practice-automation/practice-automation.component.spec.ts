@@ -9,7 +9,7 @@ import { ExecutionPageComponent } from '../../pages/execution/execution.componen
 const plan: AutomationPlan = {
   environment: 'live', allocation_currency: 'SGD', name: 'Euro plan', symbol: 'EURUSD', mode: 'long_term', direction: 'either', allocation: 1000, risk_pct: 0.25,
   minimum_quality: 60, timezone: 'UTC', weekdays: [0, 1, 2, 3, 4], start_time: '08:00', end_time: '17:00', expires_hours: 24,
-  plan_id: 'testplan', account_id: 'live-account', currency: 'SGD', state: 'DRAFT', run_status: 'NOT_ARMED',
+  version: 1, plan_id: 'testplan', account_id: 'live-account', currency: 'SGD', state: 'DRAFT', run_status: 'NOT_ARMED',
   level_policy_version: 'saved-atr-v2', reason: 'Draft only', updated_at: '2026-12-25T12:00:00Z',
   strategy_settings: { conviction_threshold: 70, adx_threshold: 25, atr_multiplier_tp: 3, atr_multiplier_sl: 1.5,
     portfolio_value: 10000, risk_per_trade_percent: 1, aggressiveness_mode: 'balanced' },
@@ -20,7 +20,7 @@ describe('Live account automation controls', () => {
 
   beforeEach(() => {
     service = jasmine.createSpyObj('MarketAnalyzerService', ['getPracticeAccount', 'getAutomationPlans', 'getAutomationActivity',
-      'createAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
+      'createAutomationPlan', 'deleteUnusedAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
     service.getExecutionDecisions.and.returnValue(of({ decisions: [] }));
     service.getManagedActions.and.returnValue(of({ actions: [] }));
     service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: false,
@@ -58,6 +58,111 @@ describe('Live account automation controls', () => {
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     fixture.detectChanges();
     fixture.componentInstance.change(plan, 'arm');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('explains exact account punctuation and separate management/campaign server blockers', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const managed = { ...plan, management: { enabled: true, break_even: true, trailing: true, partial_exits: true, pyramiding: true } };
+    component.account.set({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: true,
+      storage_ready: true, account_id: plan.account_id, currency: 'SGD', management_enabled: false, campaign_enabled: false });
+    component.plans.set([managed]);
+    component.confirmed.add(plan.plan_id); component.managementConfirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = 'liveaccount';
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('including every hyphen');
+    expect(text).toContain('LIVE_POSITION_MANAGEMENT_ENABLED');
+    expect(text).toContain('LIVE_PYRAMIDING_ENABLED');
+    expect(component.canArm(managed)).toBeFalse();
+    component.accountConfirmations[plan.plan_id] = plan.account_id;
+    expect(component.armingBlockers(managed).some(reason => reason.includes('hyphen'))).toBeFalse();
+    expect(component.canArm(managed)).toBeFalse();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('recreates an archived plan into an unsaved form without restoring old authorization or level rules', () => {
+    const archived = { ...plan, state: 'ARCHIVED', level_policy_version: null };
+    service.getAutomationPlans.and.returnValue(of({ plans: [archived] }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.confirmed.add(plan.plan_id); component.managementConfirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = plan.account_id;
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find(item => item.textContent?.includes('Recreate as new draft'))!;
+    button.click();
+    fixture.detectChanges();
+    expect(component.draft.name).toBe(plan.name);
+    expect(component.draft.weekdays).toEqual(plan.weekdays);
+    expect(component.draft.weekdays).not.toBe(plan.weekdays);
+    expect('plan_id' in component.draft).toBeFalse();
+    expect('level_policy_version' in component.draft).toBeFalse();
+    expect('live_authorized' in component.draft).toBeFalse();
+    expect(component.confirmed.size).toBe(0);
+    expect(component.managementConfirmed.size).toBe(0);
+    expect(component.accountConfirmations).toEqual({});
+    expect(component.plans()[0].state).toBe('ARCHIVED');
+    expect(component.canArm(archived)).toBeFalse();
+    expect(service.createAutomationPlan).not.toHaveBeenCalled();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+    expect(fixture.nativeElement.textContent).toContain('into this form only');
+  });
+
+  it('never recreates or removes a plan from another account or environment', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const foreign = { ...plan, state: 'ARCHIVED', account_id: 'other' };
+    component.recreateDraft(foreign); component.beginDelete(foreign);
+    expect(component.draftSource()).toBe('');
+    expect(component.deleteCandidate()).toBeNull();
+    expect(service.createAutomationPlan).not.toHaveBeenCalled();
+    expect(service.deleteUnusedAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit name confirmation before soft-removing an unused plan', () => {
+    service.deleteUnusedAutomationPlan.and.returnValue(of({ ...plan, state: 'DELETED' }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.deletePlan(plan);
+    expect(service.deleteUnusedAutomationPlan).not.toHaveBeenCalled();
+    component.beginDelete(plan);
+    component.deleteConfirmations[plan.plan_id] = 'wrong';
+    component.deletePlan(plan);
+    expect(service.deleteUnusedAutomationPlan).not.toHaveBeenCalled();
+    component.deleteConfirmations[plan.plan_id] = plan.name;
+    component.deletePlan(plan);
+    expect(service.deleteUnusedAutomationPlan).toHaveBeenCalledOnceWith(plan, plan.name);
+    expect(component.deleteCandidate()).toBeNull();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+    expect(service.closeManagedTrade).not.toHaveBeenCalled();
+  });
+
+  it('requires reconfirmation if a refreshed plan version changes during removal confirmation', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.beginDelete(plan);
+    component.deleteConfirmations[plan.plan_id] = plan.name;
+    component.deletePlan({ ...plan, version: 2 });
+    expect(service.deleteUnusedAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('blocks removal for active plans or any known execution history and can hide archived rows locally', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    expect(component.canDelete({ ...plan, state: 'ARMED' })).toBeFalse();
+    expect(component.canDelete({ ...plan, state: 'ARCHIVED', request_id: 'attempt' })).toBeFalse();
+    component.activity.set([{ symbol: plan.symbol, plan_id: plan.plan_id, evaluated_at: '', approved: false, order_placed: false }]);
+    expect(component.canDelete({ ...plan, state: 'ARCHIVED' })).toBeFalse();
+    component.plans.set([plan, { ...plan, plan_id: 'archived', state: 'ARCHIVED' }]);
+    component.showArchived.set(false);
+    expect(component.visiblePlans()).toEqual([plan]);
+    expect(service.deleteUnusedAutomationPlan).not.toHaveBeenCalled();
     expect(service.changeAutomationPlan).not.toHaveBeenCalled();
   });
 

@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 from domain.constants import EXEC_MAX_AUTOMATION_PLANS, EXEC_LEVEL_POLICY_VERSION, MANAGEMENT_POLICY_VERSION, MANAGEMENT_STAGE_WEIGHTS
 from . import campaigns, position_manager
 from domain.trading.practice import inside_session
-from .models import (AutomationPlanRequest, AutomationArmRequest, StrategyMode,
+from .models import (AutomationPlanRequest, AutomationArmRequest, AutomationDeleteRequest, StrategyMode,
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
                      PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse)
 from .practice_access import get_practice_owner, get_trading_user, trading_environment
@@ -30,7 +30,7 @@ def load_plan(user_id, plan_id):
         plan = storage.scoped_get(user_id, f'PLAN#{plan_id}')
     except ValueError:
         raise HTTPException(status_code=404, detail='Plan not found on this account/environment')
-    if not plan:
+    if not plan or plan['state'] == 'DELETED':
         raise HTTPException(status_code=404, detail='Plan not found')
     return plan
 
@@ -65,7 +65,8 @@ def account(user_id: str = Depends(get_trading_user)):
 
 @router.get('/plans', response_model=AutomationPlansResponse)
 def plans(user_id: str = Depends(get_practice_owner)):
-    return {'plans': sorted(storage.scoped_listing(user_id, 'PLAN#'), key=lambda plan: plan['updated_at'], reverse=True)}
+    return {'plans': sorted((plan for plan in storage.scoped_listing(user_id, 'PLAN#') if plan['state'] != 'DELETED'),
+                            key=lambda plan: plan['updated_at'], reverse=True)}
 
 
 @router.post('/plans', response_model=AutomationPlanStatus)
@@ -155,6 +156,25 @@ def archive_plan(plan_id: str, user_id: str = Depends(get_practice_owner)):
         raise HTTPException(status_code=409, detail='Pause this plan before archiving; an in-flight attempt cannot be archived')
     plan.update(state='ARCHIVED')
     return save(user_id, plan)
+
+
+@router.post('/plans/{plan_id}/delete', response_model=AutomationPlanStatus)
+def delete_unused_plan(plan_id: str, body: AutomationDeleteRequest, user_id: str = Depends(get_practice_owner)):
+    plan = load_plan(user_id, plan_id)
+    if not body.confirm or body.account_id != plan['account_id'] or body.confirm_name != plan['name'] or body.version != plan['version']:
+        raise HTTPException(status_code=409, detail='Confirm this exact account, plan name and current plan version before removing it')
+    if plan['state'] not in ('DRAFT', 'PAUSED', 'ARCHIVED'):
+        raise HTTPException(status_code=409, detail='Only unused draft, paused or archived plans can be removed; pause entries first')
+    if plan.get('request_id') or any(row.get('plan_id') == plan_id for row in storage.scoped_listing(user_id, 'ATTEMPT#')):
+        raise HTTPException(status_code=409, detail='A plan with execution history cannot be deleted; archive it and retain Activity')
+    plan.update(state='DELETED', run_status='DELETED', live_authorized=False, management_authorized=False,
+                deleted_at=datetime.now(timezone.utc).isoformat(), reason='Removed from the plan list; audit record retained. No broker operation performed.')
+    try:
+        return save(user_id, plan)
+    except ClientError as exc:
+        if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
+            raise
+        raise HTTPException(status_code=409, detail='Plan changed before removal; refresh and review its current state') from None
 
 
 @router.get('/activity', response_model=PracticeActivityResponse)
