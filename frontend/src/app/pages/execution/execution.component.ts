@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { MarketAnalyzerService, ExecutionDecision } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { PracticeAutomationComponent } from '../../components/practice-automation/practice-automation.component';
+import { CapitalAccountComponent } from '../../components/capital-account/capital-account.component';
 
 /**
  * Execution console — practice-only order path (SRS V0.2 P4).
@@ -14,9 +15,12 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
 @Component({
   selector: 'app-execution-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, PracticeAutomationComponent],
+  imports: [CommonModule, FormsModule, PracticeAutomationComponent, CapitalAccountComponent],
   template: `
   <div class="exec-page">
+    <div class="ex-controls"><label>Broker workspace<select [(ngModel)]="broker"><option value="oanda">OANDA · account-bound automation</option><option value="capital">Capital.com · demo read-only</option></select></label></div>
+    @if (broker === 'capital') { <app-capital-account></app-capital-account> }
+    <div [hidden]="broker !== 'oanda'">
     <app-practice-automation (environmentChange)="selectEnvironment($event)"></app-practice-automation>
     <details class="evaluation-tools">
     <summary>Read-only diagnostics · evaluate a setup without placing an order</summary>
@@ -115,6 +119,7 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
       }
     </div>
     </details>
+    </div>
   </div>
   `,
   styles: [`
@@ -170,6 +175,7 @@ export class ExecutionPageComponent implements OnInit {
   store = inject(MarketDataStore);
   private service = inject(MarketAnalyzerService);
 
+  broker: 'oanda' | 'capital' = 'oanda';
   environment: 'practice' | 'live' = 'live';
   symbol = 'XAUUSD';
   mode = 'long_term';

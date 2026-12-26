@@ -13,6 +13,7 @@ from domain.constants import EXEC_LEVEL_POLICY_VERSION
 from .auth import get_current_user
 from .practice_access import get_practice_owner, trading_environment
 from .automation import router as automation_router
+from .capital import router as capital_router
 from .features import router as features_router, OptionalFeaturesMiddleware, optional_features
 from .oauth import router as auth_router
 from .news.geopolitical_routes import router as geopolitical_router
@@ -116,6 +117,7 @@ app.include_router(geopolitical_router)
 # Include AI chat routes
 app.include_router(chat_router)
 app.include_router(automation_router)
+app.include_router(capital_router)
 app.include_router(features_router)
 app.add_middleware(OptionalFeaturesMiddleware)
 

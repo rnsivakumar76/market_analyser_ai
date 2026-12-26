@@ -111,6 +111,40 @@ variable "data_provider" {
   default     = "oanda"
 }
 
+variable "capital_demo_enabled" {
+  description = "Enable owner-only Capital.com demo read-only connectivity; never enables trading"
+  type        = bool
+  default     = false
+}
+
+variable "capital_demo_api_key" {
+  description = "Capital.com demo API key, supplied through deployment secrets"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "capital_demo_identifier" {
+  description = "Capital.com demo login identifier, supplied through deployment secrets"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "capital_demo_api_password" {
+  description = "Capital.com custom API-key password, not the website password"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "capital_demo_account_id" {
+  description = "Expected active Capital.com USD demo CFD account ID"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "auto_practice_enabled" {
   description = "Enable the practice execution switch and scheduled automation worker; never enables live orders"
   type        = bool

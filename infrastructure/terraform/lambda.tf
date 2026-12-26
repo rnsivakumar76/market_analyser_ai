@@ -22,6 +22,11 @@ resource "aws_lambda_function" "api" {
       JWT_SECRET_KEY                       = var.jwt_secret_key
       SESSION_SECRET                       = var.session_secret
       DATA_PROVIDER                        = var.data_provider
+      CAPITAL_DEMO_ENABLED                 = tostring(var.capital_demo_enabled)
+      CAPITAL_DEMO_API_KEY                 = var.capital_demo_api_key
+      CAPITAL_DEMO_IDENTIFIER              = var.capital_demo_identifier
+      CAPITAL_DEMO_API_PASSWORD            = var.capital_demo_api_password
+      CAPITAL_DEMO_ACCOUNT_ID              = var.capital_demo_account_id
       OANDA_ENVIRONMENT                    = var.oanda_environment
       OANDA_ACCOUNT_ID                     = var.oanda_account_id
       OANDA_API_TOKEN                      = var.oanda_api_token
@@ -56,6 +61,10 @@ resource "aws_lambda_function" "api" {
   }
 
   lifecycle {
+    precondition {
+      condition     = !var.capital_demo_enabled || (trimspace(var.automation_owner_id) != "" && var.automation_owner_id != "global_default" && trimspace(var.capital_demo_api_key) != "" && trimspace(var.capital_demo_identifier) != "" && trimspace(var.capital_demo_api_password) != "" && trimspace(var.capital_demo_account_id) != "")
+      error_message = "Capital demo read-only access requires an explicit owner and all four dedicated Capital demo secrets."
+    }
     precondition {
       condition     = !var.position_management_enabled || (trimspace(var.automation_owner_id) != "" && var.automation_owner_id != "global_default" && (var.execution_environment == "live" ? (var.oanda_environment == "live" && var.oanda_account_id != "" && var.oanda_api_token != "") : (var.practice_account_id != "" && var.practice_api_token != "")))
       error_message = "Position management requires an explicit owner and matching environment credentials."

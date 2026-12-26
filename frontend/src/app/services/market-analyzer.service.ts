@@ -4,6 +4,76 @@ import { Observable } from 'rxjs';
 import { timeout } from 'rxjs/operators';
 import { environment } from '../../environments/environment';
 
+export interface CapitalContext {
+  broker: 'capital';
+  environment: 'practice';
+  read_only: true;
+  execution_enabled: false;
+  account_id?: string | null;
+  currency?: string | null;
+  checked_at: string;
+}
+
+export interface CapitalAccount extends CapitalContext {
+  enabled: boolean;
+  connected: boolean;
+  account_type?: string | null;
+  account_status?: string | null;
+  balance?: number | null;
+  deposit?: number | null;
+  profit_loss?: number | null;
+  available?: number | null;
+  error?: string | null;
+}
+
+export interface CapitalMarket {
+  epic: string;
+  name: string;
+  instrument_type?: string | null;
+  market_status?: string | null;
+  bid?: number | null;
+  offer?: number | null;
+  broker_quote_time?: string | null;
+  delay_time?: number | null;
+  lot_size?: number | null;
+}
+
+export interface CapitalMarkets extends CapitalContext {
+  markets: CapitalMarket[];
+  truncated: boolean;
+}
+
+export interface CapitalRule { unit?: string | null; value?: number | null; }
+
+export interface CapitalMarketDetails extends CapitalContext {
+  market: CapitalMarket;
+  instrument_currency?: string | null;
+  margin_factor?: number | null;
+  margin_factor_unit?: string | null;
+  min_deal_size: CapitalRule;
+  max_deal_size: CapitalRule;
+  min_size_increment: CapitalRule;
+  min_stop_or_profit_distance: CapitalRule;
+  opening_hours: Record<string, string | string[]>;
+}
+
+export interface CapitalPosition {
+  deal_id: string;
+  epic: string;
+  name: string;
+  direction: string;
+  currency?: string | null;
+  size?: number | null;
+  entry_price?: number | null;
+  stop_loss?: number | null;
+  take_profit?: number | null;
+  unrealized_pl?: number | null;
+  market_status?: string | null;
+  broker_quote_time?: string | null;
+}
+
+export interface CapitalPositions extends CapitalContext { positions: CapitalPosition[]; }
+
 export interface IntradaySignal {
   signal_id: string;
   symbol: string;
@@ -931,6 +1001,22 @@ export class MarketAnalyzerService {
   }
 
   // ─── Execution (practice-only) ────────────────────────
+
+  getCapitalAccount(): Observable<CapitalAccount> {
+    return this.http.get<CapitalAccount>(`${this.apiUrl}/capital/account`);
+  }
+
+  getCapitalPositions(): Observable<CapitalPositions> {
+    return this.http.get<CapitalPositions>(`${this.apiUrl}/capital/positions`);
+  }
+
+  searchCapitalMarkets(search: string): Observable<CapitalMarkets> {
+    return this.http.get<CapitalMarkets>(`${this.apiUrl}/capital/markets`, { params: { search } });
+  }
+
+  getCapitalMarket(epic: string): Observable<CapitalMarketDetails> {
+    return this.http.get<CapitalMarketDetails>(`${this.apiUrl}/capital/markets/${encodeURIComponent(epic)}`);
+  }
 
   private tradingQuery(environment?: string): string {
     return environment ? `?environment=${encodeURIComponent(environment)}` : '';

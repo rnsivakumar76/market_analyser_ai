@@ -15,6 +15,11 @@ Grouping convention:
   WARNING_*     — pullback warning scoring
 """
 
+CAPITAL_HTTP_TIMEOUT_SECONDS: int = 15
+CAPITAL_SESSION_IDLE_SECONDS: int = 540
+CAPITAL_LOGIN_RETRY_SECONDS: int = 15
+CAPITAL_MARKET_RESULTS_MAX: int = 50
+
 # ── Technical Indicators ────────────────────────────────────────────────────
 INDICATOR_RSI_PERIOD: int = 14
 INDICATOR_RSI_OVERSOLD: float = 30.0

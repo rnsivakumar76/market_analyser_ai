@@ -770,6 +770,81 @@ class PracticeExecutionLimits(BaseModel):
     live_currency: str = EXEC_LIVE_CURRENCY
 
 
+class CapitalContext(BaseModel):
+    broker: Literal['capital'] = 'capital'
+    environment: Literal['practice'] = 'practice'
+    read_only: Literal[True] = True
+    execution_enabled: Literal[False] = False
+    account_id: Optional[str] = None
+    currency: Optional[str] = None
+    checked_at: str
+
+
+class CapitalAccountStatus(CapitalContext):
+    enabled: bool = False
+    connected: bool = False
+    account_type: Optional[str] = None
+    account_status: Optional[str] = None
+    balance: Optional[float] = Field(default=None, allow_inf_nan=False)
+    deposit: Optional[float] = Field(default=None, allow_inf_nan=False)
+    profit_loss: Optional[float] = Field(default=None, allow_inf_nan=False)
+    available: Optional[float] = Field(default=None, allow_inf_nan=False)
+    error: Optional[str] = None
+
+
+class CapitalMarket(BaseModel):
+    epic: str
+    name: str
+    instrument_type: Optional[str] = None
+    market_status: Optional[str] = None
+    bid: Optional[float] = Field(default=None, allow_inf_nan=False)
+    offer: Optional[float] = Field(default=None, allow_inf_nan=False)
+    broker_quote_time: Optional[str] = None
+    delay_time: Optional[float] = Field(default=None, allow_inf_nan=False)
+    lot_size: Optional[float] = Field(default=None, allow_inf_nan=False)
+
+
+class CapitalMarketsResponse(CapitalContext):
+    markets: List[CapitalMarket]
+    truncated: bool = False
+
+
+class CapitalDealingRule(BaseModel):
+    unit: Optional[str] = None
+    value: Optional[float] = Field(default=None, allow_inf_nan=False)
+
+
+class CapitalMarketDetails(CapitalContext):
+    market: CapitalMarket
+    instrument_currency: Optional[str] = None
+    margin_factor: Optional[float] = Field(default=None, allow_inf_nan=False)
+    margin_factor_unit: Optional[str] = None
+    min_deal_size: CapitalDealingRule
+    max_deal_size: CapitalDealingRule
+    min_size_increment: CapitalDealingRule
+    min_stop_or_profit_distance: CapitalDealingRule
+    opening_hours: Dict[str, Any] = Field(default_factory=dict)
+
+
+class CapitalPosition(BaseModel):
+    deal_id: str
+    epic: str
+    name: str
+    direction: str
+    currency: Optional[str] = None
+    size: Optional[float] = Field(default=None, allow_inf_nan=False)
+    entry_price: Optional[float] = Field(default=None, allow_inf_nan=False)
+    stop_loss: Optional[float] = Field(default=None, allow_inf_nan=False)
+    take_profit: Optional[float] = Field(default=None, allow_inf_nan=False)
+    unrealized_pl: Optional[float] = Field(default=None, allow_inf_nan=False)
+    market_status: Optional[str] = None
+    broker_quote_time: Optional[str] = None
+
+
+class CapitalPositionsResponse(CapitalContext):
+    positions: List[CapitalPosition]
+
+
 class PracticeAccountStatus(BaseModel):
     limits: PracticeExecutionLimits = Field(default_factory=PracticeExecutionLimits)
     connected: bool

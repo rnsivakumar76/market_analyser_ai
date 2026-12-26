@@ -1,0 +1,194 @@
+import math
+import os
+import re
+import threading
+import time
+from datetime import datetime, timezone
+
+import requests
+
+from domain.constants import (CAPITAL_HTTP_TIMEOUT_SECONDS, CAPITAL_SESSION_IDLE_SECONDS,
+                              CAPITAL_LOGIN_RETRY_SECONDS, CAPITAL_MARKET_RESULTS_MAX)
+
+
+DEMO_ORIGIN = 'https://demo-api-capital.backend-capital.com/api/v1'
+EPIC_PATTERN = r'^[A-Za-z0-9_-]{1,80}$'
+_client = None
+_client_lock = threading.Lock()
+
+
+class CapitalError(ValueError):
+    pass
+
+
+class SessionExpired(CapitalError):
+    pass
+
+
+def enabled():
+    return os.environ.get('CAPITAL_DEMO_ENABLED', '').lower() == 'true'
+
+
+def client():
+    global _client
+    if not enabled():
+        raise CapitalError('Capital demo read-only connectivity is disabled on the server.')
+    config = tuple(os.environ.get(key, '') for key in (
+        'CAPITAL_DEMO_API_KEY', 'CAPITAL_DEMO_IDENTIFIER', 'CAPITAL_DEMO_API_PASSWORD', 'CAPITAL_DEMO_ACCOUNT_ID'))
+    if not all(value.strip() for value in config):
+        raise CapitalError('Configure all four CAPITAL_DEMO secrets server-side before connecting.')
+    with _client_lock:
+        if _client is None or _client._config != config:
+            _client = CapitalDemoClient(*config)
+        return _client
+
+
+def number(value):
+    try:
+        result = float(value)
+        return result if math.isfinite(result) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def market_summary(data):
+    return {'epic': data['epic'], 'name': data.get('instrumentName') or data.get('name') or data['epic'],
+            'instrument_type': data.get('instrumentType') or data.get('type'), 'market_status': data.get('marketStatus'),
+            'bid': number(data.get('bid')), 'offer': number(data.get('offer')), 'lot_size': number(data.get('lotSize')),
+            'broker_quote_time': data.get('updateTimeUTC') or data.get('updateTime'), 'delay_time': number(data.get('delayTime'))}
+
+
+class CapitalDemoClient:
+    def __init__(self, api_key, identifier, password, account_id):
+        self._config = (api_key, identifier, password, account_id)
+        self._tokens = None
+        self._last_used = 0
+        self._last_login = None
+        self._lock = threading.Lock()
+
+    def _send(self, method, path, body=None, params=None):
+        if (method, path) != ('POST', '/session') and not (method == 'GET' and (
+                path in ('/session', '/accounts', '/positions', '/markets') or re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path))):
+            raise CapitalError('Capital integration is read-only; this endpoint is not permitted.')
+        headers = {'X-CAP-API-KEY': self._config[0], 'Accept': 'application/json'}
+        if self._tokens:
+            headers.update({'CST': self._tokens[0], 'X-SECURITY-TOKEN': self._tokens[1]})
+        try:
+            response = requests.request(method, DEMO_ORIGIN + path, headers=headers, json=body, params=params,
+                                        timeout=CAPITAL_HTTP_TIMEOUT_SECONDS, allow_redirects=False)
+        except requests.RequestException:
+            raise CapitalError('Capital demo request failed; no broker response is confirmed.') from None
+        if response.status_code == 401:
+            if method == 'GET':
+                raise SessionExpired('Capital demo session expired; refresh after the authentication cooldown.')
+            raise CapitalError('Capital demo authentication failed; check the API key, identifier and custom API password.')
+        if response.status_code == 429:
+            raise CapitalError('Capital demo rate limit reached. Wait before refreshing.')
+        if response.status_code != 200:
+            raise CapitalError(f'Capital demo returned HTTP {response.status_code}; no trading action was attempted.')
+        try:
+            data = response.json()
+            if not isinstance(data, dict):
+                raise ValueError()
+        except ValueError:
+            raise CapitalError('Capital demo returned an invalid response.') from None
+        return data, response.headers
+
+    def _login(self):
+        now = time.monotonic()
+        if self._last_login is not None and now - self._last_login < CAPITAL_LOGIN_RETRY_SECONDS:
+            raise CapitalError('Capital demo authentication cooldown is active. Wait before refreshing.')
+        self._last_login = now
+        self._tokens = None
+        data, headers = self._send('POST', '/session', {
+            'identifier': self._config[1], 'password': self._config[2], 'encryptedPassword': False})
+        if str(data.get('currentAccountId', '')) != self._config[3]:
+            raise CapitalError('Capital active demo account does not match CAPITAL_DEMO_ACCOUNT_ID. Set the intended preferred account in Capital.com; this app will not switch it.')
+        if data.get('currencyIsoCode') != 'USD' or data.get('accountType') != 'CFD':
+            raise CapitalError('This initial Capital integration requires a USD demo CFD account.')
+        tokens = (headers.get('CST'), headers.get('X-SECURITY-TOKEN'))
+        if not all(tokens):
+            raise CapitalError('Capital demo did not return the required session tokens.')
+        self._tokens = tokens
+        self._last_used = time.monotonic()
+
+    def _verify_session(self):
+        data, _ = self._send('GET', '/session')
+        if str(data.get('accountId', '')) != self._config[3]:
+            self._tokens = None
+            raise CapitalError('Capital session account changed. No account data can be trusted until configuration is reviewed.')
+
+    def read(self, path, search=None):
+        if path not in ('/accounts', '/positions', '/markets') and not re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path):
+            raise CapitalError('Capital integration is read-only; this endpoint is not permitted.')
+        with self._lock:
+            for attempt in range(2):
+                try:
+                    if not self._tokens or time.monotonic() - self._last_used >= CAPITAL_SESSION_IDLE_SECONDS:
+                        self._login()
+                    self._verify_session()
+                    accounts, _ = self._send('GET', '/accounts')
+                    matches = [row for row in accounts.get('accounts', []) if str(row.get('accountId', '')) == self._config[3]]
+                    if len(matches) != 1 or matches[0].get('currency') != 'USD' or matches[0].get('accountType') != 'CFD' or matches[0].get('status') != 'ENABLED':
+                        self._tokens = None
+                        raise CapitalError('Configured Capital USD demo CFD account is unavailable or its account details changed.')
+                    if path == '/accounts':
+                        result = matches[0]
+                    else:
+                        result, _ = self._send('GET', path, params={'searchTerm': search} if search is not None else None)
+                    self._verify_session()
+                    self._last_used = time.monotonic()
+                    return result
+                except SessionExpired:
+                    self._tokens = None
+                    if attempt:
+                        raise CapitalError('Capital demo session could not be renewed. Review credentials and refresh later.') from None
+
+    def context(self):
+        return {'account_id': self._config[3], 'currency': 'USD', 'checked_at': datetime.now(timezone.utc).isoformat()}
+
+    def account(self):
+        account = self.read('/accounts')
+        balance = account.get('balance') or {}
+        return {**self.context(), 'enabled': True, 'connected': True, 'account_type': account.get('accountType'),
+                'account_status': account.get('status'), **{key: number(balance.get(source)) for key, source in (
+                    ('balance', 'balance'), ('deposit', 'deposit'), ('profit_loss', 'profitLoss'), ('available', 'available'))}}
+
+    def markets(self, search):
+        data = self.read('/markets', search=search)
+        rows = data.get('markets')
+        if not isinstance(rows, list):
+            raise CapitalError('Capital demo market list is unavailable; no mappings were inferred.')
+        return {**self.context(), 'markets': [market_summary(row) for row in rows[:CAPITAL_MARKET_RESULTS_MAX]],
+                'truncated': len(rows) > CAPITAL_MARKET_RESULTS_MAX}
+
+    def market(self, epic):
+        if not re.fullmatch(EPIC_PATTERN, epic):
+            raise CapitalError('Invalid Capital market EPIC.')
+        data = self.read(f'/markets/{epic}')
+        instrument, snapshot, rules = data.get('instrument') or {}, data.get('snapshot') or {}, data.get('dealingRules') or {}
+        if instrument.get('epic') != epic:
+            raise CapitalError('Capital demo market response does not match the requested EPIC.')
+        def rule(key):
+            value = rules.get(key) or {}
+            return {'unit': value.get('unit'), 'value': number(value.get('value'))}
+        return {**self.context(), 'market': market_summary({**instrument, **snapshot}),
+                'instrument_currency': instrument.get('currency'), 'margin_factor': number(instrument.get('marginFactor')),
+                'margin_factor_unit': instrument.get('marginFactorUnit'), 'opening_hours': instrument.get('openingHours') or {},
+                **{key: rule(source) for key, source in (('min_deal_size', 'minDealSize'), ('max_deal_size', 'maxDealSize'),
+                    ('min_size_increment', 'minSizeIncrement'), ('min_stop_or_profit_distance', 'minStopOrProfitDistance'))}}
+
+    def positions(self):
+        data = self.read('/positions')
+        rows = data.get('positions')
+        if not isinstance(rows, list):
+            raise CapitalError('Capital demo position list is unavailable; absence of positions is not confirmed.')
+        positions = []
+        for row in rows:
+            position, market = row.get('position') or {}, row.get('market') or {}
+            positions.append({'deal_id': position['dealId'], 'epic': market['epic'], 'name': market.get('instrumentName') or market['epic'],
+                              'direction': position['direction'], 'currency': position.get('currency'),
+                              'market_status': market.get('marketStatus'), 'broker_quote_time': market.get('updateTimeUTC') or market.get('updateTime'),
+                              **{key: number(position.get(source)) for key, source in (('size', 'size'), ('entry_price', 'level'),
+                                  ('stop_loss', 'stopLevel'), ('take_profit', 'profitLevel'), ('unrealized_pl', 'upl'))}})
+        return {**self.context(), 'positions': positions}

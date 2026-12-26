@@ -166,6 +166,11 @@ jobs:
         uses: hashicorp/setup-terraform@v3
       - name: Terraform Init & Apply
         env:
+          TF_VAR_capital_demo_enabled: ${{ vars.CAPITAL_DEMO_ENABLED || 'false' }}
+          TF_VAR_capital_demo_api_key: ${{ secrets.CAPITAL_DEMO_API_KEY }}
+          TF_VAR_capital_demo_identifier: ${{ secrets.CAPITAL_DEMO_IDENTIFIER }}
+          TF_VAR_capital_demo_api_password: ${{ secrets.CAPITAL_DEMO_API_PASSWORD }}
+          TF_VAR_capital_demo_account_id: ${{ secrets.CAPITAL_DEMO_ACCOUNT_ID }}
           TF_VAR_auto_practice_enabled: ${{ vars.AUTO_PRACTICE_ENABLED || 'false' }}
           TF_VAR_position_management_enabled: 'false'
           TF_VAR_pyramiding_enabled: 'false'
