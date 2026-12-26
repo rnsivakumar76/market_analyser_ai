@@ -1,17 +1,19 @@
 import { Component, signal, inject, Output, EventEmitter } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 
 @Component({
     selector: 'app-settings',
     standalone: true,
-    imports: [CommonModule, FormsModule],
+    imports: [CommonModule, FormsModule, RouterLink],
     template: `
     <div class="page-wrap">
       <div class="settings-modal">
         <header class="settings-header">
           <h2>Manage Symbols</h2>
+          <a routerLink="/strategy">Strategy settings</a>
         </header>
 
         <section class="add-symbol-section">

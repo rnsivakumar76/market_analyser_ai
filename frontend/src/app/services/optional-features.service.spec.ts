@@ -10,6 +10,7 @@ import { MarketDataStore } from './market-data.store';
 import { AuthService } from './auth.service';
 import { App } from '../app';
 import { routes } from '../app.routes';
+import { SettingsComponent } from '../components/settings/settings.component';
 
 const disabled = { scanner: false, policies: false, alerts: false, journal: false };
 
@@ -55,6 +56,23 @@ describe('Reversible optional features', () => {
     fixture.detectChanges();
     for (const name of Object.keys(disabled)) expect(fixture.nativeElement.querySelector(`a[href="/${name}"]`)).toBeNull();
     expect(fixture.nativeElement.querySelector('a[href="/execution"]')).not.toBeNull();
+  });
+
+  it('keeps Strategy navigation and its route available with every optional feature disabled', () => {
+    load();
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a[href="/strategy"]')?.textContent).toContain('Strategy');
+    const route = routes.find(route => route.path === 'strategy')!;
+    expect(route.component).toBeDefined();
+    expect(route.canMatch).toBeUndefined();
+  });
+
+  it('makes Strategy settings reachable from the mobile-accessible Settings page', () => {
+    const fixture = TestBed.createComponent(SettingsComponent);
+    http.expectOne('/api/instruments').flush({ instruments: [] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('a[href="/strategy"]')?.textContent).toContain('Strategy settings');
   });
 
   it('restores navigation when the server reenables a feature', () => {

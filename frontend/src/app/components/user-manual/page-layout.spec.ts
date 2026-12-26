@@ -1,5 +1,6 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
 import { UserManualComponent } from './user-manual.component';
 import { SettingsComponent } from '../settings/settings.component';
@@ -8,7 +9,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
 describe('Routed page presentation', () => {
   beforeEach(() => {
     TestBed.configureTestingModule({ imports: [UserManualComponent, SettingsComponent], providers: [
-      provideZonelessChangeDetection(),
+      provideZonelessChangeDetection(), provideRouter([]),
       { provide: MarketAnalyzerService, useValue: { getInstruments: () => of({ instruments: [{ symbol: 'XAU', name: 'Gold' }] }) } },
     ] });
   });
