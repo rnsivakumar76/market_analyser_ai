@@ -10,10 +10,13 @@ from concurrent.futures import ThreadPoolExecutor
 
 # Import auth dependencies - these are light
 from .auth import get_current_user
+from .practice_access import get_practice_owner
+from .automation import router as automation_router
 from .oauth import router as auth_router
 from .news.geopolitical_routes import router as geopolitical_router
 from .chat_routes import router as chat_router
-from .models import ChallengerCreate, ChallengerStatusUpdate, OptimizerRunRequest, ExecutionRequest
+from .models import (ChallengerCreate, ChallengerStatusUpdate, OptimizerRunRequest, ExecutionRequest,
+                     PracticeExecutionDecision, PracticeActivityResponse)
 
 # Base logging
 logging.basicConfig(level=logging.INFO)
@@ -110,6 +113,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(geopolitical_router)
 # Include AI chat routes
 app.include_router(chat_router)
+app.include_router(automation_router)
 
 # Required for Authlib OAuth state storage
 SESSION_SECRET = os.environ.get("SESSION_SECRET", "super-secret-session-key")
@@ -636,6 +640,7 @@ def analyze_instrument_lazy(
         current_price=round(current_price, 2),
         analysis_date=date.today(),
         last_updated=datetime.now(timezone.utc).isoformat(),
+        strategy_settings=strategy_settings,
         monthly_trend=trend,
         weekly_pullback=pullback,
         daily_strength=strength,
@@ -1423,19 +1428,19 @@ def _latest_analysis_for(symbol: str, mode: str, user_id: str):
     return None
 
 
-@app.post("/api/execution/evaluate")
-async def execution_evaluate(body: ExecutionRequest, user_id: str = Depends(get_current_user)):
+@app.post("/api/execution/evaluate", response_model=PracticeExecutionDecision)
+async def execution_evaluate(body: ExecutionRequest, user_id: str = Depends(get_practice_owner)):
     """Dry-run execution evaluation: advisory gates + risk gateway. Never orders."""
     analysis = _latest_analysis_for(body.symbol, body.mode, user_id)
     if analysis is None:
         raise HTTPException(status_code=404,
                             detail="No recent analysis for symbol — run /api/analyze first")
     from .execution import evaluate_execution
-    return evaluate_execution(analysis)
+    return evaluate_execution(analysis, user_id=user_id)
 
 
-@app.post("/api/execution/execute")
-async def execution_execute(body: ExecutionRequest, user_id: str = Depends(get_current_user)):
+@app.post("/api/execution/execute", response_model=PracticeExecutionDecision)
+async def execution_execute(body: ExecutionRequest, user_id: str = Depends(get_practice_owner)):
     """Evaluate then place a PRACTICE order only if every gate passes.
     Requires confirm=true + AUTO_PRACTICE_ENABLED + OANDA_ENVIRONMENT=practice."""
     analysis = _latest_analysis_for(body.symbol, body.mode, user_id)
@@ -1443,15 +1448,16 @@ async def execution_execute(body: ExecutionRequest, user_id: str = Depends(get_c
         raise HTTPException(status_code=404,
                             detail="No recent analysis for symbol — run /api/analyze first")
     from .execution import execute_practice_order
-    return execute_practice_order(analysis, confirm=body.confirm)
+    return execute_practice_order(analysis, confirm=body.confirm, user_id=user_id, request_id=body.request_id)
 
 
-@app.get("/api/execution/decisions")
+@app.get("/api/execution/decisions", response_model=PracticeActivityResponse)
 async def execution_decisions(symbol: Optional[str] = None, limit: int = 20,
-                              user_id: str = Depends(get_current_user)):
+                              user_id: str = Depends(get_practice_owner)):
     """Audit log of execution gate decisions."""
-    from .execution import list_decisions
-    return {"decisions": list_decisions(symbol=symbol, limit=min(limit, 100))}
+    from .practice_execution import history
+    decisions = history(user_id, limit=min(max(limit, 1), 100))
+    return {"decisions": [item for item in decisions if not symbol or item['symbol'] == symbol.upper()]}
 
 
 @app.post("/api/instruments/reset")
@@ -2773,4 +2779,15 @@ async def close_pyramid_position(
 
 
 # Handler for AWS Lambda
-handler = Mangum(app)
+_http_handler = Mangum(app)
+
+
+def handler(event, context):
+    if event.get('source') == 'aws.events':
+        import asyncio
+        from .automation import run_cycle
+        rule_arn = os.environ.get('AUTOMATION_RULE_ARN', '')
+        if not rule_arn or rule_arn not in event.get('resources', []):
+            return {'status': 'IGNORED'}
+        return asyncio.run(run_cycle())
+    return _http_handler(event, context)

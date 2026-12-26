@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { MarketAnalyzerService, ExecutionDecision } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
+import { PracticeAutomationComponent } from '../../components/practice-automation/practice-automation.component';
 
 /**
  * Execution console — practice-only order path (SRS V0.2 P4).
@@ -13,12 +14,13 @@ import { MarketDataStore } from '../../services/market-data.store';
 @Component({
   selector: 'app-execution-page',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, PracticeAutomationComponent],
   template: `
   <div class="exec-page">
+    <app-practice-automation></app-practice-automation>
     <div class="ex-header">
       <div>
-        <h2>Execution Console</h2>
+        <h2>Manual practice evaluation</h2>
         <p class="ex-sub">Practice-only &middot; champion signals &middot; risk gateway enforced</p>
       </div>
     </div>
@@ -47,11 +49,13 @@ import { MarketDataStore } from '../../services/market-data.store';
       <button class="ex-btn ex-eval" (click)="evaluate()" [disabled]="busy()">
         {{ busy() ? 'Evaluating…' : 'Evaluate' }}
       </button>
-      <button class="ex-btn ex-exec" (click)="execute()" [disabled]="busy()">
+      <label><input type="checkbox" [(ngModel)]="manualConfirmed">I confirm one manual practice market order</label>
+      <button class="ex-btn ex-exec" (click)="execute()" [disabled]="busy() || !manualConfirmed">
         Execute (practice)
       </button>
     </div>
 
+    @if (requestError()) { <p role="alert">{{ requestError() }}</p> }
     @if (lastDecision(); as d) {
     <div class="ex-decision" [class.ex-approved]="d.approved" [class.ex-rejected]="!d.approved">
       <div class="ex-d-top">
@@ -167,6 +171,8 @@ export class ExecutionPageComponent implements OnInit {
   symbol = 'XAUUSD';
   mode = 'long_term';
   busy = signal(false);
+  manualConfirmed = false;
+  requestError = signal('');
   lastDecision = signal<ExecutionDecision | null>(null);
   history = signal<ExecutionDecision[]>([]);
 
@@ -189,15 +195,18 @@ export class ExecutionPageComponent implements OnInit {
     this.busy.set(true);
     this.service.evaluateExecution(this.symbol, this.mode).subscribe({
       next: d => { this.lastDecision.set(d); this.busy.set(false); this.loadHistory(); },
-      error: () => this.busy.set(false),
+      error: err => { this.requestError.set(err.error?.detail || 'Request failed. Check Activity and OANDA before retrying any order.'); this.busy.set(false); },
     });
   }
 
   execute(): void {
+    if (!this.manualConfirmed || this.busy()) return;
+    this.manualConfirmed = false;
+    this.requestError.set('');
     this.busy.set(true);
     this.service.executeTrade(this.symbol, this.mode, true).subscribe({
       next: d => { this.lastDecision.set(d); this.busy.set(false); this.loadHistory(); },
-      error: () => this.busy.set(false),
+      error: err => { this.requestError.set(err.error?.detail || 'Request failed. Check Activity and OANDA before retrying any order.'); this.busy.set(false); },
     });
   }
 }

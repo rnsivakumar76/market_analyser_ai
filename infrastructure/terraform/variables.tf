@@ -111,6 +111,32 @@ variable "data_provider" {
   default     = "oanda"
 }
 
+variable "auto_practice_enabled" {
+  description = "Enable the practice execution switch and scheduled automation worker; never enables live orders"
+  type        = bool
+  default     = false
+}
+
+variable "automation_owner_id" {
+  description = "Authenticated user subject allowed to manage the single practice execution account"
+  type        = string
+  default     = ""
+}
+
+variable "practice_account_id" {
+  description = "Dedicated OANDA practice account ID, separate from market-data credentials"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "practice_api_token" {
+  description = "Dedicated OANDA practice API token, configured through deployment secrets"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "oanda_environment" {
   description = "OANDA API environment: live or practice"
   type        = string

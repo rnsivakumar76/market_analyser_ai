@@ -1,5 +1,9 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field, field_validator, model_validator
+from typing import Optional, List, Dict, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from domain.constants import (EXEC_MAX_RISK_PCT_TRADE, EXEC_DEFAULT_MIN_QUALITY, EXEC_MAX_AUTOMATION_DAYS,
+                              EXEC_DEFAULT_AUTOMATION_HOURS, EXEC_MAX_RISK_PCT_AGGREGATE,
+                              EXEC_MAX_DAILY_LOSS_PCT, EXEC_MAX_OPEN_POSITIONS, EXEC_MAX_ENTRY_DEVIATION_PCT)
 from enum import Enum
 from datetime import date
 
@@ -526,10 +530,52 @@ class ShadowEvaluation(BaseModel):
     notes: str = ""
 
 
+class AutomationPlanRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    symbol: str = Field(min_length=1, max_length=20, pattern=r'^[A-Za-z0-9_./-]+$')
+    mode: StrategyMode = StrategyMode.LONG_TERM
+    direction: Literal['long', 'short', 'either'] = 'either'
+    allocation: float = Field(gt=0, allow_inf_nan=False)
+    risk_pct: float = Field(default=EXEC_MAX_RISK_PCT_TRADE, gt=0, le=EXEC_MAX_RISK_PCT_TRADE, allow_inf_nan=False)
+    minimum_quality: int = Field(default=EXEC_DEFAULT_MIN_QUALITY, ge=0, le=100)
+    timezone: str = 'UTC'
+    weekdays: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4], min_length=1, max_length=7)
+    start_time: str = Field(default='08:00', pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
+    end_time: str = Field(default='17:00', pattern=r'^(?:[01]\d|2[0-3]):[0-5]\d$')
+    expires_hours: int = Field(default=EXEC_DEFAULT_AUTOMATION_HOURS, ge=1, le=EXEC_MAX_AUTOMATION_DAYS * 24)
+
+    @field_validator('timezone')
+    @classmethod
+    def valid_timezone(cls, value):
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError('Unknown IANA timezone')
+        return value
+
+    @field_validator('weekdays')
+    @classmethod
+    def valid_weekdays(cls, value):
+        if len(set(value)) != len(value) or any(day < 0 or day > 6 for day in value):
+            raise ValueError('Weekdays must be unique values from 0 (Monday) to 6 (Sunday)')
+        return value
+
+    @model_validator(mode='after')
+    def valid_session(self):
+        if self.start_time == self.end_time:
+            raise ValueError('Trading session must have different start and end times')
+        return self
+
+
+class AutomationArmRequest(BaseModel):
+    confirm_practice: bool = False
+
+
 class ExecutionRequest(BaseModel):
     symbol: str
-    mode: str = "long_term"
+    mode: StrategyMode = StrategyMode.LONG_TERM
     confirm: bool = False
+    request_id: Optional[str] = None
 
 
 class OptimizerRunRequest(BaseModel):
@@ -585,6 +631,7 @@ class InstrumentAnalysis(BaseModel):
     position_exit: Optional['PositionExitAnalysis'] = None
     intraday_signals: Optional[List[IntradaySignal]] = None
     trade_plan: Optional['TradePlan'] = None
+    strategy_settings: Optional['StrategySettings'] = None
     market_regime: Optional[MarketRegime] = None
     instrument_profile: Optional[InstrumentProfile] = None
     shadow_evals: List[ShadowEvaluation] = []
@@ -641,6 +688,99 @@ class StrategySettings(BaseModel):
     portfolio_value: float
     risk_per_trade_percent: float
     aggressiveness_mode: str = "balanced"  # "conservative" | "balanced" | "aggressive"
+
+
+class PracticeExecutionLimits(BaseModel):
+    risk_pct_max: float = EXEC_MAX_RISK_PCT_TRADE
+    aggregate_risk_pct_max: float = EXEC_MAX_RISK_PCT_AGGREGATE
+    daily_loss_pct_max: float = EXEC_MAX_DAILY_LOSS_PCT
+    open_positions_max: int = EXEC_MAX_OPEN_POSITIONS
+    entry_deviation_pct_max: float = EXEC_MAX_ENTRY_DEVIATION_PCT
+    minimum_quality_default: int = EXEC_DEFAULT_MIN_QUALITY
+    expiry_hours_default: int = EXEC_DEFAULT_AUTOMATION_HOURS
+    expiry_hours_max: int = EXEC_MAX_AUTOMATION_DAYS * 24
+
+
+class PracticeAccountStatus(BaseModel):
+    limits: PracticeExecutionLimits = Field(default_factory=PracticeExecutionLimits)
+    connected: bool
+    environment: Literal['practice'] = 'practice'
+    execution_enabled: bool = False
+    storage_ready: bool = False
+    account_id: Optional[str] = None
+    currency: Optional[str] = None
+    balance: Optional[float] = None
+    equity: Optional[float] = None
+    unrealized_pl: Optional[float] = None
+    margin_available: Optional[float] = None
+    last_transaction_id: Optional[str] = None
+    connection_type: Optional[str] = None
+    error: Optional[str] = None
+
+
+class AutomationPlanStatus(AutomationPlanRequest):
+    plan_id: str
+    account_id: str
+    currency: str
+    state: str
+    run_status: str
+    reason: str
+    strategy_settings: StrategySettings
+    created_at: str
+    updated_at: str
+    version: int
+    expires_at: Optional[str] = None
+    last_checked_at: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class AutomationPlansResponse(BaseModel):
+    plans: List[AutomationPlanStatus]
+
+
+class PracticeExecutionIntent(BaseModel):
+    symbol: str
+    direction: Literal['long', 'short']
+    entry_price: float
+    stop_loss: float
+    take_profit: float
+    units: float
+    risk_amount: float
+    risk_pct: float
+    price_bound: float
+    strategy_version: str
+    source: str
+    signal_score: Optional[int] = None
+    model_version: str
+
+
+class PracticeExecutionDecision(BaseModel):
+    symbol: str
+    evaluated_at: str
+    approved: bool
+    order_placed: bool
+    status: str
+    account_state_source: str = 'unavailable'
+    advisory_gate_reasons: List[str] = Field(default_factory=list)
+    gateway_reasons: List[str] = Field(default_factory=list)
+    intent: Optional[PracticeExecutionIntent] = None
+    equity: Optional[float] = None
+    allocation: Optional[float] = None
+    daily_loss_pct: Optional[float] = None
+    aggregate_risk_pct: Optional[float] = None
+    currency: Optional[str] = None
+    account_id: Optional[str] = None
+    request_id: Optional[str] = None
+    client_order_id: Optional[str] = None
+    execution_blocked: Optional[str] = None
+    trade_id: Optional[str] = None
+    broker_transaction_id: Optional[str] = None
+    broker_trade: Optional[Dict[str, Any]] = None
+    status_warning: Optional[str] = None
+
+
+class PracticeActivityResponse(BaseModel):
+    decisions: List[PracticeExecutionDecision]
 
 
 # ──────────────────────────────────────────────────────────────────────────────

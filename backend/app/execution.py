@@ -51,49 +51,42 @@ def _direction_from_signal(rec) -> Optional[str]:
     return None
 
 
-def build_intent(analysis, equity: float, risk_pct_cap: float = EXEC_MAX_RISK_PCT_TRADE) -> tuple:
+def build_intent(analysis, equity: float, risk_pct_cap: float = EXEC_MAX_RISK_PCT_TRADE,
+                 snapshot: Optional[dict] = None, allocation: Optional[float] = None) -> tuple:
     """
     Build an ExecutionIntent from an InstrumentAnalysis-like object.
     Returns (intent, None) or (None, reason).
     """
+    from domain.trading.practice import size_canonical_plan
     sig = getattr(analysis, 'trade_signal', None)
-    vol = getattr(analysis, 'volatility_risk', None)
-    if sig is None or vol is None:
-        return None, "Missing trade signal or volatility data"
-
+    plan = getattr(analysis, 'trade_plan', None)
     direction = _direction_from_signal(getattr(sig, 'recommendation', None))
-    if direction is None:
-        return None, "Signal is neutral — no direction"
-
-    entry = getattr(vol, 'entry_price', None) or getattr(analysis, 'current_price', None)
-    stop = getattr(vol, 'stop_loss', None)
-    tp = getattr(vol, 'take_profit', None)
-    if not entry or not stop or entry <= 0 or stop <= 0:
-        return None, "Missing or invalid entry/stop levels"
+    if not snapshot:
+        return None, 'Verified broker snapshot is required; assumed balances cannot approve execution'
+    if plan is None or not plan.is_actionable or plan.direction != direction:
+        return None, 'A matching actionable canonical TradePlan is required'
+    if getattr(sig, 'execution_state', '') != 'ready':
+        return None, 'Signal is not ready for execution'
+    verdict = getattr(sig, 'trade_verdict', None)
+    if getattr(verdict, 'verdict', '') != ('TRADE_LONG' if direction == 'long' else 'TRADE_SHORT'):
+        return None, 'The canonical trade verdict does not authorize this direction'
 
     # Per-unit risk distance; guard against degenerate levels
-    unit_risk = abs(entry - stop)
-    if unit_risk <= 0:
-        return None, "Entry equals stop — zero risk distance"
-
     # Use the stricter of configured risk and the gateway hard cap
-    settings_risk = getattr(getattr(analysis, '_settings', None), 'risk_per_trade_percent', None)
-    risk_pct = min(float(settings_risk or risk_pct_cap), risk_pct_cap)
-    risk_amount = equity * risk_pct / 100.0
-    units = risk_amount / unit_risk
-
-    return ExecutionIntent(
-        symbol=analysis.symbol,
-        direction=direction,
-        entry_price=float(entry),
-        stop_loss=float(stop),
-        take_profit=float(tp) if tp else None,
-        units=round(units, 4),
-        risk_amount=round(risk_amount, 2),
-        strategy_version="champion",
-        source="signal",
-        signal_score=getattr(sig, 'score', None),
-    ), None
+    try:
+        quote = snapshot['quotes']['asks' if direction == 'long' else 'bids'][0]['price']
+        metadata = snapshot['metadata']
+        sizing = size_canonical_plan(plan.entry, plan.stop_loss, plan.take_profit_1, direction,
+                                     quote, snapshot['conversion'], equity, allocation or equity,
+                                     risk_pct_cap, int(metadata['tradeUnitsPrecision']),
+                                     float(metadata['minimumTradeSize']), float(metadata['maximumOrderUnits']))
+        return ExecutionIntent(symbol=snapshot['instrument'], direction=direction,
+                               entry_price=plan.entry, stop_loss=plan.stop_loss, take_profit=plan.take_profit_1,
+                               units=sizing['units'], risk_amount=sizing['risk_amount'],
+                               price_bound=sizing['price_bound'], strategy_version='champion',
+                               source='signal', signal_score=sig.score), None
+    except (KeyError, TypeError, ValueError) as exc:
+        return None, str(exc)
 
 
 # ── Advisory gates (before the risk gateway) ────────────────────────────────
@@ -154,107 +147,26 @@ def _account_state(equity_fallback: float = 10000.0) -> AccountState:
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
-def evaluate_execution(analysis, equity_fallback: float = 10000.0) -> dict:
+def evaluate_execution(analysis, equity_fallback: float = 10000.0, user_id: Optional[str] = None) -> dict:
     """
     Full dry-run evaluation: advisory gates → intent → risk gateway.
     NEVER places an order. Returns a decision dict for the API/audit log.
     """
-    gate_reasons = _advisory_gate_reasons(analysis)
-    account = _account_state(equity_fallback)
-
-    decision = {
-        "symbol": getattr(analysis, 'symbol', '?'),
-        "evaluated_at": datetime.now(timezone.utc).isoformat(),
-        "account_state_source": account.state_source,
-        "equity": round(account.equity, 2),
-        "advisory_gate_reasons": gate_reasons,
-        "approved": False,
-        "gateway_reasons": [],
-        "intent": None,
-        "order_placed": False,
-        "model_version": GATEWAY_MODEL_VERSION,
-    }
-
     # Advisory CAUTION is logged but does not block; STAND_ASIDE/others block.
-    blocking = [r for r in gate_reasons if 'CAUTION' not in r]
-    if blocking:
-        decision["gateway_reasons"] = blocking
-        _record_decision(decision)
-        return decision
-
-    intent, err = build_intent(analysis, account.equity)
-    if err:
-        decision["gateway_reasons"] = [err]
-        _record_decision(decision)
-        return decision
-
-    gd = evaluate_intent(intent, account)
-    decision["approved"] = gd.approved
-    decision["gateway_reasons"] = gd.reasons
-    decision["intent"] = {
-        "direction": intent.direction,
-        "entry_price": intent.entry_price,
-        "stop_loss": intent.stop_loss,
-        "take_profit": intent.take_profit,
-        "units": intent.units,
-        "risk_amount": intent.risk_amount,
-        "risk_pct": round(intent.risk_amount / max(account.equity, 1e-9) * 100, 3),
-    }
-    _record_decision(decision)
-    return decision
+    from .practice_execution import evaluate
+    return evaluate(analysis, user_id)
 
 
 def execute_practice_order(analysis, confirm: bool = False,
-                           equity_fallback: float = 10000.0) -> dict:
+                           equity_fallback: float = 10000.0, user_id: Optional[str] = None,
+                           request_id: Optional[str] = None) -> dict:
     """
     Evaluate then — only if approved — place a PRACTICE order.
 
     Requires ALL of: confirm=true, AUTO_PRACTICE_ENABLED env, practice env.
     """
-    decision = evaluate_execution(analysis, equity_fallback)
-
-    if not decision["approved"]:
-        decision["order_placed"] = False
-        decision["execution_blocked"] = "Risk gateway or advisory gates rejected intent"
-        return decision
-
-    if not confirm:
-        decision["execution_blocked"] = "confirm=false — dry run only"
-        return decision
-
-    if not auto_practice_enabled():
-        decision["execution_blocked"] = "AUTO_PRACTICE_ENABLED is not set"
-        return decision
-
-    try:
-        from . import oanda_executor
-        if not oanda_executor.is_practice():
-            decision["execution_blocked"] = "OANDA_ENVIRONMENT is not 'practice'"
-            return decision
-
-        it = decision["intent"]
-        instrument = analysis.symbol
-        try:
-            from .oanda_fetcher import OandaFetcher
-            instrument = OandaFetcher().get_symbol_mapping(analysis.symbol) or analysis.symbol
-        except Exception:
-            pass
-        resp = oanda_executor.place_market_order(
-            instrument=instrument,
-            units=it["units"],
-            direction=it["direction"],
-            stop_loss=it["stop_loss"],
-            take_profit=it["take_profit"],
-            client_extensions_id=f"nexus-{analysis.symbol}-{int(datetime.now().timestamp())}",
-        )
-        decision["order_placed"] = True
-        decision["order_response"] = resp
-    except Exception as e:
-        logger.warning(f"Practice order failed for {getattr(analysis, 'symbol', '?')}: {e}")
-        decision["order_placed"] = False
-        decision["execution_blocked"] = f"Order placement failed: {e}"
-
-    return decision
+    from .practice_execution import execute
+    return execute(analysis, user_id, confirm=confirm, request_id=request_id)
 
 
 # ── Decision audit log ───────────────────────────────────────────────────────

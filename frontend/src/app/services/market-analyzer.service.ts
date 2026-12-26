@@ -461,6 +461,7 @@ export interface TradePlan {
 
 export interface InstrumentAnalysis {
   trade_plan?: TradePlan | null;
+  strategy_settings?: StrategySettings | null;
   symbol: string;
   name: string;
   current_price: number;
@@ -501,7 +502,59 @@ export interface InstrumentAnalysis {
   strategy_selection?: StrategySelection;
 }
 
+export interface PracticeAccount {
+  limits?: { risk_pct_max: number; aggregate_risk_pct_max: number; daily_loss_pct_max: number;
+    open_positions_max: number; entry_deviation_pct_max: number; minimum_quality_default: number;
+    expiry_hours_default: number; expiry_hours_max: number };
+  connected: boolean;
+  environment: string;
+  execution_enabled: boolean;
+  storage_ready?: boolean;
+  account_id?: string;
+  currency?: string;
+  balance?: number;
+  equity?: number;
+  margin_available?: number;
+  error?: string;
+}
+
+export interface AutomationPlanInput {
+  name: string;
+  symbol: string;
+  mode: StrategyMode;
+  direction: 'long' | 'short' | 'either';
+  allocation: number;
+  risk_pct: number;
+  minimum_quality: number;
+  timezone: string;
+  weekdays: number[];
+  start_time: string;
+  end_time: string;
+  expires_hours: number;
+}
+
+export interface AutomationPlan extends AutomationPlanInput {
+  plan_id: string;
+  account_id: string;
+  currency: string;
+  state: string;
+  run_status: string;
+  reason: string;
+  request_id?: string;
+  expires_at?: string;
+  last_checked_at?: string;
+  strategy_settings: StrategySettings;
+  updated_at: string;
+}
+
 export interface ExecutionDecision {
+  request_id?: string;
+  client_order_id?: string;
+  status?: string;
+  status_warning?: string;
+  currency?: string;
+  trade_id?: string;
+  broker_trade?: { state: string; realizedPL?: string; unrealizedPL?: string };
   symbol: string;
   evaluated_at: string;
   account_state_source?: string;
@@ -805,12 +858,36 @@ export class MarketAnalyzerService {
 
   // ─── Execution (practice-only) ────────────────────────
 
+  getPracticeAccount(): Observable<PracticeAccount> {
+    return this.http.get<PracticeAccount>(`${this.apiUrl}/automation/account`);
+  }
+
+  getAutomationPlans(): Observable<{ plans: AutomationPlan[] }> {
+    return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans`);
+  }
+
+  createAutomationPlan(plan: AutomationPlanInput): Observable<AutomationPlan> {
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans`, plan);
+  }
+
+  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive'): Observable<AutomationPlan> {
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}`, { confirm_practice: action === 'arm' });
+  }
+
+  getAutomationActivity(): Observable<{ decisions: ExecutionDecision[] }> {
+    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/automation/activity`);
+  }
+
+  reconcileAutomationAttempt(id: string): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/reconcile`, {});
+  }
+
   evaluateExecution(symbol: string, mode: string = 'long_term'): Observable<ExecutionDecision> {
     return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/evaluate`, { symbol, mode });
   }
 
   executeTrade(symbol: string, mode: string = 'long_term', confirm: boolean = false): Observable<ExecutionDecision> {
-    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/execute`, { symbol, mode, confirm });
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/execute`, { symbol, mode, confirm, request_id: crypto.randomUUID() });
   }
 
   getExecutionDecisions(symbol?: string): Observable<{ decisions: ExecutionDecision[] }> {

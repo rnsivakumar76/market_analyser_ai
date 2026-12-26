@@ -1,0 +1,95 @@
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from botocore.exceptions import ClientError
+
+from domain.constants import EXEC_ACCOUNT_LOCK_SECONDS
+from . import db
+
+
+def table():
+    if not db.is_dynamo_enabled():
+        raise ValueError('Durable DynamoDB storage is required for practice execution')
+    return db._get_table()
+
+
+def clean(item):
+    return db.dynamo_to_native({key: value for key, value in item.items() if key not in ('PK', 'SK')})
+
+
+def key(user_id, suffix):
+    return {'PK': f'AUTOMATION#{user_id}', 'SK': suffix}
+
+
+def get(user_id, suffix):
+    item = table().get_item(Key=key(user_id, suffix), ConsistentRead=True).get('Item')
+    return clean(item) if item else None
+
+
+def listing(user_id, prefix):
+    query = {'KeyConditionExpression': 'PK = :pk AND begins_with(SK, :prefix)',
+             'ExpressionAttributeValues': {':pk': f'AUTOMATION#{user_id}', ':prefix': prefix},
+             'ConsistentRead': True}
+    items = []
+    while True:
+        page = table().query(**query)
+        items.extend(clean(item) for item in page.get('Items', []))
+        if 'LastEvaluatedKey' not in page:
+            return items
+        query['ExclusiveStartKey'] = page['LastEvaluatedKey']
+
+
+def put_plan(user_id, plan, expected_version=None):
+    item = {**key(user_id, f"PLAN#{plan['plan_id']}"), **plan,
+            'version': (expected_version or 0) + 1, 'updated_at': datetime.now(timezone.utc).isoformat()}
+    args = {'Item': db._convert_value(item)}
+    if expected_version is None:
+        args['ConditionExpression'] = 'attribute_not_exists(PK)'
+    else:
+        args.update(ConditionExpression='version = :v', ExpressionAttributeValues={':v': expected_version})
+    table().put_item(**args)
+    return clean(item)
+
+
+def claim_attempt(user_id, request_id, decision):
+    try:
+        table().put_item(Item=db._convert_value({**key(user_id, f'ATTEMPT#{request_id}'), **decision}),
+                         ConditionExpression='attribute_not_exists(PK)')
+        return True
+    except ClientError as exc:
+        if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
+            raise
+        return False
+
+
+def save_attempt(user_id, request_id, decision):
+    table().put_item(Item=db._convert_value({**key(user_id, f'ATTEMPT#{request_id}'), **decision}),
+                     ConditionExpression='attribute_exists(PK)')
+
+
+@contextmanager
+def account_lock(account_id):
+    lock_key = {'PK': f'PRACTICE_ACCOUNT#{account_id}', 'SK': 'LOCK'}
+    token = uuid.uuid4().hex
+    expires = int(time.time()) + EXEC_ACCOUNT_LOCK_SECONDS
+    table().put_item(Item={**lock_key, 'token': token, 'expires_at': expires},
+                     ConditionExpression='attribute_not_exists(PK) OR expires_at < :now',
+                     ExpressionAttributeValues={':now': int(time.time())})
+
+    def verify():
+        lock = table().get_item(Key=lock_key, ConsistentRead=True).get('Item', {})
+        if lock.get('token') != token or int(time.time()) >= expires:
+            raise ValueError('Account execution lock expired; no order may be submitted')
+
+    try:
+        yield verify
+    finally:
+        try:
+            table().delete_item(Key=lock_key, ConditionExpression='#token = :token',
+                                ExpressionAttributeNames={'#token': 'token'},
+                                ExpressionAttributeValues={':token': token})
+        except ClientError as exc:
+            if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
+                raise

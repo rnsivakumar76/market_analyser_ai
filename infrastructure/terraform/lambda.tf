@@ -14,27 +14,40 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      ENVIRONMENT          = var.environment
-      CONFIG_S3_BUCKET     = aws_s3_bucket.config.bucket
-      DYNAMODB_TABLE       = aws_dynamodb_table.nexus.name
-      GOOGLE_CLIENT_ID     = var.google_client_id
-      GOOGLE_CLIENT_SECRET = var.google_client_secret
-      JWT_SECRET_KEY       = var.jwt_secret_key
-      SESSION_SECRET       = var.session_secret
-      DATA_PROVIDER        = var.data_provider
-      OANDA_ENVIRONMENT    = var.oanda_environment
-      OANDA_ACCOUNT_ID     = var.oanda_account_id
-      OANDA_API_TOKEN      = var.oanda_api_token
-      TWELVEDATA_API_KEY   = var.twelvedata_api_key
-      FMP_API_KEY          = var.fmp_api_key
-      NEWS_API_KEY         = var.news_api_key
-      TELEGRAM_BOT_TOKEN   = var.telegram_bot_token
-      TELEGRAM_CHAT_ID     = var.telegram_chat_id
-      FRONTEND_URL         = var.domain_name != "" ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}"
-      GOOGLE_REDIRECT_URI  = var.domain_name != "" ? "https://${var.domain_name}/api/auth/callback" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}/api/auth/callback"
-      LOG_LEVEL            = "INFO"
-      BEDROCK_MODEL_ID     = var.bedrock_model_id
-      BEDROCK_REGION       = var.aws_region
+      ENVIRONMENT               = var.environment
+      CONFIG_S3_BUCKET          = aws_s3_bucket.config.bucket
+      DYNAMODB_TABLE            = aws_dynamodb_table.nexus.name
+      GOOGLE_CLIENT_ID          = var.google_client_id
+      GOOGLE_CLIENT_SECRET      = var.google_client_secret
+      JWT_SECRET_KEY            = var.jwt_secret_key
+      SESSION_SECRET            = var.session_secret
+      DATA_PROVIDER             = var.data_provider
+      OANDA_ENVIRONMENT         = var.oanda_environment
+      OANDA_ACCOUNT_ID          = var.oanda_account_id
+      OANDA_API_TOKEN           = var.oanda_api_token
+      OANDA_TRADING_ENVIRONMENT = "practice"
+      OANDA_TRADING_ACCOUNT_ID  = var.practice_account_id
+      OANDA_TRADING_API_TOKEN   = var.practice_api_token
+      AUTO_PRACTICE_ENABLED     = tostring(var.auto_practice_enabled)
+      AUTOMATION_OWNER_ID       = var.automation_owner_id
+      AUTOMATION_RULE_ARN       = aws_cloudwatch_event_rule.practice_automation.arn
+      TWELVEDATA_API_KEY        = var.twelvedata_api_key
+      FMP_API_KEY               = var.fmp_api_key
+      NEWS_API_KEY              = var.news_api_key
+      TELEGRAM_BOT_TOKEN        = var.telegram_bot_token
+      TELEGRAM_CHAT_ID          = var.telegram_chat_id
+      FRONTEND_URL              = var.domain_name != "" ? "https://${var.domain_name}" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}"
+      GOOGLE_REDIRECT_URI       = var.domain_name != "" ? "https://${var.domain_name}/api/auth/callback" : "https://${aws_cloudfront_distribution.frontend_fixed.domain_name}/api/auth/callback"
+      LOG_LEVEL                 = "INFO"
+      BEDROCK_MODEL_ID          = var.bedrock_model_id
+      BEDROCK_REGION            = var.aws_region
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = !var.auto_practice_enabled || (trimspace(var.automation_owner_id) != "" && var.automation_owner_id != "global_default" && var.practice_account_id != "" && var.practice_api_token != "")
+      error_message = "Practice automation requires an explicit owner and dedicated practice account credentials."
     }
   }
 
@@ -92,6 +105,32 @@ resource "aws_lambda_permission" "apigw" {
 # ──────────────────────────────────────────────────────────────────────────────
 # Scheduled EventBridge to replace apscheduler
 # ──────────────────────────────────────────────────────────────────────────────
+resource "aws_cloudwatch_event_rule" "practice_automation" {
+  name                = "${var.app_name}-practice-automation${local.env_suffix}"
+  description         = "Check explicitly armed one-shot practice plans every minute"
+  schedule_expression = "rate(1 minute)"
+  state               = var.auto_practice_enabled ? "ENABLED" : "DISABLED"
+}
+
+resource "aws_cloudwatch_event_target" "practice_automation" {
+  rule      = aws_cloudwatch_event_rule.practice_automation.name
+  target_id = "PracticeAutomation"
+  arn       = aws_lambda_function.api.arn
+
+  retry_policy {
+    maximum_event_age_in_seconds = 60
+    maximum_retry_attempts       = 0
+  }
+}
+
+resource "aws_lambda_permission" "practice_automation" {
+  statement_id  = "AllowPracticeAutomationSchedule"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.api.function_name
+  principal     = "events.amazonaws.com"
+  source_arn    = aws_cloudwatch_event_rule.practice_automation.arn
+}
+
 resource "aws_cloudwatch_event_rule" "hourly_analysis" {
   name                = "${var.app_name}-5min-analysis${local.env_suffix}"
   description         = "Trigger market analysis every 5 minutes"

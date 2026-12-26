@@ -1,0 +1,174 @@
+import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { FormsModule } from '@angular/forms';
+import { forkJoin, interval, Subscription } from 'rxjs';
+import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount } from '../../services/market-analyzer.service';
+import { MarketDataStore } from '../../services/market-data.store';
+
+@Component({
+  selector: 'app-practice-automation',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  template: `
+    <section class="automation-page">
+      <div class="section-top"><h2>Automated practice trading</h2><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
+      <p>1. Verify the practice account. 2. Save a plan. 3. Explicitly arm it for one automated entry. 4. Monitor Activity.</p>
+      <p class="notice">Practice only. Each plan can submit at most one entry attempt per arming. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
+      @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+      <section class="panel">
+        <h3>1 · Broker account and balance</h3>
+        @if (account(); as a) {
+          @if (a.connected) {
+            <div class="account-grid">
+              <div><span>Environment</span><strong>PRACTICE</strong></div>
+              <div><span>Account</span><strong>{{ a.account_id }}</strong></div>
+              <div><span>Balance ({{ a.currency }})</span><strong>{{ a.balance | number:'1.2-2' }}</strong></div>
+              <div><span>Equity / NAV ({{ a.currency }})</span><strong>{{ a.equity | number:'1.2-2' }}</strong></div>
+              <div><span>Server execution switch</span><strong>{{ a.execution_enabled ? 'ENABLED' : 'DISABLED' }}</strong></div>
+              <div><span>Durable plan storage</span><strong>{{ a.storage_ready ? 'Available' : 'Unavailable — cannot trade' }}</strong></div>
+            </div>
+          } @else { <p class="error">Not connected: {{ a.error }}</p> }
+        } @else { <p>Account not verified. Automation controls remain disabled.</p> }
+        @if (account()?.limits; as limits) { <p>Hard limits: {{ limits.risk_pct_max }}% planned risk per entry, {{ limits.aggregate_risk_pct_max }}% aggregate open risk, {{ limits.daily_loss_pct_max }}% daily loss limit, {{ limits.open_positions_max }} open trades maximum. Daily loss counts losing realised trades, fees and current unrealised losses since UTC midnight; profits do not offset this conservative loss measure. Stops can slip through gaps, so these are planned-risk controls, not guaranteed loss caps.</p> }
+        <p>Balance is read from OANDA, never entered here. Allocation below is a sizing budget, not a deposit or reserved cash. This release uses one server-configured practice account restricted to its configured owner. Broker sign-in/account switching is not available in the browser; tokens must be configured through deployment secrets.</p>
+      </section>
+      <section class="panel">
+        <h3>2 · Create a draft trading plan</h3>
+        <form #planForm="ngForm" (ngSubmit)="create()">
+          <div class="form-grid">
+            <label>Plan name<input name="name" [(ngModel)]="draft.name" maxlength="80" required /></label>
+            <label>Watched instrument<select name="symbol" [(ngModel)]="draft.symbol" required><option value="">Select instrument</option>@for (inst of store.instruments(); track inst.symbol) { <option [value]="inst.symbol">{{ inst.symbol }} · {{ inst.name }}</option> }</select></label>
+            <label>Strategy horizon<select name="mode" [(ngModel)]="draft.mode"><option value="long_term">Long term</option><option value="short_term">Short term</option><option value="intraday">Intraday</option></select></label>
+            <label>Permitted direction<select name="direction" [(ngModel)]="draft.direction"><option value="either">Either confirmed direction</option><option value="long">Long only</option><option value="short">Short only</option></select></label>
+            <label>Allocation ({{ account()?.currency || 'account currency' }})<input name="allocation" type="number" [(ngModel)]="draft.allocation" min="1" [max]="account()?.equity ?? 0" required /></label>
+            <label>Risk per entry (%) · maximum {{ account()?.limits?.risk_pct_max }}<input name="risk" type="number" [(ngModel)]="draft.risk_pct" min="0.01" [max]="account()?.limits?.risk_pct_max ?? 0" step="0.01" required /></label>
+            <label>Minimum setup quality / 100<input name="quality" type="number" [(ngModel)]="draft.minimum_quality" min="0" max="100" step="1" required /></label>
+            <label>IANA timezone<input name="timezone" [(ngModel)]="draft.timezone" placeholder="Asia/Singapore" required /></label>
+            <label>Session starts<input name="start" type="time" [(ngModel)]="draft.start_time" required /></label>
+            <label>Session ends<input name="end" type="time" [(ngModel)]="draft.end_time" required /></label>
+            <label>Expire after arming (hours)<input name="expiry" type="number" [(ngModel)]="draft.expires_hours" min="1" [max]="account()?.limits?.expiry_hours_max ?? 0" required /></label>
+          </div>
+          <fieldset><legend>Session starting days</legend>@for (day of days; track day.value) { <label class="inline"><input type="checkbox" [checked]="draft.weekdays.includes(day.value)" (change)="toggleDay(day.value)" />{{ day.label }}</label> }</fieldset>
+          <p>Overnight sessions belong to the day they start. All plans require the backend's ready verdict, an actionable canonical TradePlan, fresh prices, and account risk checks. Active economic-event risk blocks entries. Orders use the canonical stop and first target; automated scale-outs and pyramiding are not included. Your current Strategy settings are captured with the draft; changing them requires a new plan.</p>
+          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || busy()">Save draft — no trading yet</button>
+        </form>
+      </section>
+      <section class="panel">
+        <h3>3 · Plans and current status</h3>
+        @for (plan of plans(); track plan.plan_id) {
+          <article class="plan-card">
+            <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }}</h4><strong>{{ plan.state }} / {{ liveStatus(plan) }}</strong></div>
+            <p>{{ plan.reason }}</p>
+            <p>{{ plan.mode.replace('_', ' ') }} horizon · {{ plan.direction }} · {{ plan.allocation | number:'1.2-2' }} {{ plan.currency }} allocation · {{ plan.risk_pct }}% risk · minimum quality {{ plan.minimum_quality }}</p>
+            <p>{{ dayNames(plan.weekdays) }} · {{ plan.start_time }}–{{ plan.end_time }} {{ plan.timezone }}</p>
+            <p>Saved rules: conviction {{ plan.strategy_settings.conviction_threshold }}, ADX {{ plan.strategy_settings.adx_threshold }}, stop {{ plan.strategy_settings.atr_multiplier_sl }}× ATR, target {{ plan.strategy_settings.atr_multiplier_tp }}× ATR, {{ plan.strategy_settings.aggressiveness_mode }}.</p>
+            <p>Last checked: {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'Not checked yet' }} · Expires: {{ plan.expires_at ? (plan.expires_at | date:'medium') : 'Set on arming' }}</p>
+            @if (plan.state === 'DRAFT' || plan.state === 'PAUSED') {
+              <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I authorise one automated practice entry on account {{ plan.account_id }} under these rules.</label>
+              <button (click)="change(plan, 'arm')" [disabled]="!confirmed.has(plan.plan_id) || !account()?.execution_enabled || !account()?.storage_ready || busy()">Arm practice plan</button>
+            }
+            @if (plan.state === 'ARMED') { <button (click)="change(plan, 'pause')" [disabled]="busy()">Pause future checks</button> }
+            @if (plan.state !== 'ARMED' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy()">Archive</button> }
+            @if (plan.state === 'FIRING' || plan.state === 'NEEDS_REVIEW') { <p class="error">Do not re-submit. Check Activity and the OANDA account. Submission can be in flight or unresolved.</p> }
+          </article>
+        } @empty { <p>No saved plans. A watchlist entry alone never authorises trading.</p> }
+      </section>
+      <section class="panel">
+        <h3>4 · Activity and broker outcomes</h3>
+        <p>Last refreshed: {{ refreshedAt() ? (refreshedAt() | date:'medium') : 'Not loaded' }}. Refresh polls every 30 seconds while this page is open; the deployed worker checks armed plans independently every minute.</p>
+        @for (item of activity(); track item.request_id) {
+          <article class="activity-row"><strong>{{ item.symbol }} · {{ item.status }}</strong><span>{{ item.evaluated_at | date:'medium' }}</span>
+            <p>{{ item.execution_blocked || item.gateway_reasons?.join('; ') }}</p>
+            @if (item.status_warning) { <p class="error">{{ item.status_warning }}</p> }
+            @if (item.trade_id) { <p>OANDA trade {{ item.trade_id }} · {{ item.broker_trade?.state || item.status }} · realised P&amp;L {{ item.broker_trade?.realizedPL ?? 'Not refreshed' }} {{ item.currency }}</p> }
+            @if (item.client_order_id) { <p>Broker client ID: {{ item.client_order_id }}</p> }
+            @if (item.status === 'NEEDS_REVIEW' || item.status === 'SUBMITTING' || item.trade_id) { <button (click)="reconcile(item)" [disabled]="busy()">Reconcile with OANDA — no new order</button> }
+          </article>
+        } @empty { <p>No execution attempts recorded.</p> }
+      </section>
+    </section>
+  `,
+  styles: [`
+    :host { display: block; margin-bottom: 36px; }
+    .automation-page { color: var(--text-primary); }
+    .section-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; }
+    h2 { font-size: 1.35rem; } h3 { font-size: 1rem; margin-bottom: 12px; } h4 { margin: 0; font-size: 0.95rem; }
+    p { font-size: 0.83rem; color: var(--text-secondary); line-height: 1.65; margin: 10px 0; }
+    .panel { border: 1px solid var(--border-color); border-radius: 10px; padding: 20px; margin: 18px 0; background: var(--card-bg); }
+    .notice { border-left: 3px solid var(--warning); padding: 12px; background: var(--bg-tertiary); }
+    .error { color: var(--danger); font-weight: 600; }
+    .form-grid, .account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+    label { display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; color: var(--text-secondary); }
+    input, select { min-width: 0; padding: 9px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); }
+    button { padding: 9px 14px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--accent-primary); color: #fff; cursor: pointer; margin: 6px 6px 6px 0; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .inline { display: inline-flex; flex-direction: row; align-items: center; margin: 8px 12px 8px 0; line-height: 1.5; }
+    fieldset { border: 1px solid var(--border-color); margin-top: 14px; padding: 8px 12px; } legend { font-size: 0.8rem; color: var(--text-secondary); }
+    .account-grid span { display: block; color: var(--text-secondary); font-size: 0.73rem; margin-bottom: 5px; }
+    .account-grid strong { font-size: 0.9rem; overflow-wrap: anywhere; }
+    .plan-card, .activity-row { border-top: 1px solid var(--border-color); padding: 16px 0; overflow-wrap: anywhere; }
+    .activity-row > span { margin-left: 12px; font-size: 0.75rem; color: var(--text-secondary); }
+  `],
+})
+export class PracticeAutomationComponent implements OnInit, OnDestroy {
+  store = inject(MarketDataStore);
+  private service = inject(MarketAnalyzerService);
+  private poll?: Subscription;
+  private defaultsApplied = false;
+  account = signal<PracticeAccount | null>(null);
+  plans = signal<AutomationPlan[]>([]);
+  activity = signal<ExecutionDecision[]>([]);
+  loading = signal(false);
+  busy = signal(false);
+  error = signal('');
+  refreshedAt = signal<Date | null>(null);
+  confirmed = new Set<string>();
+  readonly days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label, value) => ({ label, value }));
+  draft: AutomationPlanInput = { name: '', symbol: '', mode: 'long_term', direction: 'either', allocation: 1000, risk_pct: 0,
+    minimum_quality: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', weekdays: [0, 1, 2, 3, 4], start_time: '08:00', end_time: '17:00', expires_hours: 0 };
+
+  ngOnInit() { this.store.init(); this.load(); this.poll = interval(30000).subscribe(() => this.load()); }
+  ngOnDestroy() { this.poll?.unsubscribe(); }
+
+  load() {
+    if (this.loading() || this.busy()) return;
+    this.loading.set(true);
+    forkJoin({ account: this.service.getPracticeAccount(), plans: this.service.getAutomationPlans(), activity: this.service.getAutomationActivity() }).subscribe({
+      next: data => {
+        this.account.set(data.account); this.plans.set(data.plans.plans); this.activity.set(data.activity.decisions);
+        if (!this.defaultsApplied && data.account.limits) {
+          this.draft.risk_pct = data.account.limits.risk_pct_max;
+          this.draft.minimum_quality = data.account.limits.minimum_quality_default;
+          this.draft.expires_hours = data.account.limits.expiry_hours_default;
+          this.defaultsApplied = true;
+        }
+        this.refreshedAt.set(new Date()); this.error.set(''); this.loading.set(false);
+      },
+      error: err => { this.error.set(err.error?.detail || 'Cannot verify automation status. Account owner, dedicated practice credentials and durable storage must be configured by the server administrator.'); this.account.set(null); this.loading.set(false); },
+    });
+  }
+
+  toggleDay(day: number) { this.draft.weekdays = this.draft.weekdays.includes(day) ? this.draft.weekdays.filter(value => value !== day) : [...this.draft.weekdays, day].sort(); }
+  toggleConfirmation(id: string) { this.confirmed.has(id) ? this.confirmed.delete(id) : this.confirmed.add(id); }
+  dayNames(days: number[]) { return days.map(day => this.days[day].label).join(', '); }
+  liveStatus(plan: AutomationPlan) { return this.activity().find(item => item.request_id === plan.request_id)?.status || plan.run_status; }
+
+  create() {
+    this.busy.set(true);
+    this.service.createAutomationPlan(this.draft).subscribe({ next: () => { this.draft.name = ''; this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+  }
+
+  change(plan: AutomationPlan, action: 'arm' | 'pause' | 'archive') {
+    if (action === 'arm' && !this.confirmed.has(plan.plan_id)) return;
+    this.busy.set(true);
+    this.service.changeAutomationPlan(plan.plan_id, action).subscribe({ next: () => { this.confirmed.delete(plan.plan_id); this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+  }
+
+  reconcile(item: ExecutionDecision) {
+    if (!item.request_id) return;
+    this.busy.set(true);
+    this.service.reconcileAutomationAttempt(item.request_id).subscribe({ next: () => { this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+  }
+
+  private fail(err: { error?: { detail?: string } }) { this.error.set(err.error?.detail || 'Operation failed. Check the last known plan and broker state before retrying.'); this.busy.set(false); }
+}

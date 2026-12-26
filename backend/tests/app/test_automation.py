@@ -1,0 +1,213 @@
+import asyncio
+import copy
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from botocore.exceptions import ClientError
+from fastapi import FastAPI
+import httpx
+
+from app import automation, automation_store, practice_broker, practice_execution, main
+from app.models import AutomationPlanRequest
+from app.practice_access import get_practice_owner
+
+
+class ApiClient:
+    def __init__(self, app):
+        self.app = app
+
+    def request(self, method, path, **kwargs):
+        async def send():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url='http://test') as client:
+                return await client.request(method, path, **kwargs)
+        return asyncio.run(send())
+
+    def get(self, path, **kwargs):
+        return self.request('GET', path, **kwargs)
+
+    def post(self, path, **kwargs):
+        return self.request('POST', path, **kwargs)
+
+
+RULES = {'conviction_threshold': 70, 'adx_threshold': 25, 'atr_multiplier_tp': 3,
+         'atr_multiplier_sl': 1.5, 'portfolio_value': 10000, 'risk_per_trade_percent': 1,
+         'aggressiveness_mode': 'balanced'}
+
+
+@pytest.fixture
+def setup(monkeypatch):
+    monkeypatch.setenv('AUTOMATION_OWNER_ID', 'owner')
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'true')
+    monkeypatch.setenv('JWT_SECRET_KEY', 'test-only-explicit-key')
+    monkeypatch.setenv('AUTOMATION_RULE_ARN', 'test-rule')
+    rows = {}
+    calls = []
+
+    def put(user, plan, expected_version=None):
+        key = (user, plan['plan_id'])
+        existing = rows.get(key)
+        if (existing and existing['version'] != expected_version) or (not existing and expected_version is not None):
+            raise ClientError({'Error': {'Code': 'ConditionalCheckFailedException'}}, 'PutItem')
+        saved = {**copy.deepcopy(plan), 'version': (expected_version or 0) + 1,
+                 'updated_at': datetime.now(timezone.utc).isoformat()}
+        rows[key] = saved
+        return copy.deepcopy(saved)
+
+    monkeypatch.setattr(automation_store, 'put_plan', put)
+    monkeypatch.setattr(automation_store, 'get', lambda user, key: copy.deepcopy(rows.get((user, key.removeprefix('PLAN#')))))
+    monkeypatch.setattr(automation_store, 'listing', lambda user, prefix: [copy.deepcopy(plan) for (owner, _), plan in rows.items() if owner == user and prefix == 'PLAN#'])
+    monkeypatch.setattr(automation, 'strategy', lambda user: copy.deepcopy(RULES))
+    monkeypatch.setattr(practice_broker, 'account_status', lambda: {'account_id': 'practice-id', 'currency': 'USD', 'equity': 10000, 'environment': 'practice', 'balance': 10000})
+    monkeypatch.setattr(practice_broker, 'snapshot', lambda symbol: {'account_id': 'practice-id', 'currency': 'USD', 'equity': 10000})
+    from app import config_loader
+    monkeypatch.setattr(config_loader, 'load_config', lambda **kwargs: {})
+    monkeypatch.setattr(config_loader, 'get_instruments', lambda config: [{'symbol': 'EURUSD', 'name': 'Euro'}])
+
+    async def analyses(*args, **kwargs):
+        return {'is_stale': False}
+
+    def latest(*args):
+        return SimpleNamespace(symbol='EURUSD', trade_signal=SimpleNamespace(trade_quality=SimpleNamespace(quality_score=80)), trade_plan=SimpleNamespace(direction='long'))
+
+    def execute(*args, **kwargs):
+        kwargs['before_submit']()
+        calls.append(kwargs)
+        return {'status': 'OPEN', 'order_placed': True, 'gateway_reasons': ['All checks passed']}
+
+    monkeypatch.setattr(main, 'analyze_all', analyses)
+    monkeypatch.setattr(main, '_latest_analysis_for', latest)
+    monkeypatch.setattr(practice_execution, 'assess', lambda *args: ({'approved': True, 'gateway_reasons': []}, None))
+    monkeypatch.setattr(practice_execution, 'execute', execute)
+    app = FastAPI()
+    app.include_router(automation.router)
+    app.dependency_overrides[get_practice_owner] = lambda: 'owner'
+    return ApiClient(app), rows, calls
+
+
+def draft(client, **overrides):
+    payload = {'name': 'Euro practice plan', 'symbol': 'EURUSD', 'allocation': 1000, 'timezone': 'UTC',
+               'weekdays': list(range(7)), 'start_time': '00:00', 'end_time': '23:59'}
+    payload.update(overrides)
+    response = client.post('/api/automation/plans', json=payload)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def arm(client, plan):
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': True})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_draft_is_not_armed_and_cannot_fire(setup):
+    client, rows, calls = setup
+    plan = draft(client)
+    assert plan['state'] == 'DRAFT'
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+
+
+def test_explicit_confirmation_is_required_to_arm(setup):
+    client, rows, calls = setup
+    plan = draft(client)
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': False})
+    assert response.status_code == 422
+    assert rows[('owner', plan['plan_id'])]['state'] == 'DRAFT'
+
+
+def test_armed_plan_fires_once_then_stops(setup):
+    client, rows, calls = setup
+    plan = arm(client, draft(client))
+    asyncio.run(automation.run_cycle())
+    asyncio.run(automation.run_cycle())
+    assert len(calls) == 1
+    assert rows[('owner', plan['plan_id'])]['state'] == 'COMPLETED'
+    assert calls[0]['expected_account'] == 'practice-id'
+
+
+def test_pause_prevents_execution(setup):
+    client, rows, calls = setup
+    plan = arm(client, draft(client))
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/pause")
+    assert response.status_code == 200
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+
+
+def test_expired_plan_never_executes(setup):
+    client, rows, calls = setup
+    plan = arm(client, draft(client))
+    rows[('owner', plan['plan_id'])]['expires_at'] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+    assert rows[('owner', plan['plan_id'])]['state'] == 'EXPIRED'
+
+
+def test_changed_rules_pause_plan(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = arm(client, draft(client))
+    monkeypatch.setattr(automation, 'strategy', lambda owner: {**RULES, 'adx_threshold': 30})
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+    assert rows[('owner', plan['plan_id'])]['state'] == 'PAUSED'
+
+
+def test_ineligible_setup_keeps_waiting(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = arm(client, draft(client))
+    monkeypatch.setattr(practice_execution, 'assess', lambda *args: ({'approved': False, 'gateway_reasons': ['Waiting for trigger']}, None))
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+    current = rows[('owner', plan['plan_id'])]
+    assert current['state'] == 'ARMED'
+    assert current['reason'] == 'Waiting for trigger'
+
+
+def test_failed_atomic_claim_never_executes(setup, monkeypatch):
+    client, rows, calls = setup
+    arm(client, draft(client))
+    def conflict(*args, **kwargs):
+        raise ClientError({'Error': {'Code': 'ConditionalCheckFailedException'}}, 'PutItem')
+    monkeypatch.setattr(automation_store, 'put_plan', conflict)
+    asyncio.run(automation.run_cycle())
+    assert calls == []
+
+
+def test_unknown_submission_stops_the_plan(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = arm(client, draft(client))
+    monkeypatch.setattr(practice_execution, 'execute', lambda *args, **kwargs: {'status': 'NEEDS_REVIEW', 'order_placed': False, 'execution_blocked': 'Unknown outcome'})
+    asyncio.run(automation.run_cycle())
+    assert rows[('owner', plan['plan_id'])]['state'] == 'NEEDS_REVIEW'
+
+
+def test_other_owner_cannot_read_a_plan(setup):
+    client, rows, calls = setup
+    plan = draft(client)
+    client.app.dependency_overrides[get_practice_owner] = lambda: 'another-user'
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/pause")
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize('overrides', [{'timezone': 'Invalid/Timezone'}, {'risk_pct': 1}, {'allocation': -1},
+                                      {'weekdays': [7]}, {'weekdays': []}, {'start_time': '25:00'},
+                                      {'start_time': '08:00', 'end_time': '08:00'}])
+def test_invalid_plan_rejected(overrides):
+    with pytest.raises(ValueError):
+        AutomationPlanRequest(name='Test', symbol='EURUSD', **({'allocation': 1000} | overrides))
+
+
+def test_header_bypass_cannot_authorize_automation(monkeypatch):
+    app = FastAPI()
+    app.include_router(automation.router)
+    client = ApiClient(app)
+    response = client.get('/api/automation/plans', headers={'x-internal-trigger': 'scheduler'})
+    assert response.status_code == 403
+
+
+def test_unconfigured_auth_secret_blocks_automation(monkeypatch):
+    monkeypatch.delenv('JWT_SECRET_KEY', raising=False)
+    app = FastAPI()
+    app.include_router(automation.router)
+    assert ApiClient(app).get('/api/automation/plans').status_code == 503

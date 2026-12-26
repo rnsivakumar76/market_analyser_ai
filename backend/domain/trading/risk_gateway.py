@@ -39,6 +39,7 @@ class ExecutionIntent:
     strategy_version: str = "champion"
     source: str = "signal"            # signal | manual | ai_advisory
     signal_score: Optional[int] = None
+    price_bound: Optional[float] = None
     model_version: str = GATEWAY_MODEL_VERSION
 
 
