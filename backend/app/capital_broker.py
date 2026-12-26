@@ -14,6 +14,7 @@ from domain.constants import (CAPITAL_HTTP_TIMEOUT_SECONDS, CAPITAL_SESSION_IDLE
 DEMO_ORIGIN = 'https://demo-api-capital.backend-capital.com/api/v1'
 EPIC_PATTERN = r'^[A-Za-z0-9_-]{1,80}$'
 _client = None
+_discovery_client = None
 _client_lock = threading.Lock()
 
 
@@ -29,15 +30,19 @@ def enabled():
     return os.environ.get('CAPITAL_DEMO_ENABLED', '').lower() == 'true'
 
 
-def client():
-    global _client
+def client(discovery=False):
+    global _client, _discovery_client
     if not enabled():
         raise CapitalError('Capital demo read-only connectivity is disabled on the server.')
     config = tuple(os.environ.get(key, '') for key in (
         'CAPITAL_DEMO_API_KEY', 'CAPITAL_DEMO_IDENTIFIER', 'CAPITAL_DEMO_API_PASSWORD', 'CAPITAL_DEMO_ACCOUNT_ID'))
-    if not all(value.strip() for value in config):
-        raise CapitalError('Configure all four CAPITAL_DEMO secrets server-side before connecting.')
+    if not all(value.strip() for value in (config[:3] if discovery else config)):
+        raise CapitalError('Configure the Capital demo API key, identifier and custom API password for discovery; account-bound reads also require CAPITAL_DEMO_ACCOUNT_ID.')
     with _client_lock:
+        if discovery:
+            if _discovery_client is None or _discovery_client._config != config:
+                _discovery_client = CapitalDemoDiscoveryClient(*config)
+            return _discovery_client
         if _client is None or _client._config != config:
             _client = CapitalDemoClient(*config)
         return _client
@@ -94,7 +99,7 @@ class CapitalDemoClient:
             raise CapitalError('Capital demo returned an invalid response.') from None
         return data, response.headers
 
-    def _login(self):
+    def _authenticate(self):
         now = time.monotonic()
         if self._last_login is not None and now - self._last_login < CAPITAL_LOGIN_RETRY_SECONDS:
             raise CapitalError('Capital demo authentication cooldown is active. Wait before refreshing.')
@@ -102,19 +107,23 @@ class CapitalDemoClient:
         self._tokens = None
         data, headers = self._send('POST', '/session', {
             'identifier': self._config[1], 'password': self._config[2], 'encryptedPassword': False})
-        if str(data.get('currentAccountId', '')) != self._config[3]:
-            raise CapitalError('Capital active demo account does not match CAPITAL_DEMO_ACCOUNT_ID. Set the intended preferred account in Capital.com; this app will not switch it.')
-        if data.get('currencyIsoCode') != 'USD' or data.get('accountType') != 'CFD':
-            raise CapitalError('This initial Capital integration requires a USD demo CFD account.')
         tokens = (headers.get('CST'), headers.get('X-SECURITY-TOKEN'))
         if not all(tokens):
             raise CapitalError('Capital demo did not return the required session tokens.')
+        return data, tokens
+
+    def _login(self):
+        data, tokens = self._authenticate()
+        if str(data.get('currentAccountId', '')) != self._config[3]:
+            raise CapitalError('Capital active demo account does not match CAPITAL_DEMO_ACCOUNT_ID. Use Discover demo accounts to verify the API account ID; this app will not switch accounts.')
+        if data.get('currencyIsoCode') != 'USD' or data.get('accountType') != 'CFD':
+            raise CapitalError('This initial Capital integration requires a USD demo CFD account.')
         self._tokens = tokens
         self._last_used = time.monotonic()
 
-    def _verify_session(self):
+    def _verify_session(self, expected_account=None):
         data, _ = self._send('GET', '/session')
-        if str(data.get('accountId', '')) != self._config[3]:
+        if str(data.get('accountId', '')) != (self._config[3] if expected_account is None else expected_account):
             self._tokens = None
             raise CapitalError('Capital session account changed. No account data can be trusted until configuration is reviewed.')
 
@@ -192,3 +201,35 @@ class CapitalDemoClient:
                               **{key: number(position.get(source)) for key, source in (('size', 'size'), ('entry_price', 'level'),
                                   ('stop_loss', 'stopLevel'), ('take_profit', 'profitLevel'), ('unrealized_pl', 'upl'))}})
         return {**self.context(), 'positions': positions}
+
+
+class CapitalDemoDiscoveryClient(CapitalDemoClient):
+    def _send(self, method, path, body=None, params=None):
+        if (method, path) not in (('POST', '/session'), ('GET', '/session'), ('GET', '/accounts')):
+            raise CapitalError('Capital account discovery permits session and account metadata only.')
+        return super()._send(method, path, body=body, params=params)
+
+    def discover(self):
+        with self._lock:
+            try:
+                data, tokens = self._authenticate()
+                active = data.get('currentAccountId')
+                if not isinstance(active, str) or not active.strip():
+                    raise CapitalError('Capital demo did not identify its active account.')
+                self._tokens = tokens
+                self._verify_session(active)
+                data, _ = self._send('GET', '/accounts')
+                rows = data.get('accounts')
+                if not isinstance(rows, list) or not rows:
+                    raise CapitalError('Capital demo account catalogue is unavailable.')
+                accounts = [{'account_id': row['accountId'], 'name': row.get('accountName'), 'currency': row['currency'],
+                             'account_type': row['accountType'], 'status': row['status'], 'preferred': row.get('preferred', False),
+                             'active': row['accountId'] == active} for row in rows]
+                ids = [row['account_id'] for row in accounts]
+                if len(ids) != len(set(ids)) or ids.count(active) != 1:
+                    raise CapitalError('Capital demo account catalogue is inconsistent with the active session.')
+                self._verify_session(active)
+                return {'checked_at': datetime.now(timezone.utc).isoformat(), 'configured_account_id': self._config[3] or None,
+                        'active_account_id': active, 'accounts': accounts}
+            finally:
+                self._tokens = None

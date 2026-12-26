@@ -780,6 +780,27 @@ class CapitalContext(BaseModel):
     checked_at: str
 
 
+class CapitalDiscoveredAccount(BaseModel):
+    account_id: str = Field(min_length=1)
+    name: Optional[str] = None
+    currency: str = Field(min_length=1)
+    account_type: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    preferred: bool = False
+    active: bool
+
+
+class CapitalAccountDiscovery(BaseModel):
+    broker: Literal['capital'] = 'capital'
+    environment: Literal['practice'] = 'practice'
+    read_only: Literal[True] = True
+    execution_enabled: Literal[False] = False
+    checked_at: str
+    configured_account_id: Optional[str] = None
+    active_account_id: str = Field(min_length=1)
+    accounts: List[CapitalDiscoveredAccount]
+
+
 class CapitalAccountStatus(CapitalContext):
     enabled: bool = False
     connected: bool = False

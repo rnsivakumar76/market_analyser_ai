@@ -14,6 +14,22 @@ export interface CapitalContext {
   checked_at: string;
 }
 
+export interface CapitalDiscoveredAccount {
+  account_id: string;
+  name?: string | null;
+  currency: string;
+  account_type: string;
+  status: string;
+  preferred: boolean;
+  active: boolean;
+}
+
+export interface CapitalAccountDiscovery extends Omit<CapitalContext, 'account_id' | 'currency'> {
+  configured_account_id?: string | null;
+  active_account_id: string;
+  accounts: CapitalDiscoveredAccount[];
+}
+
 export interface CapitalAccount extends CapitalContext {
   enabled: boolean;
   connected: boolean;
@@ -1001,6 +1017,10 @@ export class MarketAnalyzerService {
   }
 
   // ─── Execution (practice-only) ────────────────────────
+
+  discoverCapitalAccounts(): Observable<CapitalAccountDiscovery> {
+    return this.http.get<CapitalAccountDiscovery>(`${this.apiUrl}/capital/accounts/discovery`);
+  }
 
   getCapitalAccount(): Observable<CapitalAccount> {
     return this.http.get<CapitalAccount>(`${this.apiUrl}/capital/account`);

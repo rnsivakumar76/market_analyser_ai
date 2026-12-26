@@ -18,6 +18,7 @@ def demo(monkeypatch):
                        'CAPITAL_DEMO_ACCOUNT_ID': 'demo-account', 'AUTOMATION_OWNER_ID': 'owner', 'JWT_SECRET_KEY': 'test-secret'}.items():
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(broker, '_client', None)
+    monkeypatch.setattr(broker, '_discovery_client', None)
     clock = [1000.0]
     monkeypatch.setattr(broker.time, 'monotonic', lambda: clock[0])
     state = SimpleNamespace(active='demo-account', expired=False, status=200, headers=True, calls=[], clock=clock)
@@ -222,7 +223,7 @@ def test_wrong_owner_cannot_read_any_capital_account_data(demo, monkeypatch):
     async def signed_user(request):
         return 'not-owner'
     monkeypatch.setattr(practice_access, 'get_current_user', signed_user)
-    for path in ('account', 'positions', 'markets?search=Gold', 'markets/US500'):
+    for path in ('account', 'positions', 'markets?search=Gold', 'markets/US500', 'accounts/discovery'):
         assert demo.api.get('/api/capital/' + path).status_code == 403
     assert not demo.calls
 
@@ -272,6 +273,109 @@ def test_missing_authentication_secret_blocks_capital_without_a_broker_request(d
     demo.api.app.dependency_overrides.clear()
     monkeypatch.delenv('JWT_SECRET_KEY')
     assert demo.api.get('/api/capital/account').status_code == 503
+    assert not demo.calls
+
+
+def test_discovery_shows_actual_account_identity_without_unlocking_bound_reads(demo, monkeypatch):
+    monkeypatch.setenv('CAPITAL_DEMO_ACCOUNT_ID', 'DEMO-USD')
+    demo.account['accountName'] = 'DEMO-USD'
+    demo.account['preferred'] = True
+    response = demo.api.get('/api/capital/accounts/discovery')
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert response.headers['cache-control'] == 'no-store'
+    assert result['configured_account_id'] == 'DEMO-USD'
+    assert result['active_account_id'] == 'demo-account'
+    assert result['accounts'] == [{'account_id': 'demo-account', 'name': 'DEMO-USD', 'currency': 'USD',
+                                   'account_type': 'CFD', 'status': 'ENABLED', 'preferred': True, 'active': True}]
+    assert result['execution_enabled'] is False
+    assert result['read_only'] is True
+    assert broker.client()._tokens is None
+    assert broker.client(discovery=True)._tokens is None
+    for value in ('test-capital-key', 'test-cst', 'test-security', 'test-custom-password', 'demo@example.invalid', 'balance'):
+        assert value not in response.text
+    assert demo.api.get('/api/capital/positions').status_code == 503
+    assert not any(url.endswith(('/positions', '/markets')) for _, url, _ in demo.calls)
+    assert all(method == 'GET' or (method == 'POST' and url.endswith('/session')) for method, url, _ in demo.calls)
+
+
+def test_discovery_works_without_configured_account_id_but_normal_reads_still_require_it(demo, monkeypatch):
+    monkeypatch.delenv('CAPITAL_DEMO_ACCOUNT_ID')
+    result = demo.api.get('/api/capital/accounts/discovery')
+    assert result.status_code == 200
+    assert result.json()['configured_account_id'] is None
+    demo.calls.clear()
+    assert not demo.api.get('/api/capital/account').json()['connected']
+    assert demo.api.get('/api/capital/positions').status_code == 503
+    assert not demo.calls
+
+
+def test_discovery_remains_disabled_without_flag_or_authentication_credentials(demo, monkeypatch):
+    monkeypatch.setenv('CAPITAL_DEMO_ENABLED', 'false')
+    assert demo.api.get('/api/capital/accounts/discovery').status_code == 503
+    monkeypatch.setenv('CAPITAL_DEMO_ENABLED', 'true')
+    monkeypatch.delenv('CAPITAL_DEMO_API_PASSWORD')
+    assert demo.api.get('/api/capital/accounts/discovery').status_code == 503
+    assert not demo.calls
+
+
+def test_discovery_rejects_changed_active_session(demo):
+    demo.active = 'changed-account'
+    response = demo.api.get('/api/capital/accounts/discovery')
+    assert response.status_code == 503
+    assert broker.client()._tokens is None
+
+
+def test_discovery_does_not_replace_a_validated_normal_session(demo):
+    client = broker.client()
+    client.account()
+    tokens = client._tokens
+    demo.clock[0] += 16
+    assert demo.api.get('/api/capital/accounts/discovery').status_code == 200
+    assert client._tokens == tokens
+    assert client.account()['connected']
+    assert len([call for call in demo.calls if call[0] == 'POST']) == 2
+
+
+def test_discovery_rejects_incomplete_account_catalogue(demo):
+    del demo.account['accountId']
+    response = demo.api.get('/api/capital/accounts/discovery')
+    assert response.status_code in (502, 503)
+    assert broker.client()._tokens is None
+
+
+@pytest.mark.parametrize('method,path', [('GET', '/positions'), ('GET', '/markets'), ('POST', '/positions'), ('PUT', '/session')])
+def test_discovery_transport_cannot_read_positions_markets_or_switch_accounts(demo, method, path):
+    with pytest.raises(broker.CapitalError, match='metadata only'):
+        broker.client(discovery=True)._send(method, path)
+    assert not demo.calls
+
+
+def test_discovery_cooldown_and_failure_cleanup(demo):
+    demo.status = 401
+    first = demo.api.get('/api/capital/accounts/discovery')
+    second = demo.api.get('/api/capital/accounts/discovery')
+    assert first.status_code == 503
+    assert second.status_code == 503
+    assert 'cooldown' in second.json()['detail']
+    assert len(demo.calls) == 1
+    assert broker.client(discovery=True)._tokens is None
+
+
+def test_discovery_does_not_enable_non_usd_account_reads(demo):
+    demo.login['currencyIsoCode'] = 'EUR'
+    demo.account['currency'] = 'EUR'
+    response = demo.api.get('/api/capital/accounts/discovery')
+    assert response.status_code == 200
+    assert response.json()['accounts'][0]['currency'] == 'EUR'
+    assert not demo.api.get('/api/capital/account').json()['connected']
+    assert not any(url.endswith('/positions') for _, url, _ in demo.calls)
+
+
+def test_discovery_requires_owner_auth_and_rejects_live_environment(demo):
+    assert demo.api.get('/api/capital/accounts/discovery?environment=live').status_code == 422
+    demo.api.app.dependency_overrides.clear()
+    assert demo.api.get('/api/capital/accounts/discovery', headers={'x-internal-trigger': 'scheduler'}).status_code == 403
     assert not demo.calls
 
 

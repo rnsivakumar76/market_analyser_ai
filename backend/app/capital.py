@@ -4,7 +4,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from . import capital_broker as broker
-from .models import CapitalAccountStatus, CapitalMarketsResponse, CapitalMarketDetails, CapitalPositionsResponse
+from .models import CapitalAccountStatus, CapitalAccountDiscovery, CapitalMarketsResponse, CapitalMarketDetails, CapitalPositionsResponse
 from .practice_access import get_practice_owner
 
 
@@ -20,13 +20,18 @@ router = APIRouter(prefix='/api/capital', tags=['Capital demo read-only'],
                    dependencies=[Depends(get_practice_owner), Depends(demo_environment), Depends(no_store)])
 
 
-def read(operation):
+def read(operation, discovery=False):
     try:
-        return operation(broker.client())
+        return operation(broker.client(discovery=discovery))
     except broker.CapitalError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from None
     except (AttributeError, KeyError, TypeError, ValueError):
         raise HTTPException(status_code=502, detail='Capital demo returned incomplete account or market data.') from None
+
+
+@router.get('/accounts/discovery', response_model=CapitalAccountDiscovery)
+def discover_accounts():
+    return read(lambda client: CapitalAccountDiscovery(**client.discover()), discovery=True)
 
 
 @router.get('/account', response_model=CapitalAccountStatus)

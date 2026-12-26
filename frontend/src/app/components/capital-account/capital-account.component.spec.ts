@@ -19,7 +19,7 @@ const details: CapitalMarketDetails = { ...context, market, instrument_currency:
 describe('Capital demo read-only workspace', () => {
   let service: jasmine.SpyObj<MarketAnalyzerService>;
   beforeEach(() => {
-    service = jasmine.createSpyObj('MarketAnalyzerService', ['getCapitalAccount', 'getCapitalPositions', 'searchCapitalMarkets', 'getCapitalMarket',
+    service = jasmine.createSpyObj('MarketAnalyzerService', ['getCapitalAccount', 'getCapitalPositions', 'searchCapitalMarkets', 'getCapitalMarket', 'discoverCapitalAccounts',
       'getPracticeAccount', 'getExecutionDecisions', 'changeAutomationPlan', 'closeManagedTrade', 'createAutomationPlan']);
     service.getCapitalAccount.and.returnValue(of(account));
     service.getCapitalPositions.and.returnValue(of({ ...context, positions: [] }));
@@ -56,6 +56,49 @@ describe('Capital demo read-only workspace', () => {
     expect(fixture.nativeElement.textContent).toContain('Capital demo is disabled');
     expect(service.getCapitalPositions).not.toHaveBeenCalled();
     expect(service.searchCapitalMarkets).not.toHaveBeenCalled();
+  });
+
+  it('discovers account IDs explicitly after a mismatch without connecting or loading positions', () => {
+    service.getCapitalAccount.and.returnValue(of({ ...account, connected: false, account_id: null, error: 'Configured account mismatch' }));
+    service.discoverCapitalAccounts.and.returnValue(of({ ...context, configured_account_id: 'DEMO-USD', active_account_id: 'api-123',
+      accounts: [{ account_id: 'api-123', name: 'DEMO-USD', currency: 'USD', account_type: 'CFD', status: 'ENABLED', preferred: true, active: true }] }));
+    const fixture = TestBed.createComponent(CapitalAccountComponent);
+    fixture.detectChanges();
+    expect(service.discoverCapitalAccounts).not.toHaveBeenCalled();
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find(item => item.textContent?.includes('Discover demo accounts'))!;
+    expect(button.disabled).toBeFalse();
+    button.click();
+    fixture.detectChanges();
+    expect(service.discoverCapitalAccounts).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.textContent).toContain('api-123');
+    expect(fixture.nativeElement.textContent).toContain('Configured and active IDs do not match');
+    expect(fixture.nativeElement.textContent).toContain('CAPITAL_DEMO_ACCOUNT_ID');
+    expect(fixture.componentInstance.account()?.connected).toBeFalse();
+    expect(service.getCapitalPositions).not.toHaveBeenCalled();
+    expect(service.searchCapitalMarkets).not.toHaveBeenCalled();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('does not permit discovery when the server switch is off', () => {
+    service.getCapitalAccount.and.returnValue(of({ ...account, connected: false, enabled: false }));
+    const fixture = TestBed.createComponent(CapitalAccountComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.discover();
+    expect(service.discoverCapitalAccounts).not.toHaveBeenCalled();
+  });
+
+  it('clears old discovery results and shows a failure instead of claiming verified IDs', () => {
+    service.discoverCapitalAccounts.and.returnValues(of({ ...context, active_account_id: 'capital-demo', accounts: [] }),
+      throwError(() => ({ error: { detail: 'Authentication cooldown' } })));
+    const fixture = TestBed.createComponent(CapitalAccountComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.discover();
+    expect(fixture.componentInstance.discovery()).not.toBeNull();
+    fixture.componentInstance.discover();
+    fixture.detectChanges();
+    expect(fixture.componentInstance.discovery()).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Authentication cooldown');
+    expect(fixture.componentInstance.discovering()).toBeFalse();
   });
 
   it('uses broker-returned EPICs and contract rules, never an inferred OANDA mapping', () => {
@@ -138,11 +181,12 @@ describe('Capital service HTTP boundary', () => {
   afterEach(() => http.verify());
 
   it('uses only owner-protected Capital read routes and never sends credentials from the browser', () => {
+    service.discoverCapitalAccounts().subscribe();
     service.getCapitalAccount().subscribe();
     service.getCapitalPositions().subscribe();
     service.searchCapitalMarkets('EUR/USD').subscribe();
     service.getCapitalMarket('EURUSD').subscribe();
-    for (const path of ['account', 'positions', 'markets', 'markets/EURUSD']) {
+    for (const path of ['accounts/discovery', 'account', 'positions', 'markets', 'markets/EURUSD']) {
       const request = http.expectOne(req => req.url === '/api/capital/' + path);
       expect(request.request.method).toBe('GET');
       expect(request.request.body).toBeNull();

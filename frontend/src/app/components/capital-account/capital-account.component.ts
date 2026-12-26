@@ -2,7 +2,7 @@ import { Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { CapitalAccount, CapitalMarket, CapitalMarketDetails, CapitalPosition, MarketAnalyzerService } from '../../services/market-analyzer.service';
+import { CapitalAccount, CapitalAccountDiscovery, CapitalMarket, CapitalMarketDetails, CapitalPosition, MarketAnalyzerService } from '../../services/market-analyzer.service';
 import { apiErrorMessage } from '../../services/api-error';
 
 @Component({
@@ -11,7 +11,7 @@ import { apiErrorMessage } from '../../services/api-error';
   imports: [CommonModule, FormsModule],
   template: `
     <section class="capital-workspace">
-      <div class="heading"><h2>Capital.com · DEMO · READ ONLY</h2><button (click)="refresh()" [disabled]="loading() || positionsLoading()">{{ loading() ? 'Checking…' : 'Refresh account and positions' }}</button></div>
+      <div class="heading"><h2>Capital.com · DEMO · READ ONLY</h2><button (click)="refresh()" [disabled]="loading() || positionsLoading() || discovering()">{{ loading() ? 'Checking…' : 'Refresh account and positions' }}</button></div>
       <p class="notice">USD demo CFD connectivity only. No orders, closes, stop changes, demo top-ups, or account switches can be sent from this integration. OANDA plans may continue independently; viewing Capital.com does not pause them.</p>
       <p>Broker-reported data below is not a trading signal or an execution authorization. Capital positions are not adopted or managed by this app. The existing SGD live-allocation policy and OANDA market-data feed are unchanged.</p>
       @if (error()) { <p class="warning" role="alert">{{ error() }} Displayed account values, if any, are last known, not verified current.</p> }
@@ -26,6 +26,20 @@ import { apiErrorMessage } from '../../services/api-error';
           <div>Available funds<strong>{{ a.available != null ? (a.available | number:'1.2-2') : 'Unavailable' }}</strong></div>
         </div>
         <p>Account checked {{ a.checked_at | date:'medium' }} · {{ a.connected ? 'Connected' : 'Not connected' }} · Execution unavailable</p>
+      }
+      <h3>Find the demo API account ID</h3>
+      <p>Account names such as DEMO-USD are not API IDs. Discovery reads account identity only and works even when the configured ID does not match. It does not connect a different account, update secrets, or enable positions and market access.</p>
+      <button (click)="discover()" [disabled]="!account()?.enabled || loading() || positionsLoading() || searching() || detailsLoading() || discovering()">{{ discovering() ? 'Discovering…' : 'Discover demo accounts' }}</button>
+      @if (discoveryError()) { <p class="warning" role="alert">{{ discoveryError() }} Account discovery is not verified; retry after any reported cooldown.</p> }
+      @if (discovery(); as found) {
+        <p>Discovered {{ found.checked_at | date:'medium' }} · Active API account ID: <code>{{ found.active_account_id }}</code> · Configured ID: <code>{{ found.configured_account_id || 'Not configured' }}</code></p>
+        @if (found.configured_account_id !== found.active_account_id) { <p class="warning">Configured and active IDs do not match. Account-bound access remains blocked.</p> }
+        @for (candidate of found.accounts; track candidate.account_id) {
+          <article class="details"><h4>{{ candidate.name || 'Unnamed account' }} {{ candidate.active ? '· Active' : '' }} {{ candidate.preferred ? '· Preferred' : '' }}</h4>
+            <div class="metrics"><div>API account ID<strong><code>{{ candidate.account_id }}</code></strong></div><div>Currency / type<strong>{{ candidate.currency }} / {{ candidate.account_type }}</strong></div><div>Broker status<strong>{{ candidate.status }}</strong></div></div>
+          </article>
+        }
+        <p>Verify that the active account is your intended USD CFD demo account. Set its exact API account ID in the CAPITAL_DEMO_ACCOUNT_ID deployment secret, redeploy through the pipeline, then refresh account and positions. If the intended account is not active, review it in Capital.com first. No account is selected or switched here. Do not paste credentials into chat.</p>
       }
       <h3>Market discovery and broker quotes</h3>
       <p>Search terms are suggestions, not EPIC mappings or an approved trading allowlist. Select a returned market to inspect its actual rules. Fetch time is not quote time; closed or delayed quotes are not executable prices.</p>
@@ -96,6 +110,9 @@ export class CapitalAccountComponent implements OnInit {
   private service = inject(MarketAnalyzerService);
   private destroyRef = inject(DestroyRef);
   account = signal<CapitalAccount | null>(null);
+  discovery = signal<CapitalAccountDiscovery | null>(null);
+  discovering = signal(false);
+  discoveryError = signal('');
   positions = signal<CapitalPosition[]>([]);
   markets = signal<CapitalMarket[]>([]);
   details = signal<CapitalMarketDetails | null>(null);
@@ -113,10 +130,24 @@ export class CapitalAccountComponent implements OnInit {
   readonly suggestions = ['S&P 500', 'NASDAQ', 'Dow', 'Gold', 'Silver', 'EUR/USD', 'GBP/USD'];
 
   ngOnInit() { this.refresh(); }
-  canRead() { return !!this.account()?.connected && !this.loading() && !this.error(); }
+  canRead() { return !!this.account()?.connected && !this.loading() && !this.discovering() && !this.error(); }
+
+  discover() {
+    if (!this.account()?.enabled || this.loading() || this.positionsLoading() || this.searching() || this.detailsLoading() || this.discovering()) return;
+    this.discovering.set(true); this.discovery.set(null); this.discoveryError.set('');
+    this.service.discoverCapitalAccounts().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: result => {
+        if (result.broker !== 'capital' || result.environment !== 'practice' || result.read_only !== true || result.execution_enabled !== false) {
+          this.discoveryError.set('Unexpected account discovery context. No configuration was changed.');
+        } else this.discovery.set(result);
+        this.discovering.set(false);
+      },
+      error: err => { this.discoveryError.set(apiErrorMessage(err, 'Capital demo account discovery failed')); this.discovering.set(false); },
+    });
+  }
 
   refresh() {
-    if (this.loading() || this.positionsLoading() || this.searching() || this.detailsLoading()) return;
+    if (this.loading() || this.positionsLoading() || this.searching() || this.detailsLoading() || this.discovering()) return;
     this.loading.set(true);
     this.service.getCapitalAccount().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: account => {
