@@ -47,9 +47,12 @@ _HISTORY_CACHE = {} # { "SYMBOL_TIME": {"timestamp": 0, "df": df} }
 _HISTORY_TTL = 14400
 
 
-def _current_analysis_cache(cached):
-    return bool(cached) and all(item.get('level_policy_version') == EXEC_LEVEL_POLICY_VERSION
-                                for item in cached.get('instruments', []))
+def _current_analysis_cache(cached, strategy_settings=None):
+    rules = strategy_settings.model_dump(mode='json') if strategy_settings is not None else None
+    return bool(cached) and bool(cached.get('instruments')) and all(
+        item.get('level_policy_version') == EXEC_LEVEL_POLICY_VERSION
+        and (rules is None or item.get('strategy_settings') == rules)
+        for item in cached['instruments'])
 
 
 def _sane_entry(ideal_entry, current_price, max_dev_pct: float = 0.05):
@@ -692,7 +695,7 @@ def is_weekend_market_close() -> bool:
         return True
     return False
 
-async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = None):
+async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = None, refresh: bool = False):
     from .config_loader import load_config, get_instruments, get_analysis_params, get_alert_config, get_strategy_config, get_newsapi_key
     from .models import StrategySettings, Signal, StrategyMode
     from .data_fetcher import fetch_historical_data
@@ -706,21 +709,24 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
     if mode is None:
         mode = StrategyMode.LONG_TERM
 
+    config = load_config(user_id=user_id)
+    strategy_settings = StrategySettings(**get_strategy_config(config))
+
     # Scheduler skip if no active user
-    if user_id == "global_default":
+    if user_id == "global_default" and not refresh:
         # Check if we have a shared cache first to avoid re-calculating for every scheduler trigger
         if nexus_db.is_dynamo_enabled():
             cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=240)
-            if _current_analysis_cache(cached):
+            if _current_analysis_cache(cached, strategy_settings):
                 logger.info(f"System scheduler: Serving cached results for {user_id}")
                 return cached.get('instruments', []), cached.get('weekly_performance', {}), cached.get('correlation_data', {}), cached.get('psychological_guardrail', {})
         
         logger.info(f"System scheduler: Running fresh analysis for {user_id}...")
     
     # 1. Check Cache First
-    if nexus_db.is_dynamo_enabled():
+    if not refresh and nexus_db.is_dynamo_enabled():
         cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=240) # 4 min cache
-        if _current_analysis_cache(cached):
+        if _current_analysis_cache(cached, strategy_settings):
             logger.info(f"Serving cached results for {user_id} ({mode.value})")
             from .models import InstrumentAnalysis, PerformanceSummary, CorrelationData, PsychologicalGuardrail
             # Reconstruct models from dict
@@ -738,27 +744,12 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
 
     t_scan_start = time.time()
     logger.info(f"[SCAN_START] user={user_id} mode={mode.value} timestamp={datetime.now(timezone.utc).isoformat()}")
-    config = load_config(user_id=user_id)
     instruments = get_instruments(config)
     logger.info(f"Loaded {len(instruments)} instruments for user {user_id}")
     
     params = get_analysis_params(config)
     alert_config = get_alert_config(config)
     newsapi_key = get_newsapi_key(config)
-    
-    try:
-        strategy_settings = StrategySettings(**get_strategy_config(config))
-    except Exception as e:
-        logger.error(f"Failed to parse strategy settings: {e}. Using defaults.")
-        strategy_settings = StrategySettings(**{
-            "conviction_threshold": 70,
-            "adx_threshold": 25,
-            "atr_multiplier_tp": 3.0,
-            "atr_multiplier_sl": 1.5,
-            "portfolio_value": 10000.0,
-            "risk_per_trade_percent": 1.0,
-            "aggressiveness_mode": "balanced",
-        })
     
     # Performance Context: Intervals for scan
     from .models import StrategyMode
@@ -1053,7 +1044,10 @@ def _scrub_nans(obj):
 
 @app.get("/api/analyze")
 async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = Depends(get_current_user)):
-    from .models import AnalysisResponse, StrategyMode
+    from .models import AnalysisResponse, StrategyMode, StrategySettings
+    from .config_loader import load_config, get_strategy_config
+
+    strategy_settings = StrategySettings(**get_strategy_config(load_config(user_id=user_id)))
     
     # Cast mode if string
     if isinstance(mode, str):
@@ -1081,7 +1075,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
     # If we have something in cache less than 5 minutes old, serve it fast.
     if not refresh and nexus_db.is_dynamo_enabled():
         cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=300)
-        if _current_analysis_cache(cached):
+        if _current_analysis_cache(cached, strategy_settings):
             age_min = _cache_age_minutes(cached)
             logger.info(f"Fast-path: Serving cached {mode.value} for {user_id} (age={age_min}m)")
             resp = AnalysisResponse(**cached)
@@ -1091,13 +1085,13 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
     
     # 2. Perform Fresh Analysis
     try:
-        results, perf, corr, guardrail = await run_scheduled_analysis(user_id=user_id, mode=mode)
+        results, perf, corr, guardrail = await run_scheduled_analysis(user_id=user_id, mode=mode, refresh=refresh)
         
         # Ensure we have results before building response
         if not results and nexus_db.is_dynamo_enabled():
             # If fresh scan returned empty (e.g. TwelveData partial outage), try stale cache fallback
             stale = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=7200) # 2 hours
-            if _current_analysis_cache(stale):
+            if _current_analysis_cache(stale, strategy_settings):
                 age_min = _cache_age_minutes(stale)
                 logger.warning(f"Fresh scan empty, falling back to STALE cache for {user_id} (age={age_min}m)")
                 resp = AnalysisResponse(**stale)
@@ -1146,7 +1140,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
         # 3. Emergency Fallback: Serve ANY cache available for this user (up to 4 hours)
         if nexus_db.is_dynamo_enabled():
             emergency_stale = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=14400)
-            if _current_analysis_cache(emergency_stale):
+            if _current_analysis_cache(emergency_stale, strategy_settings):
                 age_min = _cache_age_minutes(emergency_stale)
                 logger.info(f"Returning EMERGENCY STALE data for {user_id} (age={age_min}m) due to error: {e}")
                 resp = AnalysisResponse(**emergency_stale)
@@ -1157,7 +1151,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
             
             # 4. Final Fallback: Serve the GLOBAL DEFAULT cache so the UI isn't blank for new users
             global_stale = nexus_db.get_latest_analysis_results("global_default", mode.value, max_age_seconds=14400)
-            if _current_analysis_cache(global_stale):
+            if _current_analysis_cache(global_stale, strategy_settings):
                 age_min = _cache_age_minutes(global_stale)
                 logger.info(f"Returning GLOBAL DEFAULT cache for {user_id} (age={age_min}m) (fallback)")
                 resp = AnalysisResponse(**global_stale)

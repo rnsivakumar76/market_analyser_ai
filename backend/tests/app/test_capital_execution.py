@@ -1,5 +1,5 @@
 import copy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -37,6 +37,8 @@ def demo(monkeypatch):
                                      'maxDealSize': {'unit': 'CONTRACTS', 'value': 1000},
                                      'minSizeIncrement': {'unit': 'CONTRACTS', 'value': 0.1},
                                      'minStopOrProfitDistance': {'unit': 'POINTS', 'value': 1}}}
+    state.markets = [{'epic': 'GOLD', 'bid': 2000, 'offer': 2000.5, 'marketStatus': 'TRADEABLE',
+                      'updateTimeUTC': now, 'delayTime': 0}]
     state.positions = []
 
     def request(method, url, **kwargs):
@@ -63,6 +65,9 @@ def demo(monkeypatch):
         elif path == '/confirms/ref-1':
             data = {'dealStatus': 'REJECTED' if state.rejected else 'ACCEPTED', 'dealId': 'deal-1',
                     'epic': 'GOLD', 'direction': 'BUY', 'level': 2000.4}
+        elif path == '/markets':
+            assert kwargs['params'] == {'epics': 'GOLD'}
+            data = {'markets': state.markets}
         elif path == '/markets/GOLD':
             data = state.detail
         elif path == '/workingorders':
@@ -110,6 +115,66 @@ def test_snapshot_builds_oanda_contract_shape(demo):
     assert snap['quotes']['asks'][0]['price'] == '2000.5'
     assert snap['daily_losses'] == [-5, 0]
     assert snap['last_transaction_id']
+
+
+def test_snapshot_uses_exact_epic_utc_quote_not_local_detail_timestamp(demo):
+    demo.detail['snapshot'].pop('updateTimeUTC')
+    demo.detail['snapshot']['updateTime'] = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat().removesuffix('+00:00')
+    demo.detail['snapshot']['bid'] = 1900
+    snap = exec_broker.snapshot('XAU')
+    assert snap['quotes']['time'] == demo.markets[0]['updateTimeUTC']
+    assert snap['quotes']['bids'][0]['price'] == '2000.0'
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in demo.calls)
+
+
+@pytest.mark.parametrize('change', [
+    {'updateTimeUTC': None, 'updateTime': datetime.now(timezone.utc).isoformat()},
+    {'updateTimeUTC': 'invalid'},
+    {'updateTimeUTC': (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()},
+    {'updateTimeUTC': (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()},
+    {'epic': 'SILVER'},
+    {'marketStatus': 'CLOSED'},
+    {'delayTime': 15},
+])
+def test_snapshot_rejects_unverified_execution_quote(demo, change):
+    demo.markets[0].update(change)
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in demo.calls)
+
+
+@pytest.mark.parametrize('age,accepted', [(0, True), (30, True), (30.001, False), (-0.001, False)])
+def test_quote_freshness_keeps_exact_safety_boundary(monkeypatch, age, accepted):
+    now = datetime(2026, 12, 26, 16, 0, tzinfo=timezone.utc)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(exec_broker, 'datetime', Clock)
+    quote = {'instrument': 'GOLD', 'time': (now - timedelta(seconds=age)).isoformat()}
+    if accepted:
+        exec_broker.require_fresh_quote(quote)
+    else:
+        with pytest.raises(ValueError, match='stale|future'):
+            exec_broker.require_fresh_quote(quote)
+
+
+def test_stale_quote_error_and_logs_explain_age_without_account_secrets(demo, caplog):
+    demo.markets[0]['updateTimeUTC'] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    with pytest.raises(ValueError, match='quote age .*maximum 30s'):
+        exec_broker.snapshot('XAU')
+    assert 'quote_utc=' in caplog.text and 'checked_utc=' in caplog.text and 'age_seconds=' in caplog.text
+    for secret in ('demo-account', 'test-capital-key', 'test-custom-password', 'test-cst', 'test-security'):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize('rows', [[], None])
+def test_snapshot_rejects_missing_execution_quote(demo, rows):
+    demo.markets = rows
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
 
 
 def test_snapshot_rejects_unmapped_symbols(demo):

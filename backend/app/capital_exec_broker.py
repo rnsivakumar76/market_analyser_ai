@@ -19,6 +19,7 @@ Capital DEMO account. Scope and limits of this phase:
 
 import hashlib
 import json
+import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -52,9 +53,19 @@ def _stamp(value):
 
 
 def require_fresh_quote(quote):
-    stamp = _stamp(quote['time'])
-    if not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= EXEC_MAX_QUOTE_AGE_SECONDS:
-        raise ValueError('Broker price is stale')
+    try:
+        stamp = _stamp(quote['time'])
+    except (KeyError, TypeError, ValueError):
+        raise ValueError('Broker quote UTC timestamp is unavailable or invalid') from None
+    now = datetime.now(timezone.utc)
+    age = (now - stamp).total_seconds()
+    if not 0 <= age <= EXEC_MAX_QUOTE_AGE_SECONDS:
+        logging.getLogger(__name__).warning(
+            'Capital demo quote freshness rejected: epic=%s quote_utc=%s checked_utc=%s age_seconds=%.3f max_age_seconds=%s',
+            quote.get('instrument'), stamp.isoformat(), now.isoformat(), age, EXEC_MAX_QUOTE_AGE_SECONDS)
+        if age < 0:
+            raise ValueError('Broker quote UTC timestamp is in the future; arming remains blocked')
+        raise ValueError(f'Broker price is stale (quote age {age:.1f}s; maximum {EXEC_MAX_QUOTE_AGE_SECONDS}s). Wait for a fresh broker quote.')
 
 
 def _state_token(status, positions):
@@ -161,9 +172,15 @@ def snapshot(symbol: str) -> dict:
     snap = details[epic].get('snapshot') or {}
     if snap.get('marketStatus') != 'TRADEABLE':
         raise ValueError(f'{epic} is not currently tradeable')
-    quote = {'instrument': epic, 'bids': [{'price': str(finite_positive(snap['bid']))}],
-             'asks': [{'price': str(finite_positive(snap['offer']))}],
-             'time': snap.get('updateTimeUTC') or snap.get('updateTime'), 'status': 'tradeable'}
+    markets = client.read('/markets', params={'epics': epic}).get('markets')
+    if not isinstance(markets, list) or len(markets) != 1 or markets[0].get('epic') != epic:
+        raise ValueError('Capital demo execution quote does not match the requested EPIC')
+    market = markets[0]
+    if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
+        raise ValueError(f'{epic} does not have a tradeable, non-delayed broker quote')
+    quote = {'instrument': epic, 'bids': [{'price': str(finite_positive(market.get('bid')))}],
+             'asks': [{'price': str(finite_positive(market.get('offer')))}],
+             'time': market.get('updateTimeUTC'), 'status': 'tradeable'}
     require_fresh_quote(quote)
     risks, trades = [], []
     for row in positions:

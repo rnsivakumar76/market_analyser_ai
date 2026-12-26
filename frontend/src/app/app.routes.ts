@@ -13,7 +13,6 @@ import { ManualPageComponent } from './pages/manual/manual.component';
 import { GeoPageComponent } from './pages/geo/geo.component';
 import { CorrelationPageComponent } from './pages/correlation/correlation.component';
 import { PyramidPageComponent } from './pages/pyramid/pyramid.component';
-import { StrategyPageComponent } from './pages/strategy/strategy.component';
 
 export const routes: Routes = [
   { path: '', component: DashboardPageComponent, pathMatch: 'full' },
@@ -25,7 +24,7 @@ export const routes: Routes = [
   { path: 'scanner', component: ScannerPageComponent, canMatch: [optionalFeatureGuard], data: { optionalFeature: 'scanner' } },
   { path: 'policies', component: PoliciesPageComponent, canMatch: [optionalFeatureGuard], data: { optionalFeature: 'policies' } },
   { path: 'settings', component: SettingsPageComponent },
-  { path: 'strategy', component: StrategyPageComponent },
+  { path: 'strategy', redirectTo: 'settings', pathMatch: 'full' },
   { path: 'manual', component: ManualPageComponent },
   { path: 'geo', component: GeoPageComponent },
   { path: 'correlation', component: CorrelationPageComponent },

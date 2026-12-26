@@ -11,11 +11,11 @@ import { MarketAnalyzerService, StrategySettings } from '../../services/market-a
     <div class="page-wrap">
       <div class="modal-content">
         <div class="modal-header">
-          <h2>Strategy Optimization</h2>
+          <h2>Strategy settings</h2>
         </div>
         
         <div class="modal-body">
-          <p class="section-desc">Tune your algorithmic conviction thresholds and risk parameters.</p>
+          <p class="section-desc">Tune your algorithmic conviction thresholds and risk parameters. These settings are shared by analysis and newly saved demo/live automation plans. Existing automation plans retain their saved rules and require separate review and authorization.</p>
           
           <div class="settings-group">
             <div class="risk-section portfolio">
