@@ -168,7 +168,7 @@ jobs:
         env:
           TF_VAR_auto_practice_enabled: 'false'
           TF_VAR_execution_environment: 'live'
-          TF_VAR_live_trading_enabled: 'false'
+          TF_VAR_live_trading_enabled: ${{ vars.LIVE_TRADING_ENABLED || 'false' }}
           TF_VAR_automation_owner_id: ${{ vars.AUTOMATION_OWNER_ID }}
           TF_VAR_practice_account_id: ''
           TF_VAR_practice_api_token: ''
