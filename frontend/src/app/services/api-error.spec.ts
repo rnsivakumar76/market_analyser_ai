@@ -6,6 +6,13 @@ describe('API error messages', () => {
     expect(apiErrorMessage({ status: 502 }, 'Cannot verify automation status')).not.toContain('must be configured');
   });
 
+  it('explains an HTTP 200 JSON parsing failure without showing raw HTML', () => {
+    const message = apiErrorMessage({ status: 200, error: { text: '<html>app shell</html>' } }, 'Cannot verify automation status');
+    expect(message).toContain('could not be read as API JSON');
+    expect(message).toContain('proxy');
+    expect(message).not.toContain('<html>');
+  });
+
   it('shows actionable owner-access errors', () => {
     expect(apiErrorMessage({ status: 403, error: { detail: 'Practice execution is restricted to the configured account owner' } }, 'Cannot verify automation status')).toContain('configured account owner');
   });

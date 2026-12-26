@@ -76,6 +76,13 @@ resource "aws_cloudfront_origin_access_identity" "origin" {
   comment = "Origin access identity for CloudFront distribution"
 }
 
+resource "aws_cloudfront_function" "spa_routes" {
+  name    = "${var.app_name}-spa-routes${local.env_suffix}"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = file("${path.module}/spa-router.js")
+}
+
 resource "aws_cloudfront_distribution" "frontend_fixed" {
 
   enabled             = true
@@ -131,6 +138,11 @@ resource "aws_cloudfront_distribution" "frontend_fixed" {
     target_origin_id       = "s3-origin"
     viewer_protocol_policy = "redirect-to-https"
 
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.spa_routes.arn
+    }
+
     allowed_methods = ["GET", "HEAD"]
     cached_methods  = ["GET", "HEAD"]
 
@@ -146,15 +158,13 @@ resource "aws_cloudfront_distribution" "frontend_fixed" {
   # S3 REST endpoint (via OAI) returns 403 for missing keys — rewrite both
   # 403 and 404 to index.html so deep links and refreshes work.
   custom_error_response {
-    error_code         = 403
-    response_code      = 200
-    response_page_path = "/index.html"
+    error_code            = 403
+    error_caching_min_ttl = 0
   }
 
   custom_error_response {
-    error_code         = 404
-    response_code      = 200
-    response_page_path = "/index.html"
+    error_code            = 404
+    error_caching_min_ttl = 0
   }
 
   restrictions {
