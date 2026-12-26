@@ -29,6 +29,7 @@ from domain.signals.conflict_detector import (
     detect_mtf_disagreement,
     detect_signal_conflict,
 )
+from domain.signals.verdict import resolve_final_decision
 from domain.constants import (
     SIGNAL_WEIGHT_TREND,
     SIGNAL_WEIGHT_PULLBACK,
@@ -654,3 +655,28 @@ class TestConflictDetector:
             strong_adx_threshold=35.0
         )
         assert result2.conflict_type == "adx_direction_mismatch"
+
+
+class TestFinalDecision:
+    def test_final_decision_owns_plan_readiness_and_blockers(self):
+        decision = resolve_final_decision(
+            'bullish', True, 80,
+            plan_present=True, plan_direction='long', plan_entry_ready=False,
+            plan_actionable=True, verdict_available=True, execution_state='ready',
+            existing_blockers=('Trigger not confirmed',),
+        )
+        assert decision.verdict.verdict == 'WAIT'
+        assert decision.executable is False
+        assert decision.plan_actionable is False
+        assert 'canonical entry zone' in ' '.join(decision.entry_blockers)
+        assert 'Trigger not confirmed' in decision.entry_blockers
+
+    def test_final_decision_rejects_direction_mismatch(self):
+        decision = resolve_final_decision(
+            'bearish', True, -80,
+            plan_present=True, plan_direction='long', plan_entry_ready=True,
+            plan_actionable=True,
+        )
+        assert decision.verdict.verdict == 'WAIT'
+        assert decision.executable is False
+        assert 'direction disagrees' in ' '.join(decision.entry_blockers)

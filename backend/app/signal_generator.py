@@ -9,7 +9,9 @@ from domain.signals.scoring_engine import compute_composite_score, classify_reco
 from domain.signals.filter_engine import apply_all_hard_filters
 from domain.signals.conflict_detector import detect_signal_conflict as _domain_detect_conflict
 from domain.signals.breakout_guard import evaluate_breakout as _domain_evaluate_breakout
-from domain.signals.verdict import compute_verdict as _domain_compute_verdict, directions_conflict, evidence_impact, reference_direction
+from domain.signals.verdict import (compute_verdict as _domain_compute_verdict,
+    directions_conflict, evidence_impact, reference_direction,
+    resolve_final_decision as _domain_resolve_final_decision)
 from domain.constants import ANALYSIS_TIMEFRAMES
 from domain.constants import (
     SIGNAL_CONVICTION_THRESHOLD,
@@ -556,34 +558,40 @@ def _detect_signal_conflict(
 
 
 def finalize_trade_decision(signal: TradeSignal, plan: Optional[TradePlan]) -> TradeSignal:
-    errors = ['Canonical TradePlan is unavailable'] if plan is None else list(plan.validation_errors)
-    if signal.trade_verdict is None:
-        errors.append('Final backend verdict is unavailable')
-    if plan and plan.direction != 'neutral' and not plan.entry_ready:
-        errors.append('Waiting for price to reach the canonical entry zone; the existing execution deviation limit still applies')
-    if signal.trade_worthy and (signal.execution_state != 'ready' or (plan is not None and plan.entry_ready and not plan.is_actionable)):
-        errors.append('The canonical plan is not actionable under the final execution state')
-    if plan and plan.direction != {'bullish': 'long', 'bearish': 'short', 'neutral': 'neutral'}[signal.recommendation.value]:
-        errors.append('Canonical plan direction disagrees with the final signal')
-    if errors:
-        signal.entry_blockers = list(dict.fromkeys([*signal.entry_blockers, *errors]))
-        signal.trade_worthy = False
-        result = _domain_compute_verdict(signal.recommendation.value, False, signal.score,
-            conflict_type=signal.signal_conflict.conflict_type if signal.signal_conflict else 'none',
-            conflict_guidance=signal.signal_conflict.guidance if signal.signal_conflict else '',
-            entry_blockers=tuple(signal.entry_blockers))
-        signal.trade_verdict = TradeVerdict(**vars(result))
+    """Adapt the pure domain decision to the response models.
+
+    Direction, readiness, blockers and plan actionability are decided in
+    domain.signals.verdict; this function only maps that result onto TradeSignal.
+    """
+    decision = _domain_resolve_final_decision(
+        signal.recommendation.value,
+        signal.trade_worthy,
+        signal.score,
+        plan_present=plan is not None,
+        plan_direction=plan.direction if plan else 'neutral',
+        plan_entry_ready=plan.entry_ready if plan else False,
+        plan_actionable=plan.is_actionable if plan else False,
+        plan_errors=tuple(plan.validation_errors) if plan else (),
+        verdict_available=signal.trade_verdict is not None,
+        execution_state=signal.execution_state,
+        existing_blockers=tuple(signal.entry_blockers),
+        conflict_type=signal.signal_conflict.conflict_type if signal.signal_conflict else 'none',
+        conflict_guidance=signal.signal_conflict.guidance if signal.signal_conflict else '',
+    )
+    signal.entry_blockers = list(decision.entry_blockers)
+    signal.trade_worthy = decision.executable
+    signal.trade_verdict = TradeVerdict(**vars(decision.verdict))
+    if plan:
+        plan.is_actionable = decision.plan_actionable
     if not signal.trade_worthy:
         signal.execution_state = 'conditional' if signal.recommendation != Signal.NEUTRAL else 'stand_aside'
         signal.suggested_size_text = '0.0x (no entry; await confirmation)'
-        if plan:
-            plan.is_actionable = False
     signal.action_plan = signal.trade_verdict.headline
     signal.action_plan_details = signal.trade_verdict.detail
     signal.executive_summary = f'{signal.action_plan}. {signal.action_plan_details}'
     signal.pyramiding_plan = 'Additions require a separately authorized campaign policy; no additions are authorized by this analysis.'
     signal.scaling_plan = 'No executable target ladder.'
-    if plan and plan.direction != 'neutral' and not errors:
+    if plan and plan.direction != 'neutral':
         prefix = 'Confirmed plan' if plan.is_actionable else 'Reference only — no entry authorized'
         signal.action_plan_details += f' {prefix}: {plan.entry_basis}. {plan.stop_basis}'
         signal.scaling_plan = f'Canonical targets: TP1 ${plan.take_profit_1:.2f}; TP2 ${plan.take_profit_2:.2f}; TP3 ${plan.take_profit_3:.2f}. Exits depend on the separately authorized policy.'

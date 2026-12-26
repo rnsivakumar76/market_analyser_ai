@@ -42,6 +42,21 @@ class VerdictResult:
     color: str          # green | red | amber | slate
 
 
+@dataclass(frozen=True)
+class FinalDecisionResult:
+    """Canonical decision after the canonical plan is checked.
+
+    `verdict` is the only user-facing decision. `entry_blockers` contains the
+    reasons the selected bias is not executable; they are cautions, never a
+    second direction. `plan_actionable` tells adapters whether the supplied
+    canonical plan may be rendered as an active instruction.
+    """
+    verdict: VerdictResult
+    entry_blockers: tuple[str, ...]
+    executable: bool
+    plan_actionable: bool
+
+
 def compute_verdict(
     recommendation: str,
     trade_worthy: bool,
@@ -148,6 +163,62 @@ def compute_verdict(
         detail="No directional or trigger alignment. Keep capital protected until structure confirms.",
         color="slate",
     )
+
+
+def resolve_final_decision(
+    recommendation: str,
+    trade_worthy: bool,
+    score: int,
+    *,
+    plan_present: bool,
+    plan_direction: str = NEUTRAL,
+    plan_entry_ready: bool = False,
+    plan_actionable: bool = False,
+    plan_errors: tuple[str, ...] = (),
+    verdict_available: bool = True,
+    execution_state: str = 'ready',
+    existing_blockers: tuple[str, ...] = (),
+    conflict_type: str = 'none',
+    conflict_guidance: str = '',
+) -> FinalDecisionResult:
+    """Apply the final canonical-plan rules to the selected direction.
+
+    This is the domain-owned last step: scoring can choose a bias, but the
+    canonical plan, verdict contract, readiness state and execution entry zone
+    determine whether that bias is executable. Counterevidence is represented
+    only as blockers/cautions.
+    """
+    expected_direction = {BULLISH: 'long', BEARISH: 'short', NEUTRAL: 'neutral'}[recommendation]
+    errors = list(plan_errors)
+    if not plan_present:
+        errors.insert(0, 'Canonical TradePlan is unavailable')
+    elif plan_direction != expected_direction:
+        errors.append('Canonical plan direction disagrees with the final signal')
+    if not verdict_available:
+        errors.append('Final backend verdict is unavailable')
+    if plan_present and plan_direction != NEUTRAL and not plan_entry_ready:
+        errors.append('Waiting for price to reach the canonical entry zone; the existing execution deviation limit still applies')
+    if trade_worthy and (execution_state != 'ready' or (plan_present and plan_entry_ready and not plan_actionable)):
+        errors.append('The canonical plan is not actionable under the final execution state')
+
+    blockers = tuple(dict.fromkeys((*existing_blockers, *errors)))
+    if errors:
+        verdict = compute_verdict(
+            recommendation, False, score,
+            conflict_type=conflict_type,
+            conflict_guidance=conflict_guidance,
+            entry_blockers=blockers,
+        )
+        return FinalDecisionResult(verdict, blockers, False, False)
+
+    verdict = compute_verdict(
+        recommendation, trade_worthy, score,
+        conflict_type=conflict_type,
+        conflict_guidance=conflict_guidance,
+        entry_blockers=existing_blockers,
+    )
+    executable = trade_worthy and verdict.verdict in (TRADE_LONG, TRADE_SHORT)
+    return FinalDecisionResult(verdict, existing_blockers, executable, executable and plan_actionable)
 
 
 def evidence_impact(direction: str, bias: str) -> str:
