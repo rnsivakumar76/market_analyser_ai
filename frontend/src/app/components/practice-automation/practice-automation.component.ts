@@ -1,7 +1,7 @@
 import { Component, EventEmitter, inject, Input, OnDestroy, OnInit, Output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { forkJoin, interval, of, Subscription, switchMap } from 'rxjs';
+import { finalize, forkJoin, interval, of, Subscription, switchMap, timeout, TimeoutError } from 'rxjs';
 import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { apiErrorMessage } from '../../services/api-error';
@@ -242,7 +242,8 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
     this.loading.set(true);
     this.service.getPracticeAccount(environment, ...this.brokerArgs).pipe(switchMap(account => account.owner_authorized === false
       ? of({ account, plans: { plans: [] as AutomationPlan[] }, activity: { decisions: [] as ExecutionDecision[] } })
-      : forkJoin({ account: of(account), plans: this.service.getAutomationPlans(environment, ...this.brokerArgs), activity: this.service.getAutomationActivity(environment, ...this.brokerArgs) }))).subscribe({
+      : forkJoin({ account: of(account), plans: this.service.getAutomationPlans(environment, ...this.brokerArgs), activity: this.service.getAutomationActivity(environment, ...this.brokerArgs) })),
+      timeout(25000), finalize(() => this.loading.set(false))).subscribe({
       next: data => {
         if (environment !== this.environment) return;
         if (this.account()?.account_id !== data.account.account_id || this.account()?.environment !== data.account.environment) {
@@ -259,10 +260,14 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
           this.draft.expires_hours = data.account.limits.expiry_hours_default;
           this.defaultsApplied = true;
         }
-        this.refreshedAt.set(new Date()); this.error.set(''); this.loading.set(false);
+        this.refreshedAt.set(new Date()); this.error.set('');
         if (data.account.management_enabled) this.loadActions();
       },
-      error: err => { if (environment !== this.environment) return; this.error.set(apiErrorMessage(err, 'Cannot verify automation status')); this.account.set(null); this.loading.set(false); },
+      error: err => {
+        if (environment !== this.environment) return;
+        this.error.set(err instanceof TimeoutError ? 'Automation status refresh timed out. Account verification is stale; use Refresh status to retry. Arming remains disabled until verification succeeds.' : apiErrorMessage(err, 'Cannot verify automation status'));
+        this.account.set(null);
+      },
     });
   }
 

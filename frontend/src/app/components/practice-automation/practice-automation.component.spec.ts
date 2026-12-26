@@ -183,6 +183,44 @@ describe('Live account automation controls', () => {
     expect(fixture.componentInstance.account()).toBeNull();
   });
 
+  for (const stalled of ['account', 'plans', 'activity'] as const) {
+    it(`releases a stalled ${stalled} refresh without allowing unverified arming and can recover`, () => {
+      jasmine.clock().install();
+      const fixture = TestBed.createComponent(PracticeAutomationComponent);
+      try {
+        fixture.detectChanges();
+        const component = fixture.componentInstance;
+        const pending = new Subject<any>();
+        const request = stalled === 'account' ? service.getPracticeAccount : stalled === 'plans' ? service.getAutomationPlans : service.getAutomationActivity;
+        request.and.returnValue(pending);
+        component.load();
+        expect(component.loading()).toBeTrue();
+        component.change(plan, 'arm');
+        expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+        jasmine.clock().tick(25001);
+        expect(component.loading()).toBeFalse();
+        expect(component.account()).toBeNull();
+        expect(component.error()).toContain('timed out');
+        expect(component.canArm(plan)).toBeFalse();
+        expect(pending.observed).toBeFalse();
+        service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
+          execution_enabled: true, storage_ready: true, account_id: plan.account_id, currency: plan.currency }));
+        service.getAutomationPlans.and.returnValue(of({ plans: [plan] }));
+        service.getAutomationActivity.and.returnValue(of({ decisions: [] }));
+        component.load();
+        component.confirmed.add(plan.plan_id);
+        component.accountConfirmations[plan.plan_id] = plan.account_id;
+        expect(component.loading()).toBeFalse();
+        expect(component.error()).toBe('');
+        expect(component.canArm(plan)).toBeTrue();
+        expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+      } finally {
+        fixture.destroy();
+        jasmine.clock().uninstall();
+      }
+    });
+  }
+
   it('shows the signed-in subject without requesting protected plans when owner access is denied', () => {
     service.getPracticeAccount.and.returnValue(of({ connected: false, environment: 'live', execution_enabled: false,
       owner_authorized: false, authenticated_user_id: 'signed-in-subject', error: 'Owner setup required' }));
