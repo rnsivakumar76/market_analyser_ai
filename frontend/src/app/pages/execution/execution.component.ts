@@ -18,8 +18,8 @@ import { CapitalAccountComponent } from '../../components/capital-account/capita
   imports: [CommonModule, FormsModule, PracticeAutomationComponent, CapitalAccountComponent],
   template: `
   <div class="exec-page">
-    <div class="ex-controls"><label>Broker workspace<select [(ngModel)]="broker"><option value="oanda">OANDA · account-bound automation</option><option value="capital">Capital.com · demo read-only</option></select></label></div>
-    @if (broker === 'capital') { <app-capital-account></app-capital-account> }
+    <div class="ex-controls"><label>Broker workspace<select [(ngModel)]="broker"><option value="oanda">OANDA · account-bound automation</option><option value="capital">Capital.com · demo</option></select></label></div>
+    @if (broker === 'capital') { <app-capital-account></app-capital-account><app-practice-automation broker="capital"></app-practice-automation> }
     <div [hidden]="broker !== 'oanda'">
     <app-practice-automation (environmentChange)="selectEnvironment($event)"></app-practice-automation>
     <details class="evaluation-tools">

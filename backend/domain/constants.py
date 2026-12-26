@@ -20,6 +20,17 @@ CAPITAL_SESSION_IDLE_SECONDS: int = 540
 CAPITAL_LOGIN_RETRY_SECONDS: int = 15
 CAPITAL_MARKET_RESULTS_MAX: int = 50
 
+# Capital demo execution: explicit internal-symbol → demo EPIC allowlist.
+# Market-search suggestions are NOT an execution mapping; a symbol can only be
+# traded on the demo account when it is reviewed and listed here. The owner must
+# verify each EPIC on the demo account (instrument currency must be USD).
+CAPITAL_DEMO_EPIC_MAP: dict = {
+    'XAU': 'GOLD',
+    'XAG': 'SILVER',
+    'WTI': 'OIL_CRUDE',
+    'BTC': 'BTCUSD',
+}
+
 # ── Technical Indicators ────────────────────────────────────────────────────
 INDICATOR_RSI_PERIOD: int = 14
 INDICATOR_RSI_OVERSOLD: float = 30.0
@@ -240,7 +251,21 @@ EXEC_DEFAULT_AUTOMATION_HOURS: int = 24
 EXEC_MAX_UNITS_PRECISION: int = 8
 EXEC_LIVE_ALLOCATION_MAX: float = 1000.0
 EXEC_LIVE_CURRENCY: str = 'SGD'
-EXEC_LEVEL_POLICY_VERSION: str = 'saved-atr-v2'
+EXEC_LEVEL_POLICY_VERSION: str = 'consolidated-decision-v3'
+
+SIGNAL_DXY_BENCHMARK_PERIOD = 20
+SIGNAL_DXY_BENCHMARK_BAND = 0.005
+SIGNAL_CRYPTO_SYMBOL_TOKENS = ('BTC', 'ETH', 'CRYPTO', 'BITCOIN')
+SIGNAL_COMMODITY_SYMBOL_TOKENS = ('WTI', 'XAU', 'XAG', 'GOLD', 'SILVER', 'OIL')
+ANALYSIS_TIMEFRAMES = {
+    'long_term': {'macro': ('1month', 1000), 'pullback': ('1week', 250), 'execution': ('1day', 500)},
+    'short_term': {'macro': ('1day', 500), 'pullback': ('4h', 120), 'execution': ('1h', 60)},
+    'intraday': {'macro': ('4h', 30), 'pullback': ('1h', 14), 'execution': ('15min', 10)},
+}
+EXIT_DRAWDOWN_ATR_MULTIPLIER = 2.0
+ORB_OPENING_BARS = 2
+ORB_BAR_MINUTES = 15
+
 
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

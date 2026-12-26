@@ -17,6 +17,15 @@ from unittest.mock import MagicMock, patch
 from app.models import Signal, StrategyMode, StrategySettings
 
 
+@pytest.fixture(autouse=True)
+def isolated_profile_storage(monkeypatch):
+    from app import profile_store
+    monkeypatch.setattr(profile_store, '_dynamo_get', lambda *args: None)
+    monkeypatch.setattr(profile_store, '_dynamo_put', lambda *args: None)
+    monkeypatch.setattr(profile_store, '_fallback_load_all', lambda: {})
+    monkeypatch.setattr(profile_store, '_fallback_save_all', lambda data: None)
+
+
 def _default_settings() -> StrategySettings:
     return StrategySettings(
         conviction_threshold=70,
@@ -70,7 +79,7 @@ class TestAnalyzeInstrumentLazy:
 
     @pytest.fixture
     def mock_fetcher(self):
-        with patch("app.data_fetcher.get_td_fetcher") as mock_get:
+        with patch("app.data_fetcher.get_market_data_fetcher") as mock_get:
             td = MagicMock()
             td.api_key = "FAKE"
             td._normalize_interval.side_effect = lambda x: {
@@ -315,7 +324,7 @@ class TestScanPerformance:
         End-to-end analysis of a single instrument with mock data
         must complete within 5 seconds (excludes real API calls).
         """
-        with patch("app.data_fetcher.get_td_fetcher") as mock_get:
+        with patch("app.data_fetcher.get_market_data_fetcher") as mock_get:
             td = MagicMock()
             td.api_key = "FAKE"
             td._normalize_interval.side_effect = lambda x: x
@@ -386,7 +395,7 @@ class TestOutputCompleteness:
 
     @pytest.fixture
     def xau_analysis(self):
-        with patch("app.data_fetcher.get_td_fetcher") as mock_get:
+        with patch("app.data_fetcher.get_market_data_fetcher") as mock_get:
             td = MagicMock()
             td.api_key = "FAKE"
             td._normalize_interval.side_effect = lambda x: x
@@ -431,3 +440,57 @@ class TestOutputCompleteness:
             pytest.skip("Analysis returned None")
         score = xau_analysis.trade_signal.score
         assert -100 <= score <= 100, f"Score {score} out of bounds [-100, 100]"
+
+
+def test_benchmark_cache_isolated_by_mode_and_execution_timeframe(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app import main, config_loader, data_fetcher, analyzers
+    monkeypatch.setattr(main.nexus_db, 'is_dynamo_enabled', lambda: False)
+    monkeypatch.setattr(main, '_BENCHMARK_CACHE', {'timestamp': 0, 'data': None})
+    monkeypatch.setattr(main, '_fetch_via_yfinance', lambda *args: _dxy_df())
+    monkeypatch.setattr(config_loader, 'load_config', lambda **kwargs: {})
+    for name, value in [('get_instruments', []), ('get_analysis_params', {}), ('get_alert_config', {}),
+                        ('get_newsapi_key', ''), ('get_strategy_config', _default_settings().model_dump())]:
+        monkeypatch.setattr(config_loader, name, lambda config, value=value: value)
+    fetcher = MagicMock()
+    fetcher.fetch_batch_data.side_effect = lambda symbols, **kwargs: {symbol: _ohlcv() for symbol in symbols}
+    monkeypatch.setattr(data_fetcher, 'get_market_data_fetcher', lambda: fetcher)
+    monkeypatch.setattr(analyzers, 'calculate_weekly_performance', lambda *args: SimpleNamespace())
+    monkeypatch.setattr(analyzers, 'calculate_correlations', lambda *args: {'labels': [], 'matrix': []})
+    monkeypatch.setattr(analyzers, 'apply_position_sizing', lambda results, *args: results)
+    monkeypatch.setattr(analyzers, 'analyze_psychological_state', lambda *args, **kwargs: SimpleNamespace(status='NORMAL'))
+    intervals = []
+    for mode in [StrategyMode.LONG_TERM, StrategyMode.SHORT_TERM, StrategyMode.INTRADAY, StrategyMode.INTRADAY]:
+        asyncio.run(main.run_scheduled_analysis(user_id='cache-test', mode=mode))
+        intervals = [call.kwargs['interval'] for call in fetcher.fetch_batch_data.call_args_list
+                     if call.args[0] == ['SPX', 'BTC']]
+    assert intervals == ['1month', '1day', '1day', '1h', '4h', '15min']
+    assert main._BENCHMARK_CACHE['mode'] == 'intraday'
+
+
+def test_old_analysis_policy_is_not_served_as_a_current_cached_decision():
+    from app.main import _current_analysis_cache
+    from domain.constants import EXEC_LEVEL_POLICY_VERSION
+    assert not _current_analysis_cache(None)
+    assert not _current_analysis_cache({'instruments': [{'level_policy_version': 'superseded'}]})
+    assert not _current_analysis_cache({'instruments': [{}]})
+    assert _current_analysis_cache({'instruments': [{'level_policy_version': EXEC_LEVEL_POLICY_VERSION}]})
+
+
+def test_single_crypto_refresh_uses_crypto_benchmark_and_selected_horizon(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from app import main, config_loader, data_fetcher, analyzers
+    monkeypatch.setattr(config_loader, 'load_config', lambda **kwargs: {})
+    for name, value in [('get_instruments', []), ('get_analysis_params', {}), ('get_strategy_config', _default_settings().model_dump())]:
+        monkeypatch.setattr(config_loader, name, lambda config, value=value: value)
+    fetch = MagicMock(return_value=_ohlcv())
+    monkeypatch.setattr(data_fetcher, 'fetch_historical_data', fetch)
+    monkeypatch.setattr(main, '_fetch_via_yfinance', lambda *args: _dxy_df())
+    monkeypatch.setattr(analyzers, 'analyze_monthly_trend', lambda *args: SimpleNamespace(direction=Signal.BULLISH))
+    analyze = MagicMock(return_value=('analysis', None))
+    monkeypatch.setattr(main, 'analyze_instrument_lazy', analyze)
+    assert asyncio.run(main.analyze_single('ETH', mode='intraday', user_id='test')) == 'analysis'
+    fetch.assert_called_once_with('BTC', days=30, interval='4h')
+    assert analyze.call_args.args[3] == Signal.BULLISH

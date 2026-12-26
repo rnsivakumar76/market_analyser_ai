@@ -13,7 +13,7 @@ from .models import (AutomationPlanRequest, AutomationArmRequest, AutomationDele
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
                      PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse)
 from .practice_access import get_practice_owner, get_trading_user, trading_environment
-from . import automation_store as storage, practice_broker as broker, practice_execution as execution, execution_config, position_tracking
+from . import automation_store as storage, broker_dispatch as broker, practice_execution as execution, execution_config, position_tracking
 
 
 router = APIRouter(prefix='/api/automation', tags=['Account-bound trading automation'], dependencies=[Depends(trading_environment)])
@@ -57,8 +57,10 @@ def account(user_id: str = Depends(get_trading_user)):
         return {**status, 'connected': True, 'execution_enabled': execution.enabled() and eligible,
                 'allocation_eligible': eligible, 'authenticated_user_id': user_id, 'error': allocation_error,
                 'management_enabled': execution_config.management_enabled(), 'campaign_enabled': execution_config.campaign_enabled(),
-                'storage_ready': bool(os.environ.get('DYNAMODB_TABLE')),
-                'connection_type': 'Server-configured OANDA account; credentials never returned to the browser'}
+                'storage_ready': bool(os.environ.get('DYNAMODB_TABLE')), 'broker': execution_config.broker(),
+                'connection_type': ('Server-configured Capital demo account; credentials never returned to the browser'
+                                    if execution_config.broker() == 'capital'
+                                    else 'Server-configured OANDA account; credentials never returned to the browser')}
     except Exception as exc:
         return {'connected': False, 'environment': execution_config.environment(), 'execution_enabled': False, 'error': str(exc)}
 
@@ -79,6 +81,10 @@ def create_plan(body: AutomationPlanRequest, user_id: str = Depends(get_practice
         if body.symbol.upper() not in allowed:
             raise ValueError('Add this instrument to your Settings watchlist first')
         status = broker.account_status()
+        if body.broker != execution_config.broker():
+            raise ValueError('The draft broker does not match the selected broker account')
+        if execution_config.broker() == 'capital' and body.management.enabled:
+            raise ValueError('Position management and campaigns are not implemented for the Capital demo account')
         if body.environment != execution_config.environment():
             raise ValueError('The draft environment does not match the configured broker environment')
         if body.environment == 'live' and body.allocation_currency != status['currency']:
@@ -91,6 +97,7 @@ def create_plan(body: AutomationPlanRequest, user_id: str = Depends(get_practice
             raise ValueError('Plan risk exceeds the lower risk limit in Strategy settings')
         request = body.model_dump(mode='json')
         request['symbol'] = request['symbol'].upper()
+        request['broker'] = execution_config.broker()
         plan = {**request, 'management_policy_version': MANAGEMENT_POLICY_VERSION if body.management.enabled else None,
                 'management_authorized': False, 'campaign_stage': 0, 'level_policy_version': EXEC_LEVEL_POLICY_VERSION,
                 'plan_id': uuid.uuid4().hex, 'account_id': status['account_id'],
@@ -197,6 +204,8 @@ def reconcile(request_id: str, user_id: str = Depends(get_practice_owner)):
         if decision.get('trade_id'):
             return position_tracking.refresh_trade(user_id, decision, reconcile=True)
         else:
+            if execution_config.broker() != 'oanda':
+                raise ValueError('Capital demo orders carry no client reference; inspect the Capital demo account and resolve this attempt manually')
             order = broker.request('GET', f"/orders/@nexus-{request_id}")['order']
             if order['state'] == 'FILLED':
                 tx = broker.request('GET', f"/transactions/{order['fillingTransactionID']}")['transaction']
@@ -261,24 +270,29 @@ def verify_plan_before_submission(user_id, plan):
         raise ValueError('Strategy rules changed before submission')
 
 
+ACCOUNT_SCOPES = (('oanda', 'practice'), ('oanda', 'live'), ('capital', 'practice'))
+
+
 async def run_cycle():
     results = {}
-    for selected in ('practice', 'live'):
-        with execution_config.use_environment(selected):
+    for selected_broker, selected in ACCOUNT_SCOPES:
+        key = 'capital' if selected_broker == 'capital' else selected
+        with execution_config.use_broker(selected_broker), execution_config.use_environment(selected):
             try:
                 blocked = manage_environment()
                 if blocked:
-                    results[selected] = blocked
+                    results[key] = blocked
             except Exception:
-                results[selected] = {'status': 'BLOCKED', 'reason': 'Account management failed; verify configuration and Activity.'}
-    for selected in ('practice', 'live'):
-        if selected in results:
+                results[key] = {'status': 'BLOCKED', 'reason': 'Account management failed; verify configuration and Activity.'}
+    for selected_broker, selected in ACCOUNT_SCOPES:
+        key = 'capital' if selected_broker == 'capital' else selected
+        if key in results:
             continue
-        with execution_config.use_environment(selected):
+        with execution_config.use_broker(selected_broker), execution_config.use_environment(selected):
             try:
-                results[selected] = await run_environment_cycle()
+                results[key] = await run_environment_cycle()
             except Exception:
-                results[selected] = {'status': 'BLOCKED', 'reason': 'Account cycle failed; verify this account configuration and Activity.'}
+                results[key] = {'status': 'BLOCKED', 'reason': 'Account cycle failed; verify this account configuration and Activity.'}
     status = 'BLOCKED' if any(result['status'] == 'BLOCKED' for result in results.values()) else 'CHECKED'
     return {'status': status, 'environments': results}
 
@@ -313,7 +327,7 @@ async def run_environment_cycle():
     results = {}
     for plan in candidates:
         try:
-            if plan.get('environment') == 'live' and plan.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
+            if plan.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
                 plan.update(state='PAUSED', live_authorized=False, run_status='RULES_CHANGED',
                             reason='Trade-level rules were corrected. Review ATR settings and create a new plan; existing positions are unchanged.')
                 save(owner, plan)

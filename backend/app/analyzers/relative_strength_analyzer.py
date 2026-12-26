@@ -1,6 +1,7 @@
 import pandas as pd
 import numpy as np
 from app.models import RelativeStrengthAnalysis
+from domain.signals.scoring_engine import relative_strength_returns
 
 def analyze_relative_strength(
     symbol_data: pd.DataFrame,
@@ -14,8 +15,11 @@ def analyze_relative_strength(
     This identifies if the asset has 'Alpha' (outperformance).
     """
     try:
-        if symbol_data.empty or benchmark_data.empty:
-            raise ValueError("Empty data provided for RS analysis")
+        if symbol.upper() == benchmark_symbol.upper():
+            return RelativeStrengthAnalysis(is_outperforming=None, symbol_return=0.0, benchmark_return=0.0,
+                alpha=0.0, label='Not applicable', description='Self-benchmark comparison is not an independent relative-strength signal.')
+        if symbol_data is None or benchmark_data is None or symbol_data.empty or benchmark_data.empty:
+            raise ValueError("Execution-matched benchmark data is unavailable")
 
         # Ensure we are looking at the same date range and frequency
         # We use 'Close' prices for return calculation
@@ -36,11 +40,11 @@ def analyze_relative_strength(
 
         if len(combined) < lookback_periods:
             return RelativeStrengthAnalysis(
-                is_outperforming=False,
+                is_outperforming=None,
                 symbol_return=0.0,
                 benchmark_return=0.0,
                 alpha=0.0,
-                label="Neutral",
+                label="Unavailable",
                 description="Insufficient data for Relative Strength (Alpha) calculation."
             )
 
@@ -51,14 +55,11 @@ def analyze_relative_strength(
 
         symbol_start = float(combined['symbol'].iloc[start_idx])
         symbol_end = float(combined['symbol'].iloc[current_idx])
-        symbol_return = float(((symbol_end / symbol_start) - 1) * 100)
 
         bench_start = float(combined['bench'].iloc[start_idx])
         bench_end = float(combined['bench'].iloc[current_idx])
-        bench_return = float(((bench_end / bench_start) - 1) * 100)
-
-        alpha = float(symbol_return - bench_return)
-        is_outperforming = bool(alpha > 0)
+        symbol_return, bench_return, alpha, is_outperforming = relative_strength_returns(
+            symbol_start, symbol_end, bench_start, bench_end)
 
         if alpha > 5.0:
             label = "Leader"
@@ -84,10 +85,10 @@ def analyze_relative_strength(
 
     except Exception as e:
         return RelativeStrengthAnalysis(
-            is_outperforming=False,
+            is_outperforming=None,
             symbol_return=0.0,
             benchmark_return=0.0,
             alpha=0.0,
-            label="Neutral",
+            label="Unavailable",
             description=f"Relative Strength calculation error: {str(e)}"
         )

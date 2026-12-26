@@ -1,14 +1,13 @@
 import { Component, Input, Output, EventEmitter, inject, OnChanges, SimpleChanges, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { InstrumentAnalysis, MarketAnalyzerService, ChartData, NewsItem, IntradaySignal } from '../../services/market-analyzer.service';
-import { MultiTimeframeOverlayComponent } from '../multi-timeframe-overlay/multi-timeframe-overlay.component';
 import { TradeJournalComponent } from '../trade-journal/trade-journal.component';
 import { OptionalFeaturesService } from '../../services/optional-features.service';
 
 @Component({
   selector: 'app-instrument-card',
   standalone: true,
-  imports: [CommonModule, MultiTimeframeOverlayComponent, TradeJournalComponent],
+  imports: [CommonModule, TradeJournalComponent],
   template: `
     <div class="instrument-terminal">
       <div class="terminal-body" [class]="getCardClass()">
@@ -43,7 +42,7 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
         </header>
 
         <!-- TRADE VERDICT — SINGLE DECISIVE INSTRUCTION (hero) -->
-        @if (analysis.trade_signal.trade_verdict; as verdict) {
+        @if (getDisplayedVerdict(); as verdict) {
         <div class="trade-verdict" data-section="7" [class]="'tv-' + verdict.color">
           <div class="section-caption">The call</div>
           <div class="tv-headline">{{ verdict.headline }}</div>
@@ -54,40 +53,28 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
         }
 
         <!-- WHY — reasons aligned with the call (expand for full list) -->
-        <div class="signal-reasons-strip signal-reasons-compact" data-section="8">
-          <span class="section-caption">Why</span>
-          @for (reason of getAlignedReasons(); track reason) {
-            <span class="syn-tag" [class]="getReasonImpactClass(reason)">{{ reason }}</span>
+        <section class="decision-evidence" data-section="8">
+          <h3>Supporting readings and cautions</h3>
+          <p class="summary-note">Readings are compared with the {{ analysis.trade_signal.recommendation }} reference bias. Opposing observations remain visible; only The call determines entry readiness.</p>
+          @for (reading of analysis.trade_signal.evidence || []; track reading.source) {
+            <div class="evidence-row" [attr.data-impact]="reading.impact">
+              <strong>{{ reading.source }}</strong><span>{{ reading.value }}</span>
+              <span class="evidence-impact">{{ reading.impact === 'supports' ? 'Supports bias' : reading.impact === 'opposes' ? 'Caution: opposes bias' : 'Context only' }}</span>
+              <small>{{ reading.detail }}</small>
+            </div>
+          } @empty {
+            <p>Consolidated readings are unavailable for this saved snapshot. Refresh analysis; do not infer readiness from individual indicators.</p>
           }
-          @if (getHiddenReasonCount() > 0) {
-            <button class="syn-tag syn-more" (click)="showAllReasons.set(true)">+{{ getHiddenReasonCount() }} more</button>
-          } @else if (showAllReasons()) {
-            <button class="syn-tag syn-more" (click)="showAllReasons.set(false)">show less</button>
-          }
-        </div>
+          <details><summary>Score audit</summary><ul>@for (reason of analysis.trade_signal.reasons; track $index) { <li>{{ reason }}</li> }</ul></details>
+        </section>
 
         <!-- INTRADAY SIGNALS — Day trading specific signals (shown in intraday mode) -->
-        @if (analysis.strategy_mode === 'intraday' && getActiveIntradaySignals().length > 0) {
-        <div class="intraday-signals-panel">
-          <div class="isp-header">⚡ INTRADAY SIGNALS</div>
-          @for (signal of getActiveIntradaySignals(); track signal.signal_id) {
-          <div class="isp-signal" [class]="signal.signal_type.toLowerCase()">
-            <div class="isp-timeframe">{{ signal.timeframe }}</div>
-            <div class="isp-direction">{{ signal.signal_type }}</div>
-            <div class="isp-trigger">{{ signal.trigger }}</div>
-            <div class="isp-confidence" [class]="getIntradayConfClass(signal.confidence)">{{ signal.confidence }}%</div>
-            <div class="isp-entry">@ {{ formatPrice(signal.entry_price) }}</div>
-            <div class="isp-levels">
-              <span class="isp-tp">TP: {{ formatPrice(signal.take_profit_1) }}</span>
-              <span class="isp-sl">SL: {{ formatPrice(signal.stop_loss) }}</span>
-            </div>
-          </div>
-          }
-        </div>
+        @if (analysis.strategy_mode === 'intraday') {
+          <p class="summary-note">Intraday decision horizon: 4-hour primary trend, 1-hour pullback, 15-minute execution. Supplemental detector signals do not override The call.</p>
         }
 
         <!-- POSITION EXIT WARNING - Systematic Loss-Cutting Mechanism -->
-        @if (analysis.position_exit && analysis.position_exit.should_exit) {
+        @if (analysis.position_exit && analysis.position_exit.position_confirmed && analysis.position_exit.should_exit) {
         <div class="position-exit-warning" [class]="'pe-' + analysis.position_exit.exit_urgency.toLowerCase()">
           <div class="pew-header">
             <span class="pew-icon">🚨</span>
@@ -113,22 +100,13 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
 
         <!-- EXECUTION CHECK — only what is blocking the call (Zone B) -->
         <div class="exec-check-card" data-section="9">
-          <div class="ec-header">
-            <span class="ec-title">⚡ EXECUTION CHECK</span>
-            <span class="ec-score">{{ getExecPassCount() }}/{{ analysis.strategy_mode === 'intraday' ? '7' : '5' }} GATES PASSED</span>
-          </div>
-          @if (getBlockingGates().length > 0) {
-          <div class="ec-rows">
-            @for (gate of getBlockingGates(); track gate.label) {
-            <div class="ec-row">
-              <span class="ec-gate-label">{{ gate.label }}</span>
-              <span class="ec-gate-src">{{ gate.src }}</span>
-              <span [class]="getExecChipClass(gate.status)">{{ gate.status }}</span>
-            </div>
-            }
-          </div>
+          <div class="ec-header"><span class="ec-title">Entry requirements</span><span class="ec-score">{{ getVerdictState() }}</span></div>
+          @if (analysis.trade_signal.entry_blockers?.length) {
+            <ul>@for (reason of analysis.trade_signal.entry_blockers; track reason) { <li>{{ reason }}</li> }</ul>
+          } @else if (isConfirmedEntry()) {
+            <p>Analysis conditions are confirmed. Account authorization, broker quotes, sizing and risk checks are still required before any order.</p>
           } @else {
-          <div class="ec-all-clear">✓ All gates aligned — setup is executable</div>
+            <p>No confirmed entry. Refresh analysis and wait for the backend verdict; individual indicators cannot authorize a trade.</p>
           }
         </div>
 
@@ -139,47 +117,30 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
              <div class="aph-sub">{{ analysis.trade_signal.action_plan_details }}</div>
           </div>
 
-          @if (analysis.trade_signal.recommendation === 'neutral') {
-            <div class="levels-dormant">⏸ Two-sided conditional plan — directional levels activate once a side is confirmed (close above R1 for long, below S1 for short)</div>
-          } @else if (hasDirectionalPlan()) {
-          <div class="levels-stack">
-            <div class="lvl-box entry"><span class="ll">ENTRY</span><span class="lv">\${{ getEntryZone() }}</span></div>
-            <div class="lvl-box sl"><span class="ll">STOP</span><span class="lv bearish">\${{ analysis.volatility_risk.stop_loss.toFixed(2) }}</span></div>
-            <div class="lvl-box tp"><span class="ll">TARGET</span><span class="lv bullish">\${{ analysis.volatility_risk.take_profit.toFixed(2) }}</span></div>
-          </div>
+          @if (hasDirectionalPlan() && analysis.trade_plan; as plan) {
+            <details [open]="isConfirmedEntry()">
+              <summary>{{ isConfirmedEntry() ? 'Confirmed canonical plan' : 'Conditional reference levels — no entry authorized' }} · {{ plan.direction | uppercase }}</summary>
+              <div class="levels-stack">
+                <div class="lvl-box entry"><span class="ll">ENTRY</span><span class="lv">{{ formatPrice(plan.entry) }}</span></div>
+                <div class="lvl-box sl"><span class="ll">STOP</span><span class="lv">{{ formatPrice(plan.stop_loss) }}</span></div>
+                <div class="lvl-box tp"><span class="ll">TP1</span><span class="lv">{{ formatPrice(plan.take_profit_1) }}</span></div>
+                <div class="lvl-box tp"><span class="ll">TP2</span><span class="lv">{{ formatPrice(plan.take_profit_2) }}</span></div>
+                <div class="lvl-box tp"><span class="ll">TP3</span><span class="lv">{{ formatPrice(plan.take_profit_3) }}</span></div>
+              </div>
+              <p>Final-reference R/R {{ plan.risk_reward.toFixed(2) }}:1. Actual execution R/R depends on the authorized exit policy, quote and costs.</p>
+              <p class="summary-note">{{ plan.target_basis }} This market analysis does not establish that you hold a position.</p>
+            </details>
           } @else {
-            <div class="levels-dormant">⏸ No directional edge yet — trade levels activate once the bias is confirmed (currently stand-aside).</div>
+            <div class="levels-dormant">No valid directional TradePlan. Do not derive entry, stop or targets from unrelated indicator levels.</div>
           }
 
-          @if (hasDirectionalPlan() && analysis.trade_signal.recommendation !== 'neutral') {
-          <div class="rr-visual-diagram" data-section="11">
-            <div class="rrd-header">VISUAL R/R DIAGRAM · {{ getRRRatio() }}:1</div>
-            <div class="compact-rr-bar" aria-hidden="true"><span class="risk"></span><span class="reward" [style.flex]="getRRRatio()"></span></div>
-            <div class="compact-rr-labels"><span>Risk: {{ getRRRisk() }}</span><span>Reward: {{ getRRReward() }}</span></div>
-          </div>
-          } @else {
-            <div class="rr-visual-diagram" data-section="11"><div class="rrd-header">Visual R/R diagram</div><p class="summary-note">Available when a directional trade plan is confirmed.</p></div>
-          }
+          <p class="summary-note" data-section="11">Position protection and authorized management are shown in account-bound Activity, not inferred from this analysis.</p>
 
 
         </div>
 
         <!-- EXPERT BATTLE PLAN (Zone D — above drawers) -->
-        @if (analysis.expert_trade_plan) {
-        <div class="expert-above-tabs" data-section="12" [class.high-intent]="analysis.expert_trade_plan.is_high_intent">
-          <div class="eat-header-row">
-            <span class="eat-title">🎖️ EXPERT BATTLE PLAN</span>
-            <span class="eat-rvol" [class.rvol-hot]="analysis.expert_trade_plan.rvol >= 1.8">
-              RVOL {{ analysis.expert_trade_plan.rvol }}x
-              @if (analysis.expert_trade_plan.is_high_intent) { 🔥 }
-            </span>
-            <span class="plan-age" [class.plan-age--stale]="isPlanStale()">🕐 {{ getAnalysisAge() }}</span>
-          </div>
-          <p class="eat-text">{{ analysis.expert_trade_plan.battle_plan }}</p>
-        </div>
-        } @else {
-          <div class="expert-above-tabs" data-section="12"><div class="eat-title">Expert battle plan</div><p class="summary-note">No expert narrative available for this analysis.</p></div>
-        }
+        <p class="summary-note" data-section="12">Analysis snapshot: {{ analysis.last_updated | date:'medium' }} · {{ getAnalysisAge() }}. ORB and volume observations are included above rather than repeated as a second plan.</p>
 
         <!-- ZONE E: ACCORDION DRAWERS (replace tabs) -->
         <div class="deep-analysis" data-section="13">
@@ -227,24 +188,9 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
         <div class="analysis-panel" [hidden]="analysisTab() !== 'technicals'" role="tabpanel" id="analysis-panel-technicals" aria-labelledby="analysis-tab-technicals">
           @if (analysisTab() === 'technicals') {
           <div class="analysis-content">
-            <section class="scaling-zone">
-              <div class="sz-header">Profit targets</div>
-              <div class="sz-grid">
-                @for (step of getScalingStrategy(); track step.stage) {
-                  <div class="sz-item" [class.sz-item--hit]="isTargetHit(step.target)" [class.sz-item--next]="isNextTarget(step.target)">
-                    <div class="sz-top"><span>{{ step.percent }}% ALLOC</span><strong>{{ step.stage }}</strong></div>
-                    <div class="sz-val">{{ step.target }}</div>
-                    <div class="sz-dist">{{ getTargetDistance(step.target) }}</div>
-                  </div>
-                }
-              </div>
-              <p class="sz-action-read">{{ getScalingActionRead() }}</p>
-              <div class="mmf-item"><span>LOTS</span><strong>{{ getCalculatedLotSize() }}</strong></div>
-            </section>
+            <p class="summary-note">One entry plan is shown above. The levels below are technical references only; they do not replace its stop or targets.</p>
           <!-- MTF Alignment (full component) -->
-          <div class="drawer-mtf-full">
-            <app-multi-timeframe-overlay [analysis]="analysis"></app-multi-timeframe-overlay>
-          </div>
+
           <section class="t-tile intel-tile tab-content-tile">
             <div class="intel-column-stack">
 
@@ -256,66 +202,7 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
                    always-visible Zone C below the Execution Check card. -->
 
               <!-- MARKET MOMENTUM READ -->
-              <div class="tech-section momentum-read-section">
-                <div class="tile-header">📊 MARKET MOMENTUM READ</div>
-                <div class="mmr-grid">
-                  <div class="mmr-item">
-                    <span class="mmr-lbl">ADX</span>
-                    <strong class="mmr-val">{{ analysis.daily_strength.adx.toFixed(1) }}</strong>
-                    <span class="mmr-interp" [class]="getADXClass()">{{ getADXInterpretation() }}</span>
-                  </div>
-                  <div class="mmr-item">
-                    <span class="mmr-lbl">RSI</span>
-                    <strong class="mmr-val">{{ analysis.daily_strength.rsi.toFixed(1) }}</strong>
-                    <span class="mmr-interp" [class]="getRSIClass()">{{ getRSIInterpretation() }}</span>
-                  </div>
-                  <div class="mmr-item">
-                    <span class="mmr-lbl">ATR</span>
-                    <strong class="mmr-val">{{ analysis.volatility_risk?.atr?.toFixed(2) || '0.00' }}</strong>
-                    <span class="mmr-interp">{{ getATRInterpretation() }}</span>
-                  </div>
-                  <div class="mmr-item">
-                    <span class="mmr-lbl">IMPACT</span>
-                    <strong class="mmr-val" [class]="getTechnicalHeatClass()">{{ getTechnicalHeatImpact() }}</strong>
-                    <span class="mmr-interp">{{ getTechnicalRecommendation() }}</span>
-                  </div>
-                </div>
-                <div class="mmr-combined-read">{{ getMarketMomentumRead() }}</div>
 
-                <div class="mmr-plan">
-                  <div class="mmr-plan-header">
-                    <span>🧠 TACTICAL INTERPRETATION ({{ getTacticalContextLabel() }})</span>
-                    <span class="mmr-bias" [class]="getTacticalBiasClass()">{{ getTacticalBiasText() }}</span>
-                  </div>
-                  <div class="mmr-dual-bias">
-                    <span>MACRO: {{ analysis.monthly_trend.direction | uppercase }}</span>
-                    <span>TACTICAL: {{ analysis.daily_strength.signal | uppercase }}</span>
-                  </div>
-
-                  <ul class="mmr-evidence">
-                    @for (line of getTacticalEvidence(); track line) {
-                      <li>{{ line }}</li>
-                    }
-                  </ul>
-
-                  <div class="mmr-scenarios">
-                    <div class="mmr-scenario bull">
-                      <div class="sc-title">LONG CONTINUATION SCENARIO</div>
-                      <div class="sc-row"><span>TRIGGER</span><strong>{{ getBullTriggerText() }}</strong></div>
-                      <div class="sc-row"><span>TARGET</span><strong>{{ getBullTargetText() }}</strong></div>
-                      <div class="sc-row"><span>INVALIDATION</span><strong>{{ getBullInvalidationText() }}</strong></div>
-                    </div>
-                    <div class="mmr-scenario bear">
-                      <div class="sc-title">SHORT REVERSAL SCENARIO</div>
-                      <div class="sc-row"><span>TRIGGER</span><strong>{{ getBearTriggerText() }}</strong></div>
-                      <div class="sc-row"><span>TARGET</span><strong>{{ getBearTargetText() }}</strong></div>
-                      <div class="sc-row"><span>INVALIDATION</span><strong>{{ getBearInvalidationText() }}</strong></div>
-                    </div>
-                  </div>
-
-                  <div class="mmr-plan-note">{{ getTacticalExecutionNote() }}</div>
-                </div>
-              </div>
 
               <!-- SECTION 2: PIVOT MATRIX & EXTENSIONS -->
               <div class="tech-section pivot-section">
@@ -329,33 +216,14 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
                    <div class="pm-v sup">S2: \${{ analysis.technical_indicators?.pivot_points?.s2 }}</div>
                    <div class="pm-v sup">S3: \${{ analysis.technical_indicators?.pivot_points?.s3 }}</div>
                 </div>
-                <div class="fib-ext-belt">
-                   <div class="feb-item"><span>1.272 Ext</span><strong>\${{ analysis.technical_indicators?.fibonacci?.ext_1272 }}</strong></div>
-                   <div class="feb-item"><span>1.618 Ext</span><strong>\${{ analysis.technical_indicators?.fibonacci?.ext_1618 }}</strong></div>
-                </div>
+                <details><summary>Fibonacci extensions — reference only</summary>
+                  <div class="fib-ext-belt">
+                    <div class="feb-item"><span>1.272 Ext</span><strong>{{ formatPrice(analysis.technical_indicators?.fibonacci?.ext_1272) }}</strong></div>
+                    <div class="feb-item"><span>1.618 Ext</span><strong>{{ formatPrice(analysis.technical_indicators?.fibonacci?.ext_1618) }}</strong></div>
+                  </div>
+                </details>
                 <!-- Pivot Interpretation -->
-                @if (analysis.technical_indicators?.pivot_points) {
-                <div class="pivot-interpretation">
-                  <div class="pi-bias-row">
-                    <span class="pi-badge" [class]="getPivotBias()">{{ getPricePosition() }}</span>
-                    <span class="pi-align-tag" [class]="getPivotSignalAlignClass()">{{ getPivotSignalAlign() }}</span>
-                  </div>
-                  <p class="pi-read-text">{{ getPivotTradeRead() }}</p>
-                  <div class="pi-key-levels">
-                    <div class="pi-kl res">
-                      <span>NEXT RESISTANCE</span>
-                      <strong>\${{ getNearestResistance() }}</strong>
-                    </div>
-                    <div class="pi-kl sup">
-                      <span>NEAREST SUPPORT</span>
-                      <strong>\${{ getNearestSupport() }}</strong>
-                    </div>
-                  </div>
-                  @if (getFibZoneRead()) {
-                    <div class="pi-fib-note">{{ getFibZoneRead() }}</div>
-                  }
-                </div>
-                }
+                <p class="summary-note">Pivots and extensions describe reference structure. They are not alternative entries, stops, targets or a second directional recommendation.</p>
               </div>
 
 
@@ -364,11 +232,7 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
               @if (analysis.volume_profile) {
               <div class="intel-block">
                 <div class="tile-header">📦 VOLUME PROFILE</div>
-                <div class="vp-key-levels">
-                  <div class="vp-lvl poc"><span>POC</span><strong>\${{ analysis.volume_profile.poc.toFixed(2) }}</strong></div>
-                  <div class="vp-lvl vah"><span>VAH</span><strong class="bullish">\${{ analysis.volume_profile.vah.toFixed(2) }}</strong></div>
-                  <div class="vp-lvl val"><span>VAL</span><strong class="bearish">\${{ analysis.volume_profile.val.toFixed(2) }}</strong></div>
-                </div>
+                <p class="summary-note">Volume distribution chart. POC and value-area levels are listed once in the consolidated readings.</p>
                 <div class="vp-sparkline">
                   @for (bucket of getTopVPBuckets(); track bucket.price_low) {
                     <div class="vp-bar-row">
@@ -379,25 +243,15 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
                     </div>
                   }
                 </div>
-                <p class="vp-interpretation">{{ analysis.volume_profile.interpretation }}</p>
+                <p class="summary-note">A volume concentration does not, by itself, predict a reversal or authorize a mean-reversion trade.</p>
               </div>
               }
 
               <!-- P7: SESSION VWAP -->
-              @if (analysis.session_vwap && analysis.session_vwap.vwap > 0 && analysis.strategy_mode === 'short_term') {
-              <div class="intel-block">
-                <div class="tile-header">〰️ SESSION VWAP</div>
-                <div class="vwap-grid">
-                  <div class="vwap-cell"><span>VWAP</span><strong>\${{ analysis.session_vwap.vwap.toFixed(2) }}</strong></div>
-                  <div class="vwap-cell"><span>UPPER</span><strong class="bullish">\${{ analysis.session_vwap.upper_band.toFixed(2) }}</strong></div>
-                  <div class="vwap-cell"><span>LOWER</span><strong class="bearish">\${{ analysis.session_vwap.lower_band.toFixed(2) }}</strong></div>
-                  <div class="vwap-cell"><span>DIST</span><strong [class]="analysis.session_vwap.distance_pct >= 0 ? 'bullish' : 'bearish'">{{ analysis.session_vwap.distance_pct >= 0 ? '+' : '' }}{{ analysis.session_vwap.distance_pct.toFixed(2) }}%</strong></div>
-                </div>
-                <div class="vwap-position-badge" [class]="getVWAPPositionClass()">
-                  {{ analysis.session_vwap.position }}
-                </div>
-                <p class="vwap-interpretation">{{ analysis.session_vwap.interpretation }}</p>
-              </div>
+              @if (analysis.session_vwap && analysis.session_vwap.vwap > 0) {
+                <details><summary>Session VWAP bands — reference only</summary>
+                  <p>Upper {{ formatPrice(analysis.session_vwap.upper_band) }} · Lower {{ formatPrice(analysis.session_vwap.lower_band) }}. Session VWAP and distance are shown in the consolidated readings.</p>
+                </details>
               }
 
             </div>
@@ -851,6 +705,15 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
   `,
   styles: [`
     :host { display: block; width: 100%; margin-bottom: 30px; }
+    .decision-evidence { padding: 16px 20px; border-bottom: 1px solid var(--border-color); }
+    .decision-evidence h3 { margin: 0 0 8px; font-size: 0.95rem; }
+    .evidence-row { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(140px, 2fr) auto; gap: 6px 16px; padding: 10px 0; border-bottom: 1px solid var(--border-color); font-size: 0.85rem; }
+    .evidence-row small { grid-column: 1 / -1; color: var(--text-secondary); }
+    .evidence-impact { font-weight: 600; }
+    .evidence-row[data-impact="supports"] .evidence-impact { color: var(--bullish-color, #087743); }
+    .evidence-row[data-impact="opposes"] .evidence-impact { color: var(--warning-color, #9a5b00); }
+    details > summary { cursor: pointer; padding: 8px 0; }
+    @media (max-width: 600px) { .evidence-row { grid-template-columns: 1fr; } .evidence-row small { grid-column: auto; } }
     .detail-tabs { display: flex; gap: 4px; padding: 12px 20px 0; border-bottom: 1px solid var(--border-color); overflow-x: auto; }
     .detail-tabs button { flex-shrink: 0; padding: 10px 14px; border: 1px solid var(--border-color); border-radius: 8px 8px 0 0; background: var(--bg-tertiary); color: var(--text-secondary); font-weight: 700; cursor: pointer; }
     .detail-tabs button.active { background: var(--bg-primary); color: var(--accent-primary); border-bottom-color: var(--bg-primary); }
@@ -2130,8 +1993,17 @@ export class InstrumentCardComponent implements OnChanges {
   // Single source of truth for the state word, derived from the backend verdict
   // so the header pill, the Execution Check decision and the Verdict hero never
   // use three different words for the same situation.
+  getDisplayedVerdict() {
+    const verdict = this.analysis?.trade_signal?.trade_verdict;
+    if (!verdict) return { verdict: 'WAIT', headline: 'WAIT — refresh analysis', detail: 'No validated backend verdict is available.', color: 'amber' };
+    if ((verdict.verdict.startsWith('TRADE') && !this.isConfirmedEntry()) || verdict.verdict.startsWith('TACTICAL')) {
+      return { verdict: 'WAIT', headline: 'WAIT — entry is not fully confirmed', detail: 'The saved verdict and canonical execution requirements do not agree. Refresh analysis; no entry is authorized.', color: 'amber' };
+    }
+    return verdict;
+  }
+
   getVerdictState(): 'EXECUTE' | 'TACTICAL' | 'WAIT' | 'STAND ASIDE' {
-    const v = (this.analysis?.trade_signal?.trade_verdict?.verdict ?? '').toUpperCase();
+    const v = this.getDisplayedVerdict().verdict.toUpperCase();
     if (v.startsWith('TRADE')) return 'EXECUTE';
     if (v.startsWith('TACTICAL')) return 'TACTICAL';
     if (v === 'WAIT') return 'WAIT';
@@ -3128,9 +3000,18 @@ export class InstrumentCardComponent implements OnChanges {
   // target exist). Used to keep trade levels and the exec decision in sync with
   // the backend verdict instead of a frontend-only gate count.
   hasDirectionalPlan(): boolean {
-    const state = this.analysis?.trade_signal?.execution_state ?? 'stand_aside';
+    const plan = this.analysis?.trade_plan;
     const rec = this.analysis?.trade_signal?.recommendation;
-    return state !== 'stand_aside' && rec !== 'neutral';
+    return !!plan && !plan.validation_errors?.length &&
+      ((plan.direction === 'long' && rec === 'bullish') || (plan.direction === 'short' && rec === 'bearish'));
+  }
+
+  isConfirmedEntry(): boolean {
+    const sig = this.analysis?.trade_signal;
+    const plan = this.analysis?.trade_plan;
+    return this.hasDirectionalPlan() && !!plan?.is_actionable && sig?.execution_state === 'ready' &&
+      sig.trade_worthy && !sig.entry_blockers?.length &&
+      sig.trade_verdict?.verdict === (plan.direction === 'long' ? 'TRADE_LONG' : 'TRADE_SHORT');
   }
 
   // Blend model: the hero verdict carries the directional THESIS; this decision

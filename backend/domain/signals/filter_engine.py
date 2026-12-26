@@ -159,9 +159,9 @@ def apply_macro_shield(
 
     # Apply score penalty — only high-conviction setups (>= 90 before penalty) survive
     if current_score > 0:
-        adjusted = max(current_score - FILTER_MACRO_SCORE_PENALTY, -100)
+        adjusted = max(current_score - FILTER_MACRO_SCORE_PENALTY, 0)
     else:
-        adjusted = min(current_score + FILTER_MACRO_SCORE_PENALTY, 100)
+        adjusted = min(current_score + FILTER_MACRO_SCORE_PENALTY, 0)
 
     # Return as warning (not a block) — score penalty is the control mechanism
     return FilterResult(

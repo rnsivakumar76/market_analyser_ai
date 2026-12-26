@@ -619,7 +619,7 @@ class TestAggressivenessMode:
         assert sig_aggressive.trade_worthy is True
         assert sig_aggressive.execution_state == "ready"
 
-    def test_conservative_mode_uses_smaller_sizing_than_aggressive_for_conditional(self):
+    def test_unconfirmed_entry_is_zero_size_in_every_aggressiveness_mode(self):
         common_kwargs = dict(
             trend=_trend(Signal.BULLISH),
             pullback=_pullback(detected=False, near_support=False),
@@ -644,9 +644,11 @@ class TestAggressivenessMode:
         assert sig_conservative.execution_state == "conditional"
         assert sig_aggressive.execution_state == "conditional"
         # Score 63 >= SIGNAL_TACTICAL_THRESHOLD (50) → tactical reduced-size path.
-        # Intent preserved: conservative sizing stays smaller than aggressive.
-        assert "0.25x" in sig_conservative.suggested_size_text
-        assert "0.5x" in sig_aggressive.suggested_size_text
+        # Unconfirmed setups cannot authorize even reduced-size entries.
+        assert sig_conservative.suggested_size_text.startswith('0.0x')
+        assert sig_aggressive.suggested_size_text.startswith('0.0x')
+        assert sig_conservative.trade_verdict.verdict == sig_aggressive.trade_verdict.verdict == 'WAIT'
+        assert sig_conservative.entry_blockers and sig_aggressive.entry_blockers
 
 
 # ---------------------------------------------------------------------------
@@ -685,3 +687,157 @@ class TestRobustnessMissingInputs:
     def test_zero_current_price_does_not_crash(self):
         sig = full_bullish_signal(current_price=0.0)
         assert sig is not None
+
+
+@pytest.mark.parametrize('symbol', ['BTC', 'SPX'])
+def test_self_benchmark_is_not_a_laggard(symbol):
+    import pandas as pd
+    from app.analyzers.relative_strength_analyzer import analyze_relative_strength
+    prices = pd.DataFrame({'Close': range(100, 130)}, index=pd.date_range('2024-01-01', periods=30))
+    rs = analyze_relative_strength(prices, prices.copy(), symbol, symbol)
+    assert rs.is_outperforming is None
+    sig = full_bullish_signal(relative_strength=rs)
+    assert sig.trade_worthy
+    assert sig.trade_verdict.verdict == 'TRADE_LONG'
+    assert not any('Alpha Filter' in reason for reason in sig.reasons)
+
+
+def test_missing_relative_strength_is_unavailable_not_a_laggard():
+    import pandas as pd
+    from app.analyzers.relative_strength_analyzer import analyze_relative_strength
+    rs = analyze_relative_strength(pd.DataFrame(), pd.DataFrame(), 'ETH', 'BTC')
+    assert rs.is_outperforming is None
+    assert rs.label == 'Unavailable'
+
+
+def test_candle_block_cannot_authorize_tactical_entry():
+    sig = full_bullish_signal(candle=_candle(False))
+    assert not sig.trade_worthy
+    assert sig.trade_verdict.verdict == 'WAIT'
+    assert any('Trigger Filter' in reason for reason in sig.entry_blockers)
+    assert sig.suggested_size_text.startswith('0.0x')
+
+
+def test_macro_penalty_is_reclassified_at_effective_threshold():
+    sig = generate_trade_signal(trend=_trend(), pullback=_pullback(False, False),
+        strength=_strength(adx=25), candle=_candle(), settings=_settings(), fundamentals=_fundamentals(True))
+    assert sig.score == 55
+    assert not sig.trade_worthy
+    assert sig.trade_verdict.verdict == 'WAIT'
+    assert any('conviction' in reason.lower() for reason in sig.entry_blockers)
+
+
+def test_unbound_analysis_cannot_issue_a_position_exit():
+    from app.analyzers.position_exit_analyzer import analyze_position_exit
+    result = analyze_position_exit(_trend(Signal.BEARISH), _strength(Signal.BULLISH), _volatility(), _tech(), 101)
+    assert not result.should_exit
+    assert result.exit_urgency == 'NONE'
+    assert not result.position_confirmed
+    assert 'No verified position' in result.recommended_action
+
+
+def test_verified_position_drawdown_limit_uses_atr_percentage():
+    from app.analyzers.position_exit_analyzer import analyze_position_exit
+    result = analyze_position_exit(_trend(), _strength(), _volatility(), _tech(), 1000,
+        assumed_entry_price=1000, assumed_position_side='long', position_confirmed=True)
+    assert result.position_confirmed
+    assert result.max_acceptable_drawdown_pct == 0.4
+
+
+def test_short_invalidation_cannot_be_below_entry():
+    from app.analyzers.trade_plan_builder import build_trade_plan
+    vol = _volatility().model_copy(update={'entry_price': 100, 'stop_loss': 104,
+        'take_profit_level1': 98, 'take_profit_level2': 96, 'take_profit': 92})
+    plan = build_trade_plan('bearish', 101, vol, _tech(), or_data={'or_high': 90, 'or_low': 85})
+    assert plan.entry < plan.invalidation <= plan.stop_loss
+    assert plan.take_profit_3 < plan.take_profit_2 < plan.take_profit_1 < plan.entry
+
+
+def test_invalid_target_ladder_is_not_actionable():
+    from app.analyzers.trade_plan_builder import build_trade_plan
+    vol = _volatility().model_copy(update={'entry_price': 100, 'take_profit_level1': 99})
+    plan = build_trade_plan('bullish', 100, vol, _tech(), is_actionable=True)
+    assert not plan.is_actionable
+    assert plan.validation_errors
+
+
+def test_conditional_expert_defers_to_canonical_verdict():
+    from app.analyzers.day_trading_expert import generate_expert_trade_plan
+    from app.analyzers.trade_plan_builder import build_trade_plan
+    sig = full_bullish_signal(candle=_candle(False))
+    plan = build_trade_plan('bullish', 100, _volatility(), _tech())
+    result = generate_expert_trade_plan('BTC', 100, {'broken': 'bearish', 'or_high': 105, 'or_low': 101},
+        1.1, _tech(), '', trade_plan=plan, decision=sig.trade_verdict)
+    assert sig.trade_verdict.headline in result['battle_plan']
+    assert 'PLAN ENTRY:' not in result['battle_plan']
+    assert 'book 50%' not in result['battle_plan']
+
+
+@pytest.mark.parametrize('score', [-5, 0, 5])
+def test_macro_caution_cannot_create_an_opposite_direction(score):
+    from domain.signals.filter_engine import apply_macro_shield
+    _, adjusted = apply_macro_shield(True, False, score)
+    assert adjusted == 0
+
+
+def test_canonical_evidence_keeps_counterevidence_and_uses_session_not_rolling_vwap():
+    from types import SimpleNamespace
+    from app.signal_generator import build_decision_evidence
+    signal = full_bullish_signal()
+    strength = _strength().model_copy(update={'vwap': 150, 'vwap_dist_pct': -33.3})
+    readings = build_decision_evidence(signal, _trend(), strength, 'short_term', 100,
+        session_vwap=SimpleNamespace(vwap=101, distance_pct=-0.99), technical=_tech())
+    vwap = next(row for row in readings if row.source == 'Session VWAP')
+    assert vwap.impact == 'opposes'
+    assert '$101.00' in vwap.value and '-0.99%' in vwap.value
+    assert all('150' not in row.value for row in readings)
+    assert next(row for row in readings if row.source == 'ADX').impact == 'context'
+
+
+def test_invalid_canonical_plan_downgrades_all_entry_instructions():
+    from app.analyzers.trade_plan_builder import build_trade_plan
+    from app.signal_generator import finalize_trade_decision
+    signal = full_bullish_signal()
+    assert signal.trade_worthy
+    plan = build_trade_plan('bullish', 100, _volatility().model_copy(update={'take_profit_level1': 90}), is_actionable=True)
+    result = finalize_trade_decision(signal, plan)
+    assert not result.trade_worthy and not plan.is_actionable
+    assert result.trade_verdict.verdict == 'WAIT'
+    assert result.execution_state != 'ready'
+    assert result.suggested_size_text.startswith('0.0x')
+    assert 'WAIT' in result.action_plan and result.entry_blockers
+
+
+def test_session_vwap_does_not_invent_volume_or_mix_previous_days():
+    import pandas as pd
+    from app.analyzers.session_vwap_analyzer import calculate_session_vwap
+    frame = pd.DataFrame({'High': [101, 102, 103], 'Low': [99, 100, 101], 'Close': [100, 101, 102],
+        'Volume': [0, 0, 0]}, index=pd.date_range('2024-01-01', periods=3, freq='h'))
+    assert calculate_session_vwap(frame, 102) is None
+    frame['Volume'] = 10
+    frame.index = pd.DatetimeIndex(['2024-01-01T22:00Z', '2024-01-01T23:00Z', '2024-01-02T00:00Z'])
+    assert calculate_session_vwap(frame, 102) is None
+
+
+def test_orb_waits_for_two_completed_bars():
+    import pandas as pd
+    from app.analyzers.day_trading_expert import detect_opening_range
+    frame = pd.DataFrame({'High': [101], 'Low': [99], 'Close': [100]}, index=pd.to_datetime(['2024-01-01T00:00Z']))
+    assert detect_opening_range(frame)['broken'] == 'none'
+    frame.index = pd.DatetimeIndex([pd.Timestamp.now(tz='UTC')])
+    assert detect_opening_range(frame)['or_high'] == 0
+
+
+def test_price_outside_existing_entry_zone_is_wait_not_an_active_trade():
+    from app.analyzers.trade_plan_builder import build_trade_plan
+    from app.signal_generator import finalize_trade_decision
+    signal = full_bullish_signal()
+    assert signal.trade_worthy
+    plan = build_trade_plan('bullish', 101, _volatility().model_copy(update={'entry_price': 100}), is_actionable=True)
+    assert plan.validation_errors == []
+    assert not plan.entry_ready and not plan.is_actionable
+    result = finalize_trade_decision(signal, plan)
+    assert result.trade_verdict.verdict == 'WAIT'
+    assert result.execution_state == 'conditional' and not result.trade_worthy
+    assert any('canonical entry zone' in reason for reason in result.entry_blockers)
+    assert result.suggested_size_text.startswith('0.0x')

@@ -13,6 +13,12 @@ def finite_positive(value: float) -> float:
     return number
 
 
+def canonical_entry_check(entry, quote):
+    entry, quote = map(finite_positive, (entry, quote))
+    tolerance = entry * EXEC_MAX_ENTRY_DEVIATION_PCT / 100
+    return tolerance, abs(quote - entry) <= tolerance
+
+
 def live_allocation(allocation, currency):
     if currency != EXEC_LIVE_CURRENCY:
         raise ValueError(f'Live execution requires a {EXEC_LIVE_CURRENCY} account; no assumed currency conversion is allowed')
@@ -38,8 +44,8 @@ def size_canonical_plan(entry: float, stop: float, target: float, direction: str
         raise ValueError('Risk percentage exceeds the execution limit')
     if not 0 <= precision <= EXEC_MAX_UNITS_PRECISION:
         raise ValueError('Unsupported broker units precision')
-    tolerance = entry * EXEC_MAX_ENTRY_DEVIATION_PCT / 100
-    if abs(quote - entry) > tolerance:
+    tolerance, entry_ready = canonical_entry_check(entry, quote)
+    if not entry_ready:
         raise ValueError('Waiting for price to reach the canonical entry zone')
     bound = entry + tolerance if direction == 'long' else entry - tolerance
     if direction == 'long' and not stop < min(entry, quote) <= bound < target:

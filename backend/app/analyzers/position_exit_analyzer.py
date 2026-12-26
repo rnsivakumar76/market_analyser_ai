@@ -6,6 +6,7 @@ and provides clear exit signals to prevent holding losing positions too long.
 import pandas as pd
 import numpy as np
 from typing import Optional, Tuple
+from domain.trading.levels import atr_drawdown_limit
 from app.models import (
     PositionExitAnalysis, TrendAnalysis, StrengthAnalysis,
     VolatilityAnalysis, Signal, TechnicalAnalysis, TradePlan
@@ -22,6 +23,7 @@ def analyze_position_exit(
     assumed_position_side: Optional[str] = None,  # "long" or "short"
     execution_data: Optional[pd.DataFrame] = None,
     trade_plan: Optional[TradePlan] = None,
+    position_confirmed: bool = False,
 ) -> PositionExitAnalysis:
     """Analyze whether an existing position should be exited.
 
@@ -47,6 +49,13 @@ def analyze_position_exit(
     Returns:
         PositionExitAnalysis with exit recommendations
     """
+    if not position_confirmed or assumed_position_side not in ('long', 'short') or not assumed_entry_price:
+        return PositionExitAnalysis(position_confirmed=False, should_exit=False, exit_urgency='NONE',
+            exit_reason='This market snapshot is not bound to a verified broker position.', position_health='UNVERIFIED',
+            divergence_detected=False, divergence_type='none', current_drawdown_pct=0.0,
+            max_acceptable_drawdown_pct=0.0, time_in_position_bars=0,
+            recommended_action='No verified position — check account-bound Activity for actual holdings and protection.',
+            stop_loss_level=None, recovery_probability=0.0, factors=[])
     factors = []
     exit_urgency_score = 0  # 0-100, higher = more urgent
     divergence_detected = False
@@ -153,7 +162,7 @@ def analyze_position_exit(
         factors.append(f"Volatility regime {volatility.volatility_regime_label} - wider swings increase loss risk")
     
     # 5. Drawdown Severity
-    max_acceptable_drawdown = 2.0 * volatility.atr if volatility.atr > 0 else 2.0  # 2x ATR as baseline
+    max_acceptable_drawdown = atr_drawdown_limit(volatility.atr, assumed_entry_price) if volatility.atr > 0 else 2.0  # 2x ATR as baseline
     if current_drawdown_pct > max_acceptable_drawdown * 2:
         exit_urgency_score += 40
         factors.append(f"Drawdown {current_drawdown_pct:.2f}% exceeds 2x acceptable level ({max_acceptable_drawdown*2:.2f}%) - CUT LOSSES NOW")
@@ -262,6 +271,7 @@ def analyze_position_exit(
         time_in_position_bars = len(execution_data)
     
     return PositionExitAnalysis(
+        position_confirmed=True,
         should_exit=should_exit,
         exit_urgency=exit_urgency,
         exit_reason=exit_reason,

@@ -7,7 +7,8 @@ import logging
 import os
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from domain.constants import EXEC_LEVEL_POLICY_VERSION
+from domain.constants import EXEC_LEVEL_POLICY_VERSION, ANALYSIS_TIMEFRAMES
+from domain.signals.scoring_engine import benchmark_symbol, commodity_benchmark_direction
 
 # Import auth dependencies - these are light
 from .auth import get_current_user
@@ -44,6 +45,11 @@ _BENCH_TTL = 600
 # GLOBAL CACHE for heavy history data (Monthly/Weekly) - 4 hour TTL
 _HISTORY_CACHE = {} # { "SYMBOL_TIME": {"timestamp": 0, "df": df} }
 _HISTORY_TTL = 14400
+
+
+def _current_analysis_cache(cached):
+    return bool(cached) and all(item.get('level_policy_version') == EXEC_LEVEL_POLICY_VERSION
+                                for item in cached.get('instruments', []))
 
 
 def _sane_entry(ideal_entry, current_price, max_dev_pct: float = 0.05):
@@ -211,7 +217,7 @@ def analyze_instrument_lazy(
         analyze_blowoff_top, analyze_position_exit, build_trade_plan,
         analyze_market_regime, analyze_trade_quality, analyze_strategy_selection,
     )
-    from .signal_generator import generate_trade_signal
+    from .signal_generator import generate_trade_signal, finalize_trade_decision, build_decision_evidence
     from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext, InstrumentProfile, StrategySelectionResult
     from .profile_store import get_profile, record_snapshot
     
@@ -219,6 +225,7 @@ def analyze_instrument_lazy(
     if mode is None:
         mode = StrategyMode.LONG_TERM
         
+    frames = ANALYSIS_TIMEFRAMES[mode.value]
     logger.info(f"Analyzing {symbol} in {mode.value} mode...")
     
     if benchmark_direction is None:
@@ -244,8 +251,7 @@ def analyze_instrument_lazy(
     # 1. Macro Data (High latency, low change)
     if pre_macro_df is not None: macro_data = pre_macro_df
     else:
-        macro_interval = "1month" if mode == StrategyMode.LONG_TERM else "1day"
-        macro_days = 1000 if mode == StrategyMode.LONG_TERM else 500
+        macro_interval, macro_days = frames['macro']
         macro_data = get_cached_history(symbol, macro_interval, macro_days)
         if macro_data is None:
             logger.info(f"[FETCH] {symbol} macro ({macro_interval}, {macro_days}d) - cache miss, fetching...")
@@ -258,8 +264,7 @@ def analyze_instrument_lazy(
     # 2. Pullback Data
     if pre_pullback_df is not None: pullback_data = pre_pullback_df
     else:
-        pull_interval = "1week" if mode == StrategyMode.LONG_TERM else "4h"
-        pull_days = 250 if mode == StrategyMode.LONG_TERM else 120
+        pull_interval, pull_days = frames['pullback']
         pullback_data = get_cached_history(symbol, pull_interval, pull_days)
         if pullback_data is None:
             logger.info(f"[FETCH] {symbol} pullback ({pull_interval}, {pull_days}d) - cache miss, fetching...")
@@ -271,7 +276,7 @@ def analyze_instrument_lazy(
 
     # 3. Execution Data (Low latency, high change - Always Fresh)
     if pre_execution_df is not None: execution_data = pre_execution_df
-    else: execution_data = fetch_historical_data(symbol, days=(500 if mode == StrategyMode.LONG_TERM else 300), interval=("1day" if mode == StrategyMode.LONG_TERM else "1h"))
+    else: execution_data = fetch_historical_data(symbol, days=frames['execution'][1], interval=frames['execution'][0])
 
     if mode == StrategyMode.LONG_TERM:
         macro_label = "Institutional (Long-Term)"
@@ -280,7 +285,7 @@ def analyze_instrument_lazy(
     else:
         macro_label = "Institutional (Short-Term)"
         pullback_label = "Day Trading"
-        execution_label = "Execution (H1)"
+        execution_label = f"Execution ({frames['execution'][0]})"
 
     # Price Strategy:
     # - pre_price: live price pre-fetched in batch by the scan endpoint (1 API call for all instruments).
@@ -306,7 +311,7 @@ def analyze_instrument_lazy(
     # Override price change to be TRUE DAILY change.
     # LONG_TERM: execution_data is already 1d.
     # SHORT_TERM: prefer macro_data (1d), and fall back to a fresh 1d fetch if missing.
-    daily_source = execution_data if mode == StrategyMode.LONG_TERM else macro_data
+    daily_source = execution_data if mode == StrategyMode.LONG_TERM else (macro_data if mode == StrategyMode.SHORT_TERM else None)
     if daily_source is None or daily_source.empty or len(daily_source) < 2:
         try:
             daily_source = fetch_historical_data(symbol, days=10, interval="1day")
@@ -338,9 +343,10 @@ def analyze_instrument_lazy(
     _expert_or_data = None
     _expert_rvol = 1.0
     _expert_advice = ""
-    if mode == StrategyMode.SHORT_TERM and pre_expert_df is not None and not pre_expert_df.empty:
-        _expert_or_data = detect_opening_range(pre_expert_df)
-        _expert_rvol = calculate_rvol(pre_expert_df)
+    expert_source = pre_expert_df if pre_expert_df is not None else (execution_data if mode == StrategyMode.INTRADAY else None)
+    if mode != StrategyMode.LONG_TERM and expert_source is not None and not expert_source.empty:
+        _expert_or_data = detect_opening_range(expert_source)
+        _expert_rvol = calculate_rvol(expert_source)
         dxy_chg = 0.0
         yield_chg = 0.0
         if dxy_df is not None and len(dxy_df) >= 2:
@@ -383,28 +389,18 @@ def analyze_instrument_lazy(
     # NEW: Relative Strength Analysis (Alpha vs Beta)
     # Commodities (WTI/XAU/XAG) → compare against DXY (DXY falls = gold/oil outperforms).
     # Crypto → compare against BTC.  Everything else → SPX.
-    _COMMODITY_SYMS_RS = {"WTI", "XAU", "XAG", "GOLD", "SILVER", "OIL"}
-    _is_crypto_rs  = any(sub in symbol.upper() for sub in ["BTC", "ETH", "CRYPTO", "BITCOIN"]) or (len(symbol) > 6 and "USD" in symbol.upper())
-    _is_commodity_rs = any(sub in symbol.upper() for sub in _COMMODITY_SYMS_RS)
+    bench_sym = benchmark_symbol(symbol)
 
-    if _is_commodity_rs:
-        bench_sym = "DXY"
-        # Use the already-fetched 60-day DXY dataframe; fall back to a live fetch if missing.
-        if dxy_df is not None and not dxy_df.empty:
+    if bench_sym == 'DXY':
+        # Use only execution-matched DXY data; daily context is not an intraday benchmark.
+        bench_data = benchmark_data_df
+        if (bench_data is None or bench_data.empty) and mode == StrategyMode.LONG_TERM:
             bench_data = dxy_df
-        else:
-            bench_data = _fetch_via_yfinance("DX-Y.NYB", 60)
-    elif _is_crypto_rs:
-        bench_sym = "BTC"
-        bench_data = benchmark_data_df if benchmark_data_df is not None else fetch_historical_data(
-            bench_sym, days=(500 if mode == StrategyMode.LONG_TERM else 20),
-            interval=("1day" if mode == StrategyMode.LONG_TERM else "1h")
-        )
+    elif symbol.upper() == bench_sym:
+        bench_data = execution_data
     else:
-        bench_sym = "SPX"
         bench_data = benchmark_data_df if benchmark_data_df is not None else fetch_historical_data(
-            bench_sym, days=(500 if mode == StrategyMode.LONG_TERM else 20),
-            interval=("1day" if mode == StrategyMode.LONG_TERM else "1h")
+            bench_sym, days=frames['execution'][1], interval=frames['execution'][0]
         )
     
     rs_analysis = analyze_relative_strength(
@@ -466,6 +462,23 @@ def analyze_instrument_lazy(
         atr_percentile=volatility.atr_percentile_rank,
         data_sufficient=execution_data is not None and not execution_data.empty,
     )
+
+    # ── Canonical trade plan — SINGLE SOURCE OF TRUTH for entry/stop/targets ──
+    # Built once from the FINAL volatility levels + structural context. Every UI
+    # surface (level card, Strategic Action, Battle Plan, scaling) renders from
+    # this so the numbers can never diverge.
+    trade_plan = build_trade_plan(
+        signal_direction=trade_signal.recommendation.value,
+        current_price=current_price,
+        volatility=volatility,
+        tech_indicators=tech_indicators,
+        is_actionable=trade_signal.trade_worthy,
+        or_data=_expert_or_data,
+    )
+
+    # Keep the Strategic Action scaling narrative numerically in sync with the
+    # final plan (it was generated earlier off the pre-recalc volatility).
+    trade_signal = finalize_trade_decision(trade_signal, trade_plan)
 
     # AI trade quality assessment (SRS V0.2 AI-FR-03) — advisory score
     # attached to the signal; never gates orders.
@@ -536,28 +549,6 @@ def analyze_instrument_lazy(
     except Exception as _sel_err:
         logger.warning(f"Strategy selection failed for {symbol}: {_sel_err}")
 
-    # ── Canonical trade plan — SINGLE SOURCE OF TRUTH for entry/stop/targets ──
-    # Built once from the FINAL volatility levels + structural context. Every UI
-    # surface (level card, Strategic Action, Battle Plan, scaling) renders from
-    # this so the numbers can never diverge.
-    trade_plan = build_trade_plan(
-        signal_direction=trade_signal.recommendation.value,
-        current_price=current_price,
-        volatility=volatility,
-        tech_indicators=tech_indicators,
-        is_actionable=trade_signal.trade_worthy,
-        or_data=_expert_or_data,
-    )
-
-    # Keep the Strategic Action scaling narrative numerically in sync with the
-    # final plan (it was generated earlier off the pre-recalc volatility).
-    if trade_plan and trade_plan.direction != "neutral":
-        trade_signal.scaling_plan = (
-            f"Stage 1 (De-risk): Exit 30% at ${trade_plan.take_profit_1:.2f} & move stop to break-even. "
-            f"Stage 2 (Profit): Exit 40% at ${trade_plan.take_profit_2:.2f}. "
-            f"Stage 3 (Runner): Leave 30% for ${trade_plan.take_profit_3:.2f} or trail by 2.0x ATR."
-        )
-
     # Build expert plan now that trade_signal.recommendation is final and the
     # canonical trade plan is available (numbers come from the plan).
     if _expert_or_data is not None:
@@ -569,6 +560,7 @@ def analyze_instrument_lazy(
             adx=float(strength.adx),
             session_ctx=session_ctx,
             trade_plan=trade_plan,
+            decision=trade_signal.trade_verdict,
         )
 
     # Selection of daily data for backtesting (1Y perspective)
@@ -581,8 +573,11 @@ def analyze_instrument_lazy(
 
     # P7: Session VWAP (intraday data — use expert_df 15min or exec hourly)
     from .analyzers.session_vwap_analyzer import calculate_session_vwap
-    vwap_source = pre_expert_df if pre_expert_df is not None and len(pre_expert_df) > 5 else pre_execution_df
-    session_vwap = calculate_session_vwap(vwap_source, current_price)
+    vwap_source = expert_source if expert_source is not None else execution_data
+    session_vwap = calculate_session_vwap(vwap_source, current_price) if mode != StrategyMode.LONG_TERM else None
+    trade_signal.evidence = build_decision_evidence(trade_signal, trend, strength, mode.value, current_price,
+        technical=tech_indicators, expert=expert_plan, session_vwap=session_vwap,
+        volume_profile=volume_profile, relative_strength=rs_analysis, volatility=volatility)
 
     # P8: Liquidity Map (top 3 per side)
     from .analyzers.liquidity_map_analyzer import calculate_liquidity_map
@@ -608,15 +603,6 @@ def analyze_instrument_lazy(
     # (trend first, then the composite recommendation) so the exit alert never
     # contradicts the displayed bias. If neither is directional, leave it None
     # and the analyzer reports "not applicable" instead of guessing a side.
-    exit_side = None
-    if trend.direction == Signal.BULLISH:
-        exit_side = "long"
-    elif trend.direction == Signal.BEARISH:
-        exit_side = "short"
-    elif trade_signal.recommendation == Signal.BULLISH:
-        exit_side = "long"
-    elif trade_signal.recommendation == Signal.BEARISH:
-        exit_side = "short"
 
     position_exit = analyze_position_exit(
         trend=trend,
@@ -624,7 +610,7 @@ def analyze_instrument_lazy(
         volatility=volatility,
         technical_indicators=tech_indicators,
         current_price=current_price,
-        assumed_position_side=exit_side,
+        position_confirmed=False,
         execution_data=execution_data,
         trade_plan=trade_plan,
     )
@@ -634,9 +620,9 @@ def analyze_instrument_lazy(
     if mode == StrategyMode.INTRADAY:
         from .analyzers.intraday_signal_generator import detect_intraday_signals_verbose
         # Fetch intraday timeframes: 4H, 1H, 15m
-        bars_4h = fetch_historical_data(symbol, days=30, interval="4h")
-        bars_1h = fetch_historical_data(symbol, days=14, interval="1h")
-        bars_15m = fetch_historical_data(symbol, days=3, interval="15m")
+        bars_4h = macro_data
+        bars_1h = pullback_data
+        bars_15m = execution_data
         intraday_signals, _ = detect_intraday_signals_verbose(
             symbol=symbol,
             name=name,
@@ -725,7 +711,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         # Check if we have a shared cache first to avoid re-calculating for every scheduler trigger
         if nexus_db.is_dynamo_enabled():
             cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=240)
-            if cached:
+            if _current_analysis_cache(cached):
                 logger.info(f"System scheduler: Serving cached results for {user_id}")
                 return cached.get('instruments', []), cached.get('weekly_performance', {}), cached.get('correlation_data', {}), cached.get('psychological_guardrail', {})
         
@@ -734,7 +720,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
     # 1. Check Cache First
     if nexus_db.is_dynamo_enabled():
         cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=240) # 4 min cache
-        if cached:
+        if _current_analysis_cache(cached):
             logger.info(f"Serving cached results for {user_id} ({mode.value})")
             from .models import InstrumentAnalysis, PerformanceSummary, CorrelationData, PsychologicalGuardrail
             # Reconstruct models from dict
@@ -776,18 +762,20 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
     
     # Performance Context: Intervals for scan
     from .models import StrategyMode
-    bench_interval = "1month" if mode == StrategyMode.LONG_TERM else "1day"
-    exec_interval = "1day" if mode == StrategyMode.LONG_TERM else "1h"
-    exec_days = 500 if mode == StrategyMode.LONG_TERM else 20
+    frames = ANALYSIS_TIMEFRAMES[mode.value]
+    bench_interval, bench_days = frames['macro']
+    exec_interval, exec_days = frames['execution']
 
     # 4. Optimized Benchmarks: Fetch once and share (BATCHED)
     global _BENCHMARK_CACHE
     now = time.time()
     
-    if now - _BENCHMARK_CACHE["timestamp"] < _BENCH_TTL and _BENCHMARK_CACHE["data"] is not None:
-        cache_age = round(now - _BENCHMARK_CACHE["timestamp"], 0)
+    cached_benchmarks = _BENCHMARK_CACHE
+    if (now - cached_benchmarks["timestamp"] < _BENCH_TTL and cached_benchmarks["data"] is not None
+            and cached_benchmarks.get('mode') == mode.value):
+        cache_age = round(now - cached_benchmarks["timestamp"], 0)
         logger.info(f"[BENCHMARKS] Cache hit (age={cache_age}s, TTL={_BENCH_TTL}s)")
-        benchmarks_data = _BENCHMARK_CACHE["data"]
+        benchmarks_data = cached_benchmarks["data"]
     else:
         logger.info(f"[BENCHMARKS] Cache miss or expired — fetching fresh via BATCH (bench={bench_interval}, exec={exec_interval})")
         from .data_fetcher import get_market_data_fetcher
@@ -795,7 +783,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         # Fetch SPX/BTC in their own batch — isolate DXY/TNX so a DXY failure
         # cannot contaminate the SPX/BTC chunk (DXY is invalid on some API plans)
         core_bench = ["SPX", "BTC"]
-        b_macro = shared_fetcher.fetch_batch_data(core_bench, interval=bench_interval, days=1000)
+        b_macro = shared_fetcher.fetch_batch_data(core_bench, interval=bench_interval, days=bench_days)
         b_exec  = shared_fetcher.fetch_batch_data(core_bench, interval=exec_interval, days=exec_days)
 
         # DXY / TNX are fetched via yfinance (free, no API key) in parallel with
@@ -817,7 +805,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         }
         bench_summary = {k: ('OK' if v is not None and not v.empty else 'MISSING') for k, v in benchmarks_data.items()}
         logger.info(f"[BENCHMARKS] Fetch result: {bench_summary}")
-        _BENCHMARK_CACHE = {"timestamp": now, "data": benchmarks_data}
+        _BENCHMARK_CACHE = {"timestamp": now, "data": benchmarks_data, "mode": mode.value}
 
     spy_bench = Signal.NEUTRAL
     btc_bench = Signal.NEUTRAL
@@ -828,17 +816,12 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
 
     # Commodity benchmark: use inverted DXY (weak dollar = bullish for WTI/XAU/XAG)
     # DXY direction is derived from a 20-bar MA comparison on the 60-day daily data.
-    commodity_bench = Signal.NEUTRAL
     _dxy_data = benchmarks_data.get("DXY")
-    if _dxy_data is not None and not _dxy_data.empty and len(_dxy_data) >= 20:
-        _dxy_close = _dxy_data['Close']
-        _dxy_ma = _dxy_close.rolling(20).mean().iloc[-1]
-        _dxy_cur = _dxy_close.iloc[-1]
-        if _dxy_cur > _dxy_ma * 1.005:    # Dollar strong → headwind for commodities
-            commodity_bench = Signal.BEARISH
-        elif _dxy_cur < _dxy_ma * 0.995:  # Dollar weak  → tailwind for commodities
-            commodity_bench = Signal.BULLISH
-        # else stays NEUTRAL (no beta filter applied)
+    commodity_bench = Signal(commodity_benchmark_direction(
+        _dxy_data['Close'].tolist() if _dxy_data is not None and not _dxy_data.empty else []))
+    # Dollar strong → headwind for commodities
+    # Dollar weak  → tailwind for commodities
+    # else stays NEUTRAL (no beta filter applied)
     logger.info(f"[BENCHMARKS] spy={spy_bench.value}, btc={btc_bench.value}, commodity(DXY-inv)={commodity_bench.value}")
             
     # 5. TIERED BATCH FETCH (The "Speed & Limit" Solution)
@@ -850,7 +833,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         shared_fetcher = get_market_data_fetcher()
         
     sym_list = [inst['symbol'] for inst in instruments]
-    exec_fetch_interval = "1day" if mode == StrategyMode.LONG_TERM else "1h"
+    exec_fetch_interval = frames['execution'][0]
     logger.info(f"[INSTRUMENTS] Fetching execution data for {sym_list} @ {exec_fetch_interval}")
     
     with ThreadPoolExecutor(max_workers=2) as batch_executor: # Reduced workers to 2 to prevent rate-limit "bursts"
@@ -859,7 +842,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
             shared_fetcher.fetch_batch_data, 
             sym_list, 
             interval=exec_fetch_interval, 
-            days=500 if mode == StrategyMode.LONG_TERM else 60  # SHORT_TERM: 60d×24h=1440 bars, enough for all indicators
+            days=frames['execution'][1]  # SHORT_TERM: 60d×24h=1440 bars, enough for all indicators
         )
         
         # Optional: Expert 15-minute data
@@ -896,15 +879,14 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         t_inst = time.time()
         try:
             # Benchmark assignment: crypto→BTC, commodity→inverted-DXY, equity→SPX
-            _COMMODITY_SYMS = {"WTI", "XAU", "XAG", "GOLD", "SILVER", "OIL"}
-            is_crypto = any(sub in sym for sub in ["BTC", "CRYPTO", "BITCOIN"]) or (len(sym) > 6 and "USD" in sym)
-            is_commodity = any(sub in sym for sub in _COMMODITY_SYMS)
+            is_crypto = benchmark_symbol(sym) == 'BTC'
+            is_commodity = benchmark_symbol(sym) == 'DXY'
             if is_crypto:
                 bench = btc_bench
                 bench_exec_df = benchmarks_data.get("BTC_exec")
             elif is_commodity:
                 bench = commodity_bench  # inverted DXY — correct driver for WTI/XAU/XAG
-                bench_exec_df = None     # no exec-level benchmark needed for commodities
+                bench_exec_df = benchmarks_data.get('DXY_exec')  # only execution-matched data may drive Alpha
             else:
                 bench = spy_bench
                 bench_exec_df = benchmarks_data.get("SPX_exec")
@@ -1099,7 +1081,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
     # If we have something in cache less than 5 minutes old, serve it fast.
     if not refresh and nexus_db.is_dynamo_enabled():
         cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=300)
-        if cached:
+        if _current_analysis_cache(cached):
             age_min = _cache_age_minutes(cached)
             logger.info(f"Fast-path: Serving cached {mode.value} for {user_id} (age={age_min}m)")
             resp = AnalysisResponse(**cached)
@@ -1115,7 +1097,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
         if not results and nexus_db.is_dynamo_enabled():
             # If fresh scan returned empty (e.g. TwelveData partial outage), try stale cache fallback
             stale = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=7200) # 2 hours
-            if stale:
+            if _current_analysis_cache(stale):
                 age_min = _cache_age_minutes(stale)
                 logger.warning(f"Fresh scan empty, falling back to STALE cache for {user_id} (age={age_min}m)")
                 resp = AnalysisResponse(**stale)
@@ -1164,7 +1146,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
         # 3. Emergency Fallback: Serve ANY cache available for this user (up to 4 hours)
         if nexus_db.is_dynamo_enabled():
             emergency_stale = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=14400)
-            if emergency_stale:
+            if _current_analysis_cache(emergency_stale):
                 age_min = _cache_age_minutes(emergency_stale)
                 logger.info(f"Returning EMERGENCY STALE data for {user_id} (age={age_min}m) due to error: {e}")
                 resp = AnalysisResponse(**emergency_stale)
@@ -1175,7 +1157,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
             
             # 4. Final Fallback: Serve the GLOBAL DEFAULT cache so the UI isn't blank for new users
             global_stale = nexus_db.get_latest_analysis_results("global_default", mode.value, max_age_seconds=14400)
-            if global_stale:
+            if _current_analysis_cache(global_stale):
                 age_min = _cache_age_minutes(global_stale)
                 logger.info(f"Returning GLOBAL DEFAULT cache for {user_id} (age={age_min}m) (fallback)")
                 resp = AnalysisResponse(**global_stale)
@@ -1211,20 +1193,25 @@ async def analyze_single(symbol: str, mode: Any = None, user_id: str = Depends(g
             name = inst['name']
             break
 
+    frames = ANALYSIS_TIMEFRAMES[mode.value]
+    bench_symbol = benchmark_symbol(symbol)
     # Fetch Benchmarks in parallel
     with ThreadPoolExecutor(max_workers=3) as executor:
-        f_spy = executor.submit(fetch_historical_data, "SPX", days=1000, interval=("1month" if mode == StrategyMode.LONG_TERM else "1day"))
-        f_dxy = executor.submit(fetch_historical_data, "DXY", days=30, interval="1day")
-        f_tnx = executor.submit(fetch_historical_data, "TNX", days=30, interval="1day")
+        f_spy = executor.submit(fetch_historical_data, 'BTC' if bench_symbol == 'BTC' else 'SPX',
+            days=frames['macro'][1], interval=frames['macro'][0])
+        f_dxy = executor.submit(_fetch_via_yfinance, 'DX-Y.NYB', 60)
+        f_tnx = executor.submit(_fetch_via_yfinance, '^TNX', 60)
         
         spy_df = f_spy.result()
         dxy_df = f_dxy.result()
         tnx_df = f_tnx.result()
     
     spy_bench_info = analyze_monthly_trend(spy_df, params.get('monthly', {}))
+    benchmark_direction = (Signal(commodity_benchmark_direction(dxy_df['Close'].tolist()
+        if dxy_df is not None and not dxy_df.empty else [])) if bench_symbol == 'DXY' else spy_bench_info.direction)
     
     analysis, _ = analyze_instrument_lazy(
-        symbol.upper(), name, params, spy_bench_info.direction, strategy_settings, 
+        symbol.upper(), name, params, benchmark_direction, strategy_settings,
         mode=mode, dxy_df=dxy_df, us10y_df=tnx_df
     )
     return analysis
@@ -1428,7 +1415,7 @@ def _latest_analysis_for(symbol: str, mode: str, user_id: str):
     except ValueError:
         m = StrategyMode.LONG_TERM
     cached = nexus_db.get_latest_analysis_results(user_id, m.value, max_age_seconds=3600)
-    if not cached:
+    if not _current_analysis_cache(cached):
         return None
     for inst in cached.get('instruments', []):
         if str(inst.get('symbol', '')).upper() == symbol.upper():

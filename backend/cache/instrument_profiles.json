@@ -3,6 +3,36 @@
   "regime_counts": {
    "TRENDING_BULL": 0,
    "TRENDING_BEAR": 0,
+   "RANGING": 2,
+   "ELEVATED_VOL": 0,
+   "ABNORMAL": 0,
+   "UNKNOWN": 0
+  },
+  "sample_count": 2,
+  "trade_worthy_count": 0,
+  "quality_score_sum": 70.0,
+  "quality_scored_count": 2,
+  "directional_count": 2,
+  "first_seen": "2026-12-25T15:28:55.421575+00:00",
+  "last_seen": "2026-12-26T15:21:56.163814+00:00",
+  "model_version": "profile-rules-v1",
+  "recent_observations": [
+   [
+    "RANGING",
+    35,
+    false
+   ],
+   [
+    "RANGING",
+    35,
+    false
+   ]
+  ]
+ },
+ "WTI": {
+  "regime_counts": {
+   "TRENDING_BULL": 0,
+   "TRENDING_BEAR": 0,
    "RANGING": 1,
    "ELEVATED_VOL": 0,
    "ABNORMAL": 0,
@@ -13,8 +43,33 @@
   "quality_score_sum": 35.0,
   "quality_scored_count": 1,
   "directional_count": 1,
-  "first_seen": "2026-12-25T15:28:55.421575+00:00",
-  "last_seen": "2026-12-25T15:28:55.421575+00:00",
+  "first_seen": "2026-12-26T15:22:01.344151+00:00",
+  "last_seen": "2026-12-26T15:22:01.344151+00:00",
+  "model_version": "profile-rules-v1",
+  "recent_observations": [
+   [
+    "RANGING",
+    35,
+    false
+   ]
+  ]
+ },
+ "BTC": {
+  "regime_counts": {
+   "TRENDING_BULL": 0,
+   "TRENDING_BEAR": 0,
+   "RANGING": 1,
+   "ELEVATED_VOL": 0,
+   "ABNORMAL": 0,
+   "UNKNOWN": 0
+  },
+  "sample_count": 1,
+  "trade_worthy_count": 0,
+  "quality_score_sum": 35.0,
+  "quality_scored_count": 1,
+  "directional_count": 1,
+  "first_seen": "2026-12-26T15:22:15.531630+00:00",
+  "last_seen": "2026-12-26T15:22:15.531630+00:00",
   "model_version": "profile-rules-v1",
   "recent_observations": [
    [

@@ -23,7 +23,7 @@ describe('Live account automation controls', () => {
       'createAutomationPlan', 'deleteUnusedAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
     service.getExecutionDecisions.and.returnValue(of({ decisions: [] }));
     service.getManagedActions.and.returnValue(of({ actions: [] }));
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: false,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true, execution_enabled: false,
       storage_ready: true, account_id: 'live-account', currency: 'SGD', balance: 10000, equity: 10000 }));
     service.getAutomationPlans.and.returnValue(of({ plans: [plan] }));
     service.getAutomationActivity.and.returnValue(of({ decisions: [] }));
@@ -66,7 +66,7 @@ describe('Live account automation controls', () => {
     fixture.detectChanges();
     const component = fixture.componentInstance;
     const managed = { ...plan, management: { enabled: true, break_even: true, trailing: true, partial_exits: true, pyramiding: true } };
-    component.account.set({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: true,
+    component.account.set({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true, execution_enabled: true,
       storage_ready: true, account_id: plan.account_id, currency: 'SGD', management_enabled: false, campaign_enabled: false });
     component.plans.set([managed]);
     component.confirmed.add(plan.plan_id); component.managementConfirmed.add(plan.plan_id);
@@ -195,7 +195,7 @@ describe('Live account automation controls', () => {
   });
 
   it('requires real-money acknowledgement and the exact account ID even after server activation', () => {
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
       execution_enabled: true, storage_ready: true, account_id: 'live-account', currency: 'SGD' }));
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     fixture.detectChanges();
@@ -211,7 +211,7 @@ describe('Live account automation controls', () => {
   });
 
   it('never arms a legacy practice plan on the live account', () => {
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
       execution_enabled: true, storage_ready: true, account_id: 'live-account', currency: 'SGD' }));
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     fixture.detectChanges();
@@ -256,7 +256,7 @@ describe('Live account automation controls', () => {
   });
 
   it('does not arm a live draft saved under superseded trade-level rules', () => {
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
       execution_enabled: true, storage_ready: true, account_id: 'live-account', currency: 'SGD' }));
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     fixture.detectChanges();
@@ -284,7 +284,7 @@ describe('Live account automation controls', () => {
     fixture.detectChanges();
     const component = fixture.componentInstance;
     const managed = { ...plan, management: { enabled: true, break_even: true, trailing: true, partial_exits: true, pyramiding: true } };
-    component.account.set({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: true,
+    component.account.set({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true, execution_enabled: true,
       storage_ready: true, account_id: 'live-account', currency: 'SGD', management_enabled: true, campaign_enabled: true });
     component.confirmed.add(plan.plan_id);
     component.accountConfirmations[plan.plan_id] = 'live-account';
@@ -301,7 +301,7 @@ describe('Live account automation controls', () => {
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     fixture.detectChanges();
     const component = fixture.componentInstance;
-    component.account.set({ connected: true, environment: 'live', execution_enabled: false, account_id: 'live-account', management_enabled: true });
+    component.account.set({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', execution_enabled: false, account_id: 'live-account', management_enabled: true });
     const item = { symbol: 'EURUSD', request_id: 'attempt', trade_id: '42', account_id: 'live-account', environment: 'live' as const,
       evaluated_at: '2026-12-25T12:00:00Z', status: 'OPEN', approved: true, order_placed: true };
     component.closePosition(item);
@@ -319,7 +319,7 @@ describe('Live account automation controls', () => {
     component.managementConfirmed.add(plan.plan_id);
     component.accountConfirmations[plan.plan_id] = plan.account_id;
     component.draft.name = 'Live draft';
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'practice', allocation_eligible: true,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'practice', allocation_eligible: true,
       execution_enabled: false, account_id: 'demo-account', currency: 'USD' }));
     service.getAutomationPlans.and.returnValue(of({ plans: [] }));
     component.switchEnvironment('practice');
@@ -340,7 +340,7 @@ describe('Live account automation controls', () => {
   });
 
   it('requires demo confirmation and the exact demo account ID, without accepting a live plan', () => {
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'practice', allocation_eligible: true,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'practice', allocation_eligible: true,
       execution_enabled: true, storage_ready: true, account_id: 'demo-account', currency: 'USD' }));
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     const component = fixture.componentInstance;
@@ -359,7 +359,7 @@ describe('Live account automation controls', () => {
   });
 
   it('saves a demo-only draft with the selected account currency', () => {
-    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'practice', allocation_eligible: true,
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'practice', allocation_eligible: true,
       execution_enabled: false, storage_ready: true, account_id: 'demo-account', currency: 'USD' }));
     const fixture = TestBed.createComponent(PracticeAutomationComponent);
     const component = fixture.componentInstance;
@@ -419,6 +419,18 @@ describe('Live account automation controls', () => {
     pending.next({ symbol: 'SPX', environment: 'live', evaluated_at: '', approved: true, order_placed: false });
     expect(component.lastDecision()).toBeNull();
     expect(component.environment).toBe('practice');
+  });
+
+  it('rejects nonempty superseded versions using the server policy, not a hardcoded UI version', () => {
+    const component = TestBed.createComponent(PracticeAutomationComponent).componentInstance;
+    component.account.set({ connected: true, level_policy_version: 'current-server-policy', environment: 'live',
+      account_id: plan.account_id, currency: 'SGD', execution_enabled: true, storage_ready: true, allocation_eligible: true });
+    component.confirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = plan.account_id;
+    expect(component.canArm(plan)).toBeFalse();
+    expect(component.armingBlockers(plan).join(' ')).toContain('outdated analysis rules');
+    expect(component.hasCurrentRules({ ...plan, level_policy_version: 'current-server-policy' })).toBeTrue();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
   });
 
   it('uses the broker outcome instead of a stale plan status', () => {

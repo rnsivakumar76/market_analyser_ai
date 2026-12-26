@@ -140,7 +140,8 @@ def update_action(user_id, action, expected='SUBMITTING'):
 
 @contextmanager
 def account_lock(account_id):
-    scope = account_id if execution_config.environment() == 'live' else f'practice#{account_id}'
+    scope = (account_id if execution_config.environment() == 'live' else f'practice#{account_id}') \
+        if execution_config.broker() == 'oanda' else f'capital#{account_id}'
     lock_key = {'PK': f'PRACTICE_ACCOUNT#{scope}', 'SK': 'LOCK'}
     token = uuid.uuid4().hex
     expires = int(time.time()) + EXEC_ACCOUNT_LOCK_SECONDS

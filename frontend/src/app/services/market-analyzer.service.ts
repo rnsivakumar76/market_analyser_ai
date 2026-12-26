@@ -277,7 +277,16 @@ export interface OilMarketContext {
   warnings: string[];
 }
 
+export interface DecisionReading {
+  source: string;
+  value: string;
+  impact: 'supports' | 'opposes' | 'context';
+  detail: string;
+}
+
 export interface TradeSignal {
+  entry_blockers?: string[];
+  evidence?: DecisionReading[];
   recommendation: 'bullish' | 'bearish' | 'neutral';
   score: number;
   reasons: string[];
@@ -494,7 +503,7 @@ export interface PullbackWarningAnalysis {
 }
 
 export interface RelativeStrengthAnalysis {
-  is_outperforming: boolean;
+  is_outperforming: boolean | null;
   symbol_return: number;
   benchmark_return: number;
   alpha: number;
@@ -514,6 +523,7 @@ export interface ExpertTradePlan {
 export type StrategyMode = 'long_term' | 'short_term' | 'intraday';
 
 export interface PositionExitAnalysis {
+  position_confirmed?: boolean;
   should_exit: boolean;
   exit_urgency: 'IMMEDIATE' | 'HIGH' | 'MODERATE' | 'LOW' | 'NONE';
   exit_reason: string;
@@ -543,6 +553,8 @@ export interface TradePlan {
   target_basis: string;
   invalidation?: number | null;
   narrative: string;
+  validation_errors?: string[];
+  entry_ready?: boolean;
 }
 
 export interface InstrumentAnalysis {
@@ -610,6 +622,8 @@ export interface ManagedAction {
 }
 
 export interface PracticeAccount {
+  broker?: 'oanda' | 'capital';
+  level_policy_version?: string;
   management_enabled?: boolean;
   campaign_enabled?: boolean;
   owner_authorized?: boolean;
@@ -632,6 +646,7 @@ export interface PracticeAccount {
 
 export interface AutomationPlanInput {
   management?: ManagementPolicy;
+  broker?: 'oanda' | 'capital';
   environment?: 'live' | 'practice';
   allocation_currency?: string;
   name: string;
@@ -698,6 +713,7 @@ export interface BrokerTradeStatus {
 }
 
 export interface ExecutionDecision {
+  broker?: 'oanda' | 'capital';
   management_warning?: string | null;
   management_checked_at?: string | null;
   environment?: 'practice' | 'live';
@@ -1040,56 +1056,60 @@ export class MarketAnalyzerService {
     return this.http.get<CapitalMarketDetails>(`${this.apiUrl}/capital/markets/${encodeURIComponent(epic)}`);
   }
 
-  private tradingQuery(environment?: string): string {
-    return environment ? `?environment=${encodeURIComponent(environment)}` : '';
+  private tradingQuery(environment?: string, broker?: string): string {
+    const params = new URLSearchParams();
+    if (environment) params.set('environment', environment);
+    if (broker && broker !== 'oanda') params.set('broker', broker);
+    const query = params.toString();
+    return query ? `?${query}` : '';
   }
 
-  getPracticeAccount(environment?: string): Observable<PracticeAccount> {
-    return this.http.get<PracticeAccount>(`${this.apiUrl}/automation/account${this.tradingQuery(environment)}`);
+  getPracticeAccount(environment?: string, broker?: string): Observable<PracticeAccount> {
+    return this.http.get<PracticeAccount>(`${this.apiUrl}/automation/account${this.tradingQuery(environment, broker)}`);
   }
 
-  getAutomationPlans(environment?: string): Observable<{ plans: AutomationPlan[] }> {
-    return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans${this.tradingQuery(environment)}`);
+  getAutomationPlans(environment?: string, broker?: string): Observable<{ plans: AutomationPlan[] }> {
+    return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans${this.tradingQuery(environment, broker)}`);
   }
 
   deleteUnusedAutomationPlan(plan: AutomationPlan, confirmName: string): Observable<AutomationPlan> {
-    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(plan.plan_id)}/delete${this.tradingQuery(plan.environment)}`, {
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(plan.plan_id)}/delete${this.tradingQuery(plan.environment, plan.broker)}`, {
       confirm: true, account_id: plan.account_id, confirm_name: confirmName, version: plan.version,
     });
   }
 
   createAutomationPlan(plan: AutomationPlanInput): Observable<AutomationPlan> {
-    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans${this.tradingQuery(plan.environment)}`, plan);
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans${this.tradingQuery(plan.environment, plan.broker)}`, plan);
   }
 
-  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive', context?: { environment?: string; account_id: string; confirm_management?: boolean }): Observable<AutomationPlan> {
+  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive', context?: { environment?: string; broker?: string; account_id: string; confirm_management?: boolean }): Observable<AutomationPlan> {
     const live = context?.environment === 'live';
-    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}${this.tradingQuery(context?.environment)}`, {
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}${this.tradingQuery(context?.environment, context?.broker)}`, {
       confirm_practice: action === 'arm' && !live, confirm_live: action === 'arm' && live, account_id: context?.account_id,
       confirm_management: action === 'arm' && context?.confirm_management === true,
     });
   }
 
-  getManagedActions(environment?: string): Observable<{ actions: ManagedAction[] }> {
-    return this.http.get<{ actions: ManagedAction[] }>(`${this.apiUrl}/automation/management/actions${this.tradingQuery(environment)}`);
+  getManagedActions(environment?: string, broker?: string): Observable<{ actions: ManagedAction[] }> {
+    return this.http.get<{ actions: ManagedAction[] }>(`${this.apiUrl}/automation/management/actions${this.tradingQuery(environment, broker)}`);
   }
 
-  closeManagedTrade(id: string, actionId: string, accountId: string, live: boolean): Observable<ManagedAction> {
-    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/close${this.tradingQuery(live ? 'live' : 'practice')}`, {
+  closeManagedTrade(id: string, actionId: string, accountId: string, live: boolean, broker?: string): Observable<ManagedAction> {
+    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/close${this.tradingQuery(live ? 'live' : 'practice', broker)}`, {
       action_id: actionId, account_id: accountId, confirm: true, confirm_live: live,
     });
   }
 
-  reconcileManagedAction(id: string, environment?: string): Observable<ManagedAction> {
-    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/management/actions/${encodeURIComponent(id)}/reconcile${this.tradingQuery(environment)}`, {});
+  reconcileManagedAction(id: string, environment?: string, broker?: string): Observable<ManagedAction> {
+    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/management/actions/${encodeURIComponent(id)}/reconcile${this.tradingQuery(environment, broker)}`, {});
   }
 
-  getAutomationActivity(environment?: string): Observable<{ decisions: ExecutionDecision[] }> {
-    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/automation/activity${this.tradingQuery(environment)}`);
+  getAutomationActivity(environment?: string, broker?: string): Observable<{ decisions: ExecutionDecision[] }> {
+    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/automation/activity${this.tradingQuery(environment, broker)}`);
   }
 
-  reconcileAutomationAttempt(id: string, environment?: string): Observable<ExecutionDecision> {
-    return this.http.post<ExecutionDecision>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/reconcile${this.tradingQuery(environment)}`, {});
+  reconcileAutomationAttempt(id: string, environment?: string, broker?: string): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/reconcile${this.tradingQuery(environment, broker)}`, {});
   }
 
   evaluateExecution(symbol: string, mode: string = 'long_term', environment?: string): Observable<ExecutionDecision> {

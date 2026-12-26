@@ -6,7 +6,7 @@ from domain.constants import MANAGEMENT_POLICY_VERSION, MANAGEMENT_TRAIL_START_R
 from domain.trading.management import favorable_r, target_reached
 from .analyzers.trade_plan_builder import build_managed_stop
 from .models import TradePlan
-from . import automation_store as storage, practice_broker as broker, execution_config
+from . import automation_store as storage, broker_dispatch as broker, execution_config
 from .practice_execution import require_owner
 
 

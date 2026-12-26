@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Optional
+from math import isfinite
 
 from ..constants import (
     SIGNAL_WEIGHT_TREND,
@@ -335,3 +336,35 @@ def classify_recommendation(score: int, threshold: int) -> tuple[str, bool]:
     if score <= -20:
         return BEARISH, False
     return NEUTRAL, False
+
+
+def commodity_benchmark_direction(closes):
+    from ..constants import SIGNAL_DXY_BENCHMARK_PERIOD, SIGNAL_DXY_BENCHMARK_BAND
+    window = list(closes)[-SIGNAL_DXY_BENCHMARK_PERIOD:]
+    if len(window) < SIGNAL_DXY_BENCHMARK_PERIOD or not all(isfinite(value) and value > 0 for value in window):
+        return NEUTRAL
+    mean = sum(window) / SIGNAL_DXY_BENCHMARK_PERIOD
+    if window[-1] > mean * (1 + SIGNAL_DXY_BENCHMARK_BAND):
+        return BEARISH
+    if window[-1] < mean * (1 - SIGNAL_DXY_BENCHMARK_BAND):
+        return BULLISH
+    return NEUTRAL
+
+
+def benchmark_symbol(symbol):
+    from ..constants import SIGNAL_CRYPTO_SYMBOL_TOKENS, SIGNAL_COMMODITY_SYMBOL_TOKENS
+    symbol = symbol.upper()
+    if any(token in symbol for token in SIGNAL_CRYPTO_SYMBOL_TOKENS):
+        return 'BTC'
+    if any(token in symbol for token in SIGNAL_COMMODITY_SYMBOL_TOKENS):
+        return 'DXY'
+    return 'SPX'
+
+
+def relative_strength_returns(symbol_start, symbol_end, benchmark_start, benchmark_end):
+    if not all(isfinite(value) and value > 0 for value in (symbol_start, symbol_end, benchmark_start, benchmark_end)):
+        raise ValueError('Relative strength requires finite positive prices')
+    symbol_return = (symbol_end / symbol_start - 1) * 100
+    benchmark_return = (benchmark_end / benchmark_start - 1) * 100
+    alpha = symbol_return - benchmark_return
+    return symbol_return, benchmark_return, alpha, (None if alpha == 0 else alpha > 0)

@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from domain.constants import (EXEC_MAX_RISK_PCT_TRADE, EXEC_DEFAULT_MIN_QUALITY, EXEC_MAX_AUTOMATION_DAYS,
                               EXEC_DEFAULT_AUTOMATION_HOURS, EXEC_MAX_RISK_PCT_AGGREGATE,
                               EXEC_MAX_DAILY_LOSS_PCT, EXEC_MAX_OPEN_POSITIONS, EXEC_MAX_ENTRY_DEVIATION_PCT,
-                              EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY)
+                              EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY, EXEC_LEVEL_POLICY_VERSION)
 from enum import Enum
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -133,7 +133,7 @@ class StrengthAnalysis(BaseModel):
 
 
 class RelativeStrengthAnalysis(BaseModel):
-    is_outperforming: bool
+    is_outperforming: Optional[bool] = None
     symbol_return: float
     benchmark_return: float
     alpha: float
@@ -228,7 +228,16 @@ class TradeQuality(BaseModel):
     model_version: str = "trade-quality-rules-v1"
 
 
+class DecisionReading(BaseModel):
+    source: str
+    value: str
+    impact: Literal['supports', 'opposes', 'context']
+    detail: str = ''
+
+
 class TradeSignal(BaseModel):
+    entry_blockers: List[str] = []
+    evidence: List[DecisionReading] = []
     recommendation: Signal
     score: int  # -100 to +100
     reasons: List[str]
@@ -268,6 +277,8 @@ class TradePlan(BaseModel):
     target_basis: str = ""               # scale-out ladder description
     invalidation: Optional[float] = None # structural level that voids the plan
     narrative: str = ""
+    validation_errors: List[str] = []
+    entry_ready: bool = False
 
 
 class PositionSizing(BaseModel):
@@ -585,6 +596,7 @@ class ManagedActionsResponse(BaseModel):
 
 class AutomationPlanRequest(BaseModel):
     management: ManagementPolicy = Field(default_factory=ManagementPolicy)
+    broker: Literal['oanda', 'capital'] = 'oanda'
     environment: Literal['practice', 'live'] = 'practice'
     allocation_currency: Optional[str] = None
     name: str = Field(min_length=1, max_length=80)
@@ -874,8 +886,10 @@ class CapitalPositionsResponse(CapitalContext):
 
 
 class PracticeAccountStatus(BaseModel):
+    level_policy_version: str = EXEC_LEVEL_POLICY_VERSION
     limits: PracticeExecutionLimits = Field(default_factory=PracticeExecutionLimits)
     connected: bool
+    broker: str = 'oanda'
     environment: Literal['practice', 'live'] = 'practice'
     owner_authorized: bool = True
     authenticated_user_id: Optional[str] = None
@@ -990,6 +1004,7 @@ class PracticeExecutionDecision(BaseModel):
     mode: Optional[StrategyMode] = None
     canonical_plan: Optional['TradePlan'] = None
     execution_reward_risk: Optional[float] = None
+    broker: Literal['oanda', 'capital'] = 'oanda'
     environment: Literal['practice', 'live'] = 'practice'
     risk_basis: Optional[float] = None
     symbol: str
@@ -1094,6 +1109,7 @@ class SignalScanResult(BaseModel):
 
 class PositionExitAnalysis(BaseModel):
     """Systematic loss-cutting analysis for existing positions."""
+    position_confirmed: bool = False
     should_exit: bool
     exit_urgency: str  # "IMMEDIATE" | "HIGH" | "MODERATE" | "LOW" | "NONE"
     exit_reason: str

@@ -385,9 +385,10 @@ def test_worker_checks_both_environments_independently_and_restores_context(monk
     with execution_config.use_environment('live'):
         result = asyncio.run(automation.run_cycle())
         assert execution_config.environment() == 'live'
-    assert seen == ['practice', 'live']
+    assert seen == ['practice', 'live', 'practice']
     assert result['environments']['practice']['status'] == 'BLOCKED'
     assert result['environments']['live']['status'] == 'CHECKED'
+    assert result['environments']['capital']['status'] == 'BLOCKED'
 
 
 def test_both_accounts_receive_management_checks_before_entry_analysis(setup, monkeypatch):
@@ -401,7 +402,7 @@ def test_both_accounts_receive_management_checks_before_entry_analysis(setup, mo
         return {'status': 'CHECKED'}
     monkeypatch.setattr(automation, 'run_environment_cycle', entry_cycle)
     asyncio.run(automation.run_cycle())
-    assert seen == ['manage-practice', 'manage-live', 'entry-practice', 'entry-live']
+    assert seen == ['manage-practice', 'manage-live', 'entry-practice', 'entry-live', 'entry-practice']
 
 
 def test_demo_management_runs_with_entries_off_and_does_not_enable_live_management(setup, monkeypatch):

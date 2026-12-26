@@ -1,0 +1,215 @@
+import copy
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from requests.structures import CaseInsensitiveDict
+
+from app import automation, automation_store, capital_broker as broker, capital_exec_broker as exec_broker
+from app import execution_config, practice_access
+from app.practice_access import get_practice_owner
+from test_automation import ApiClient, RULES
+
+
+@pytest.fixture
+def demo(monkeypatch):
+    for key, value in {'CAPITAL_DEMO_ENABLED': 'true', 'CAPITAL_DEMO_EXECUTION_ENABLED': 'true',
+                       'CAPITAL_DEMO_API_KEY': 'test-capital-key', 'CAPITAL_DEMO_IDENTIFIER': 'demo@example.invalid',
+                       'CAPITAL_DEMO_API_PASSWORD': 'test-custom-password', 'CAPITAL_DEMO_ACCOUNT_ID': 'demo-account',
+                       'AUTOMATION_OWNER_ID': 'owner', 'JWT_SECRET_KEY': 'test-secret'}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(broker, '_client', None)
+    monkeypatch.setattr(broker, '_discovery_client', None)
+    monkeypatch.setattr(broker, '_execution_client', None)
+    clock = [1000.0]
+    monkeypatch.setattr(broker.time, 'monotonic', lambda: clock[0])
+    now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+    state = SimpleNamespace(calls=[], rejected=False, missing_stop=False, status=200)
+    state.login = {'currentAccountId': 'demo-account', 'currencyIsoCode': 'USD', 'accountType': 'CFD'}
+    state.account = {'accountId': 'demo-account', 'currency': 'USD', 'status': 'ENABLED', 'accountType': 'CFD',
+                     'balance': {'balance': 10000, 'deposit': 9990, 'profitLoss': 10, 'available': 9000}}
+    state.detail = {'instrument': {'epic': 'GOLD', 'instrumentType': 'COMMODITIES', 'currency': 'USD',
+                                    'lotSize': 1, 'marginFactor': 5, 'marginFactorUnit': 'PERCENTAGE'},
+                    'snapshot': {'bid': 2000, 'offer': 2000.5, 'marketStatus': 'TRADEABLE',
+                                 'decimalPlaces': 1, 'updateTimeUTC': now},
+                    'dealingRules': {'minDealSize': {'unit': 'CONTRACTS', 'value': 0.5},
+                                     'maxDealSize': {'unit': 'CONTRACTS', 'value': 1000},
+                                     'minSizeIncrement': {'unit': 'CONTRACTS', 'value': 0.1},
+                                     'minStopOrProfitDistance': {'unit': 'POINTS', 'value': 1}}}
+    state.positions = []
+
+    def request(method, url, **kwargs):
+        assert url.startswith(broker.DEMO_ORIGIN + '/')
+        assert kwargs['allow_redirects'] is False
+        state.calls.append((method, url, kwargs))
+        path = url.removeprefix(broker.DEMO_ORIGIN)
+        if method == 'POST' and path == '/session':
+            data = state.login
+        elif (method, path) == ('GET', '/session'):
+            data = {'accountId': 'demo-account'}
+        elif (method, path) == ('GET', '/accounts'):
+            data = {'accounts': [state.account]}
+        elif (method, path) == ('GET', '/positions'):
+            data = {'positions': state.positions}
+        elif (method, path) == ('POST', '/positions'):
+            body = kwargs['json']
+            opened = {'position': {'dealId': 'deal-1', 'direction': body['direction'], 'size': float(body['size']),
+                                   'level': 2000.4, 'profitLevel': float(body['profitLevel']),
+                                   **({} if state.missing_stop else {'stopLevel': float(body['stopLevel'])})},
+                      'market': {'epic': body['epic'], 'bid': 2000, 'offer': 2000.5}}
+            state.positions = [*state.positions, opened]
+            data = {'dealReference': 'ref-1'}
+        elif path == '/confirms/ref-1':
+            data = {'dealStatus': 'REJECTED' if state.rejected else 'ACCEPTED', 'dealId': 'deal-1',
+                    'epic': 'GOLD', 'direction': 'BUY', 'level': 2000.4}
+        elif path == '/markets/GOLD':
+            data = state.detail
+        elif path == '/workingorders':
+            data = {'workingOrders': []}
+        elif path == '/history/transactions':
+            data = {'transactions': [{'transactionType': 'DEAL', 'profitAndLoss': -5},
+                                     {'transactionType': 'DEPOSIT', 'profitAndLoss': 0}]}
+        elif path == '/history/activity':
+            data = {'activities': []}
+        else:
+            raise AssertionError((method, path))
+        headers = CaseInsensitiveDict({'CST': 'test-cst', 'X-SECURITY-TOKEN': 'test-security'})
+        return SimpleNamespace(status_code=state.status, headers=headers, json=lambda: copy.deepcopy(data))
+    monkeypatch.setattr(broker.requests, 'request', request)
+    return state
+
+
+def test_execution_transport_blocks_writes_without_the_exec_switch(demo, monkeypatch):
+    monkeypatch.setenv('CAPITAL_DEMO_EXECUTION_ENABLED', 'false')
+    client = broker.execution_client()
+    with pytest.raises(broker.CapitalError, match='execution is disabled'):
+        client.write('POST', '/positions', {'epic': 'GOLD'})
+    with pytest.raises(broker.CapitalError):
+        client.write('DELETE', '/positions/deal-1')
+    assert not any(call[0] == 'POST' and not call[1].endswith('/session') for call in demo.calls)
+
+
+def test_read_only_client_never_writes_even_when_execution_is_enabled(demo):
+    client = broker.client()
+    for method, path in (('POST', '/positions'), ('DELETE', '/positions/deal-1'), ('GET', '/confirms/ref-1')):
+        with pytest.raises(broker.CapitalError):
+            client._send(method, path)
+    assert not any(call[0] == 'POST' and not call[1].endswith('/session') for call in demo.calls)
+
+
+def test_snapshot_builds_oanda_contract_shape(demo):
+    snap = exec_broker.snapshot('XAU')
+    assert snap['instrument'] == 'GOLD'
+    assert snap['account_id'] == 'demo-account'
+    assert snap['currency'] == 'USD'
+    assert snap['conversion'] == 1
+    assert snap['metadata']['displayPrecision'] == 1
+    assert snap['metadata']['tradeUnitsPrecision'] == 1
+    assert snap['metadata']['minimumTradeSize'] == 0.5
+    assert snap['quotes']['asks'][0]['price'] == '2000.5'
+    assert snap['daily_losses'] == [-5, 0]
+    assert snap['last_transaction_id']
+
+
+def test_snapshot_rejects_unmapped_symbols(demo):
+    with pytest.raises(ValueError, match='EPIC mapping'):
+        exec_broker.snapshot('DOGE')
+
+
+@pytest.mark.parametrize('field,value', [('currency', 'EUR'), ('marketStatus', 'CLOSED')])
+def test_snapshot_fails_closed_on_non_usd_or_untradeable_market(demo, field, value):
+    if field == 'currency':
+        demo.detail['instrument']['currency'] = value
+    else:
+        demo.detail['snapshot']['marketStatus'] = value
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+
+
+def test_snapshot_blocks_positions_without_protection(demo):
+    demo.positions = [{'position': {'dealId': 'd1', 'direction': 'BUY', 'size': 1, 'level': 2000},
+                       'market': {'epic': 'GOLD', 'bid': 2000, 'offer': 2001}}]
+    with pytest.raises(ValueError, match='protective stop'):
+        exec_broker.snapshot('XAU')
+
+
+def test_submit_posts_market_order_and_confirms_protection(demo):
+    snap = exec_broker.snapshot('XAU')
+    intent = {'direction': 'long', 'units': 2.0, 'stop_loss': 1990.0, 'take_profit': 2020.0, 'price_bound': 2001.0}
+    response = exec_broker.submit(intent, snap, 'req-1')
+    assert response['orderFillTransaction']['tradeOpened']['tradeID'] == 'deal-1'
+    assert 'stopLossOrderTransaction' in response
+    post = next(call for call in demo.calls if call[0] == 'POST' and call[1].endswith('/positions'))
+    body = post[2]['json']
+    assert body == {'epic': 'GOLD', 'direction': 'BUY', 'size': '2.0', 'orderType': 'MARKET',
+                    'forceOpen': True, 'guaranteedStop': False, 'stopLevel': '1990.0', 'profitLevel': '2020.0'}
+
+
+def test_submit_rejected_fill_never_confirms_a_trade(demo):
+    demo.rejected = True
+    snap = exec_broker.snapshot('XAU')
+    intent = {'direction': 'long', 'units': 2.0, 'stop_loss': 1990.0, 'take_profit': 2020.0, 'price_bound': 2001.0}
+    response = exec_broker.submit(intent, snap, 'req-1')
+    assert 'orderCancelTransaction' in response
+    assert 'orderFillTransaction' not in response
+
+
+def test_submit_without_confirmed_stop_stays_ambiguous(demo):
+    demo.missing_stop = True
+    snap = exec_broker.snapshot('XAU')
+    intent = {'direction': 'long', 'units': 2.0, 'stop_loss': 1990.0, 'take_profit': 2020.0, 'price_bound': 2001.0}
+    response = exec_broker.submit(intent, snap, 'req-1')
+    assert 'orderFillTransaction' in response
+    assert 'stopLossOrderTransaction' not in response
+
+
+def test_trade_status_maps_position_and_detects_closure(demo):
+    demo.positions = [{'position': {'dealId': 'deal-1', 'direction': 'SELL', 'size': 1.5, 'level': 1990,
+                                    'upl': -3, 'stopLevel': 2000, 'profitLevel': 1970},
+                       'market': {'epic': 'GOLD', 'bid': 2000, 'offer': 2000.5}}]
+    trade = exec_broker.trade_status('deal-1')
+    assert trade['state'] == 'OPEN'
+    assert trade['instrument'] == 'GOLD'
+    assert trade['currentUnits'] == '-1.5'
+    assert trade['has_protective_stop'] and trade['stop_loss'] == '2000'
+    assert trade['take_profit_state'] == 'PENDING'
+
+
+def test_unknown_trade_never_reports_closed(demo):
+    with pytest.raises(ValueError):
+        exec_broker.trade_status('missing-deal')
+
+
+def test_management_and_reconcile_paths_are_refused(demo):
+    with pytest.raises(ValueError):
+        exec_broker.management_market('XAU')
+    with pytest.raises(ValueError):
+        exec_broker.request('GET', '/orders/@nexus-1')
+
+
+def test_broker_dimension_scopes_records_switches_and_accounts(monkeypatch):
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'true')
+    monkeypatch.setenv('CAPITAL_DEMO_EXECUTION_ENABLED', 'true')
+    monkeypatch.setenv('CAPITAL_DEMO_ACCOUNT_ID', 'demo-account')
+    with execution_config.use_environment('practice'):
+        assert execution_config.broker() == 'oanda'
+        assert execution_config.enabled()
+        record = {'environment': 'practice', 'account_id': 'any'}
+        assert execution_config.matches_record(record)
+        with execution_config.use_broker('capital'):
+            assert execution_config.enabled()
+            assert execution_config.account_id() == 'demo-account'
+            assert not execution_config.matches_record(record)
+            assert not execution_config.management_enabled()
+            assert not execution_config.campaign_enabled()
+            assert execution_config.matches_record({**record, 'broker': 'capital', 'account_id': 'demo-account'})
+
+
+@pytest.mark.parametrize('method,path', [('GET', '/api/automation/account?broker=capital&environment=live')])
+def test_capital_cannot_select_a_live_environment(demo, method, path):
+    app = FastAPI()
+    app.include_router(automation.router)
+    app.dependency_overrides[get_practice_owner] = lambda: 'owner'
+    response = ApiClient(app).request(method, path)
+    assert response.status_code == 422

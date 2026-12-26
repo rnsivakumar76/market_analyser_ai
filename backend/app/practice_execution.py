@@ -7,7 +7,7 @@ from domain.constants import EXEC_MAX_ANALYSIS_AGE_SECONDS, EXEC_MAX_RISK_PCT_TR
 from domain.trading.levels import reward_risk
 from domain.trading.practice import finite_positive, conservative_loss_pct, account_risk_pct, effective_risk_pct
 from domain.trading.risk_gateway import AccountState, evaluate_intent
-from . import automation_store as storage, practice_broker as broker, execution_config
+from . import automation_store as storage, broker_dispatch as broker, execution_config
 
 
 def require_owner(user_id):
@@ -31,7 +31,7 @@ def risk_limit(user_id, requested):
 
 
 def require_analysis_context(analysis, user_id):
-    if execution_config.environment() == 'live' and getattr(analysis, 'level_policy_version', None) != EXEC_LEVEL_POLICY_VERSION:
+    if getattr(analysis, 'level_policy_version', None) != EXEC_LEVEL_POLICY_VERSION:
         raise ValueError('Fresh analysis using the corrected saved ATR settings is required')
     stamp = datetime.fromisoformat(analysis.last_updated.replace('Z', '+00:00'))
     if stamp.tzinfo is None or not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= EXEC_MAX_ANALYSIS_AGE_SECONDS:
@@ -54,7 +54,8 @@ def require_guardrail(analysis, user_id):
 
 def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=None, plan_context=None):
     from .execution import _advisory_gate_reasons, build_intent
-    decision = {'environment': execution_config.environment(), 'symbol': analysis.symbol, 'evaluated_at': datetime.now(timezone.utc).isoformat(),
+    decision = {'environment': execution_config.environment(), 'broker': execution_config.broker(), 'symbol': analysis.symbol,
+                'evaluated_at': datetime.now(timezone.utc).isoformat(),
                 'approved': False, 'order_placed': False, 'status': 'BLOCKED',
                 'gateway_reasons': [], 'advisory_gate_reasons': [], 'intent': None,
                 'account_state_source': 'unavailable'}
@@ -138,9 +139,12 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
     require_owner(user_id)
     live = execution_config.environment() == 'live'
     if not confirm or not enabled() or (live and (not confirm_live or not expected_account or before_submit is None)):
-        return {'environment': execution_config.environment(), 'symbol': analysis.symbol, 'approved': False, 'order_placed': False,
+        return {'environment': execution_config.environment(), 'broker': execution_config.broker(), 'symbol': analysis.symbol,
+                'approved': False, 'order_placed': False,
                 'evaluated_at': datetime.now(timezone.utc).isoformat(), 'status': 'BLOCKED',
-                'execution_blocked': 'Live trading requires LIVE_TRADING_ENABLED, an account-bound live-authorised plan and final plan verification' if live else 'Explicit confirmation and AUTO_PRACTICE_ENABLED are required'}
+                'execution_blocked': 'Live trading requires LIVE_TRADING_ENABLED, an account-bound live-authorised plan and final plan verification' if live
+                else ('Explicit confirmation and CAPITAL_DEMO_EXECUTION_ENABLED are required' if execution_config.broker() == 'capital'
+                      else 'Explicit confirmation and AUTO_PRACTICE_ENABLED are required')}
     try:
         request_id = uuid.UUID(str(request_id)).hex
     except (ValueError, TypeError, AttributeError):
@@ -148,7 +152,7 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
     try:
         account, _ = broker.configuration()
     except ValueError as exc:
-        return {'symbol': analysis.symbol, 'approved': False, 'order_placed': False,
+        return {'symbol': analysis.symbol, 'approved': False, 'order_placed': False, 'broker': execution_config.broker(),
                 'evaluated_at': datetime.now(timezone.utc).isoformat(), 'status': 'BLOCKED',
                 'execution_blocked': str(exc)}
     if expected_account is not None and expected_account != account:

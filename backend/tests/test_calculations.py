@@ -870,8 +870,13 @@ class TestTradePlanBuilder:
         assert plan.take_profit_1 == 5303.00
         assert plan.take_profit_2 == 5355.00
         assert plan.take_profit_3 == 5408.31
-        assert plan.risk_reward == 2.0
-        assert plan.is_actionable is True
+        assert plan.risk_reward == pytest.approx(round((plan.take_profit_3 - plan.entry) / (plan.entry - plan.stop_loss), 2))
+        assert plan.is_actionable is False
+        assert plan.entry_ready is False
+        ready_plan = build_trade_plan('bullish', plan.entry, volatility, is_actionable=True)
+        assert ready_plan.is_actionable is True
+        assert ready_plan.entry_ready is True
+        assert ready_plan.entry == plan.entry and ready_plan.stop_loss == plan.stop_loss
 
     def test_build_trade_plan_bearish(self):
         """Test building a bearish trade plan."""
@@ -1010,8 +1015,10 @@ class TestTradePlanBuilder:
         )
 
         assert plan is not None
-        assert plan.invalidation == 5250.0
-        assert 'close below $5250.00' in plan.stop_basis
+        assert plan.invalidation == plan.stop_loss == 5265.0
+        assert plan.stop_loss <= plan.invalidation < plan.entry
+        assert 'close below $5265.00' in plan.stop_basis
+        assert 'close below $5250.00' not in plan.stop_basis
 
     def test_build_trade_plan_market_entry(self):
         """Test entry basis label for market entry."""

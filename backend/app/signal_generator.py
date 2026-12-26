@@ -3,13 +3,14 @@ from .models import (
     TrendAnalysis, PullbackAnalysis, StrengthAnalysis, 
     TradeSignal, Signal, CandleAnalysis, StrategySettings,
     FundamentalsAnalysis, RelativeStrengthAnalysis, SignalConflict,
-    PullbackWarningAnalysis, BlowOffTopAnalysis, TradeVerdict
+    PullbackWarningAnalysis, BlowOffTopAnalysis, TradeVerdict, DecisionReading, TradePlan
 )
 from domain.signals.scoring_engine import compute_composite_score, classify_recommendation
 from domain.signals.filter_engine import apply_all_hard_filters
 from domain.signals.conflict_detector import detect_signal_conflict as _domain_detect_conflict
 from domain.signals.breakout_guard import evaluate_breakout as _domain_evaluate_breakout
-from domain.signals.verdict import compute_verdict as _domain_compute_verdict
+from domain.signals.verdict import compute_verdict as _domain_compute_verdict, directions_conflict, evidence_impact, reference_direction
+from domain.constants import ANALYSIS_TIMEFRAMES
 from domain.constants import (
     SIGNAL_CONVICTION_THRESHOLD,
     SIGNAL_TACTICAL_THRESHOLD,
@@ -143,6 +144,8 @@ def _derive_execution_profile(
     if macro_caution and execution_state != "stand_aside":
         suggested_size_text = "0.5x (macro caution cap)"
 
+    if execution_state != 'ready':
+        suggested_size_text = '0.0x (no entry; await confirmation)'
     return execution_state, opportunity_grade, suggested_size_text
 
 
@@ -307,6 +310,15 @@ def generate_trade_signal(
         adx_threshold=adx_threshold,
     )
     reasons.extend(blocked_reasons)
+    recommendation_str, score_qualified = classify_recommendation(score, effective_threshold)
+    recommendation = Signal(recommendation_str)
+    trade_worthy = trade_worthy and score_qualified
+    entry_blockers = [reason for reason in blocked_reasons if 'Filter' in reason]
+    if not score_qualified:
+        entry_blockers.append(f'Conviction {abs(score)} is below the current {effective_threshold} threshold')
+    if directions_conflict(trend.direction.value, strength.signal.value):
+        trade_worthy = False
+        entry_blockers.append('Primary trend and execution momentum disagree; wait for alignment')
 
     # ADX hard-filter blocked case: when adx_value is low and it DID block, add a fallback reason
     if not trade_worthy and adx_value is not None and adx_value <= adx_threshold:
@@ -462,7 +474,10 @@ def generate_trade_signal(
     )
 
     # Single decisive verdict: collapse score + conflict + breakout trap into ONE instruction.
+    if not trade_worthy and not entry_blockers:
+        entry_blockers.append('Setup remains conditional; required confirmation is missing')
     verdict_result = _domain_compute_verdict(
+        entry_blockers=tuple(entry_blockers),
         recommendation=recommendation.value,
         trade_worthy=trade_worthy,
         score=score,
@@ -480,6 +495,7 @@ def generate_trade_signal(
     )
 
     return TradeSignal(
+        entry_blockers=entry_blockers,
         recommendation=recommendation,
         score=score,
         reasons=reasons,
@@ -537,3 +553,77 @@ def _detect_signal_conflict(
         trigger_price_up=result.trigger_price_up,
         trigger_price_down=result.trigger_price_down,
     )
+
+
+def finalize_trade_decision(signal: TradeSignal, plan: Optional[TradePlan]) -> TradeSignal:
+    errors = ['Canonical TradePlan is unavailable'] if plan is None else list(plan.validation_errors)
+    if signal.trade_verdict is None:
+        errors.append('Final backend verdict is unavailable')
+    if plan and plan.direction != 'neutral' and not plan.entry_ready:
+        errors.append('Waiting for price to reach the canonical entry zone; the existing execution deviation limit still applies')
+    if signal.trade_worthy and (signal.execution_state != 'ready' or (plan is not None and plan.entry_ready and not plan.is_actionable)):
+        errors.append('The canonical plan is not actionable under the final execution state')
+    if plan and plan.direction != {'bullish': 'long', 'bearish': 'short', 'neutral': 'neutral'}[signal.recommendation.value]:
+        errors.append('Canonical plan direction disagrees with the final signal')
+    if errors:
+        signal.entry_blockers = list(dict.fromkeys([*signal.entry_blockers, *errors]))
+        signal.trade_worthy = False
+        result = _domain_compute_verdict(signal.recommendation.value, False, signal.score,
+            conflict_type=signal.signal_conflict.conflict_type if signal.signal_conflict else 'none',
+            conflict_guidance=signal.signal_conflict.guidance if signal.signal_conflict else '',
+            entry_blockers=tuple(signal.entry_blockers))
+        signal.trade_verdict = TradeVerdict(**vars(result))
+    if not signal.trade_worthy:
+        signal.execution_state = 'conditional' if signal.recommendation != Signal.NEUTRAL else 'stand_aside'
+        signal.suggested_size_text = '0.0x (no entry; await confirmation)'
+        if plan:
+            plan.is_actionable = False
+    signal.action_plan = signal.trade_verdict.headline
+    signal.action_plan_details = signal.trade_verdict.detail
+    signal.executive_summary = f'{signal.action_plan}. {signal.action_plan_details}'
+    signal.pyramiding_plan = 'Additions require a separately authorized campaign policy; no additions are authorized by this analysis.'
+    signal.scaling_plan = 'No executable target ladder.'
+    if plan and plan.direction != 'neutral' and not errors:
+        prefix = 'Confirmed plan' if plan.is_actionable else 'Reference only — no entry authorized'
+        signal.action_plan_details += f' {prefix}: {plan.entry_basis}. {plan.stop_basis}'
+        signal.scaling_plan = f'Canonical targets: TP1 ${plan.take_profit_1:.2f}; TP2 ${plan.take_profit_2:.2f}; TP3 ${plan.take_profit_3:.2f}. Exits depend on the separately authorized policy.'
+    return signal
+
+
+def build_decision_evidence(signal, trend, strength, mode, current_price, technical=None, expert=None,
+                            session_vwap=None, volume_profile=None, relative_strength=None, volatility=None):
+    frames = ANALYSIS_TIMEFRAMES[mode]
+    bias = signal.recommendation.value
+    readings = []
+
+    def add(source, value, direction='neutral', detail=''):
+        readings.append(DecisionReading(source=source, value=value, impact=evidence_impact(direction, bias), detail=detail))
+
+    add(f"Primary trend ({frames['macro'][0]})", trend.direction.value.upper(), trend.direction.value)
+    add(f"Execution momentum ({frames['execution'][0]})", strength.signal.value.upper(), strength.signal.value)
+    add('ADX', f'{strength.adx:.1f}', detail='Trend strength only; ADX does not identify a buy or sell direction.')
+    add('RSI', f'{strength.rsi:.1f}', detail='Momentum input; not a separate entry recommendation.')
+    if volatility:
+        add('ATR', f'{volatility.atr:.4f}', detail='Volatility in price units; used by the canonical plan, not a direction signal.')
+    if session_vwap and session_vwap.vwap > 0:
+        add('Session VWAP', f'${session_vwap.vwap:.2f} ({session_vwap.distance_pct:+.2f}%)',
+            reference_direction(current_price, session_vwap.vwap),
+            'One session reference; price location alone does not authorize an entry.')
+    elif mode != 'long_term':
+        add('Session VWAP', 'Unavailable', detail='Insufficient same-session data or usable volume; no directional conclusion is inferred.')
+    if technical and technical.pivot_points:
+        direction = reference_direction(current_price, technical.pivot_points.pivot)
+        location = 'Above' if direction == 'bullish' else ('Below' if direction == 'bearish' else 'At')
+        add('Pivot location', f'{location} reference pivot', direction, 'Reference pivot levels are consolidated under Technicals; not alternative trade targets.')
+    if expert:
+        direction = expert.get('or_broken', 'none')
+        add('Opening range', f"{direction.upper()} · high ${expert.get('or_high', 0):.2f} / low ${expert.get('or_low', 0):.2f}",
+            direction, 'First two completed 15-minute bars of the UTC day; a session observation, not a separate trade call.')
+        add('Relative volume', f"{expert.get('rvol', 0):.2f}x", detail='Volume context, not proof of institutional activity or entry approval.')
+    if relative_strength:
+        direction = 'neutral' if relative_strength.is_outperforming is None else ('bullish' if relative_strength.is_outperforming else 'bearish')
+        add('Relative strength', relative_strength.label, direction, relative_strength.description)
+    if volume_profile:
+        add('Volume profile', f'POC ${volume_profile.poc:.2f} · VAH ${volume_profile.vah:.2f} · VAL ${volume_profile.val:.2f}',
+            detail='Historical volume distribution; not an independent mean-reversion instruction.')
+    return readings

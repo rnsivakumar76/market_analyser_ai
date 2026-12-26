@@ -15,7 +15,10 @@ DEMO_ORIGIN = 'https://demo-api-capital.backend-capital.com/api/v1'
 EPIC_PATTERN = r'^[A-Za-z0-9_-]{1,80}$'
 _client = None
 _discovery_client = None
+_execution_client = None
 _client_lock = threading.Lock()
+
+EXECUTION_ID_PATTERN = r'[A-Za-z0-9_-]{1,80}'
 
 
 class CapitalError(ValueError):
@@ -30,12 +33,20 @@ def enabled():
     return os.environ.get('CAPITAL_DEMO_ENABLED', '').lower() == 'true'
 
 
+def execution_enabled():
+    return enabled() and os.environ.get('CAPITAL_DEMO_EXECUTION_ENABLED', '').lower() in ('1', 'true', 'yes')
+
+
+def _config():
+    return tuple(os.environ.get(key, '') for key in (
+        'CAPITAL_DEMO_API_KEY', 'CAPITAL_DEMO_IDENTIFIER', 'CAPITAL_DEMO_API_PASSWORD', 'CAPITAL_DEMO_ACCOUNT_ID'))
+
+
 def client(discovery=False):
     global _client, _discovery_client
     if not enabled():
         raise CapitalError('Capital demo read-only connectivity is disabled on the server.')
-    config = tuple(os.environ.get(key, '') for key in (
-        'CAPITAL_DEMO_API_KEY', 'CAPITAL_DEMO_IDENTIFIER', 'CAPITAL_DEMO_API_PASSWORD', 'CAPITAL_DEMO_ACCOUNT_ID'))
+    config = _config()
     if not all(value.strip() for value in (config[:3] if discovery else config)):
         raise CapitalError('Configure the Capital demo API key, identifier and custom API password for discovery; account-bound reads also require CAPITAL_DEMO_ACCOUNT_ID.')
     with _client_lock:
@@ -46,6 +57,19 @@ def client(discovery=False):
         if _client is None or _client._config != config:
             _client = CapitalDemoClient(*config)
         return _client
+
+
+def execution_client():
+    global _execution_client
+    if not enabled():
+        raise CapitalError('Capital demo connectivity is disabled on the server.')
+    config = _config()
+    if not all(value.strip() for value in config):
+        raise CapitalError('Capital demo execution requires the configured demo API key, identifier, custom API password and account ID.')
+    with _client_lock:
+        if _execution_client is None or _execution_client._config != config:
+            _execution_client = CapitalDemoExecutionClient(*config)
+        return _execution_client
 
 
 def number(value):
@@ -71,9 +95,12 @@ class CapitalDemoClient:
         self._last_login = None
         self._lock = threading.Lock()
 
+    def _permitted(self, method, path):
+        return (method, path) == ('POST', '/session') or (method == 'GET' and (
+            path in ('/session', '/accounts', '/positions', '/markets') or re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path)))
+
     def _send(self, method, path, body=None, params=None):
-        if (method, path) != ('POST', '/session') and not (method == 'GET' and (
-                path in ('/session', '/accounts', '/positions', '/markets') or re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path))):
+        if not self._permitted(method, path):
             raise CapitalError('Capital integration is read-only; this endpoint is not permitted.')
         headers = {'X-CAP-API-KEY': self._config[0], 'Accept': 'application/json'}
         if self._tokens:
@@ -127,9 +154,18 @@ class CapitalDemoClient:
             self._tokens = None
             raise CapitalError('Capital session account changed. No account data can be trusted until configuration is reviewed.')
 
-    def read(self, path, search=None):
-        if path not in ('/accounts', '/positions', '/markets') and not re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path):
+    def _read_permitted(self, path):
+        return path in ('/accounts', '/positions', '/markets') or re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path)
+
+    def read(self, path, search=None, params=None):
+        if not self._read_permitted(path):
             raise CapitalError('Capital integration is read-only; this endpoint is not permitted.')
+        merged = dict(params or {})
+        if search is not None:
+            merged['searchTerm'] = search
+        return self._request('GET', path, params=merged or None)
+
+    def _request(self, method, path, body=None, params=None):
         with self._lock:
             for attempt in range(2):
                 try:
@@ -141,10 +177,10 @@ class CapitalDemoClient:
                     if len(matches) != 1 or matches[0].get('currency') != 'USD' or matches[0].get('accountType') != 'CFD' or matches[0].get('status') != 'ENABLED':
                         self._tokens = None
                         raise CapitalError('Configured Capital USD demo CFD account is unavailable or its account details changed.')
-                    if path == '/accounts':
+                    if method == 'GET' and path == '/accounts':
                         result = matches[0]
                     else:
-                        result, _ = self._send('GET', path, params={'searchTerm': search} if search is not None else None)
+                        result, _ = self._send(method, path, body=body, params=params)
                     self._verify_session()
                     self._last_used = time.monotonic()
                     return result
@@ -233,3 +269,30 @@ class CapitalDemoDiscoveryClient(CapitalDemoClient):
                         'active_account_id': active, 'accounts': accounts}
             finally:
                 self._tokens = None
+
+
+class CapitalDemoExecutionClient(CapitalDemoClient):
+    """Demo client that additionally permits account-bound demo order writes.
+
+    All write paths remain gated by CAPITAL_DEMO_EXECUTION_ENABLED; the
+    default read-only client is untouched.
+    """
+    def _read_permitted(self, path):
+        return super()._read_permitted(path) or path in ('/workingorders', '/history/transactions', '/history/activity') \
+            or re.fullmatch(rf'/(confirms|positions)/{EXECUTION_ID_PATTERN}', path)
+
+    def _permitted(self, method, path):
+        if super()._permitted(method, path) or (method == 'GET' and self._read_permitted(path)):
+            return True
+        if (method, path) == ('POST', '/positions') or \
+                (method == 'DELETE' and re.fullmatch(rf'/positions/{EXECUTION_ID_PATTERN}', path)):
+            if not execution_enabled():
+                raise CapitalError('Capital demo execution is disabled on the server; only read-only calls are permitted.')
+            return True
+        return False
+
+    def write(self, method, path, body=None):
+        if (method, path) != ('POST', '/positions') and not \
+                (method == 'DELETE' and re.fullmatch(rf'/positions/{EXECUTION_ID_PATTERN}', path)):
+            raise CapitalError('Capital demo execution permits market position open/close only.')
+        return self._request(method, path, body=body)

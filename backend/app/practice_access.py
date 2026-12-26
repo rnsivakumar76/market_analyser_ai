@@ -7,8 +7,13 @@ from .auth import get_current_user
 from .practice_execution import require_owner
 
 
-async def trading_environment(environment: Optional[Literal['practice', 'live']] = None):
-    with execution_config.use_environment(environment or execution_config.environment()):
+async def trading_environment(environment: Optional[Literal['practice', 'live']] = None,
+                              broker: Optional[Literal['oanda', 'capital']] = None):
+    selected = broker or 'oanda'
+    if selected == 'capital' and environment == 'live':
+        raise HTTPException(status_code=422, detail='Capital integration is a demo-only practice environment')
+    target = 'practice' if selected == 'capital' else (environment or execution_config.environment())
+    with execution_config.use_broker(selected), execution_config.use_environment(target):
         yield execution_config.environment()
 
 

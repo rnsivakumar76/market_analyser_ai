@@ -145,6 +145,12 @@ variable "capital_demo_account_id" {
   default     = ""
 }
 
+variable "capital_demo_execution_enabled" {
+  description = "Enable owner-only Capital.com demo market-order entries; demo account only, never live"
+  type        = bool
+  default     = false
+}
+
 variable "auto_practice_enabled" {
   description = "Enable the practice execution switch and scheduled automation worker; never enables live orders"
   type        = bool

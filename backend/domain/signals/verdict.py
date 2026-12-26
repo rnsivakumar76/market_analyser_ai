@@ -51,6 +51,7 @@ def compute_verdict(
     conflict_guidance: str = "",
     breakout_trap: bool = False,
     breakout_reason: str = "",
+    entry_blockers: tuple[str, ...] = (),
 ) -> VerdictResult:
     """
     Resolve all signal fragments into a single verdict.
@@ -64,6 +65,15 @@ def compute_verdict(
       6. Otherwise → STAND_ASIDE.
     """
     # 3. A fully confirmed trade overrides softer cautions.
+    if entry_blockers:
+        if conflict_type == 'mtf_disagreement':
+            return VerdictResult(verdict=WAIT, headline='WAIT — timeframes disagree',
+                detail=f"{conflict_guidance} {'; '.join(entry_blockers)}".strip(), color='amber')
+        if recommendation == NEUTRAL:
+            return VerdictResult(verdict=STAND_ASIDE, headline='STAND ASIDE — no clear edge',
+                detail='; '.join(entry_blockers), color='slate')
+        return VerdictResult(verdict=WAIT, headline='WAIT — entry conditions not met',
+            detail='; '.join(entry_blockers), color='amber')
     if trade_worthy and recommendation == BULLISH:
         return VerdictResult(
             verdict=TRADE_LONG,
@@ -138,3 +148,19 @@ def compute_verdict(
         detail="No directional or trigger alignment. Keep capital protected until structure confirms.",
         color="slate",
     )
+
+
+def evidence_impact(direction: str, bias: str) -> str:
+    if direction not in (BULLISH, BEARISH) or bias not in (BULLISH, BEARISH):
+        return 'context'
+    return 'supports' if direction == bias else 'opposes'
+
+
+def reference_direction(price: float, reference: Optional[float]) -> str:
+    if reference is None or reference <= 0 or price == reference:
+        return NEUTRAL
+    return BULLISH if price > reference else BEARISH
+
+
+def directions_conflict(primary: str, execution: str) -> bool:
+    return primary in (BULLISH, BEARISH) and execution in (BULLISH, BEARISH) and primary != execution

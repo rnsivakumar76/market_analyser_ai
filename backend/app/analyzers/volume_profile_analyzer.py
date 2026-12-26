@@ -100,7 +100,7 @@ def calculate_volume_profile(
         elif current_price < val:
             interpretation = f"Price below Value Area Low (${val:.2f}). Breakdown zone — high acceptance risk below."
         else:
-            interpretation = f"Price within Value Area (${val:.2f}–${vah:.2f}). Mean-reversion bias toward POC ${poc:.2f}."
+            interpretation = f"Price within Value Area (${val:.2f}–${vah:.2f}). POC ${poc:.2f} is a historical volume concentration, not a reversal or entry prediction."
 
         return VolumeProfile(
             poc=poc,

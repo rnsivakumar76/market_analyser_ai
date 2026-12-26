@@ -27,6 +27,7 @@ resource "aws_lambda_function" "api" {
       CAPITAL_DEMO_IDENTIFIER              = var.capital_demo_identifier
       CAPITAL_DEMO_API_PASSWORD            = var.capital_demo_api_password
       CAPITAL_DEMO_ACCOUNT_ID              = var.capital_demo_account_id
+      CAPITAL_DEMO_EXECUTION_ENABLED       = tostring(var.capital_demo_execution_enabled)
       OANDA_ENVIRONMENT                    = var.oanda_environment
       OANDA_ACCOUNT_ID                     = var.oanda_account_id
       OANDA_API_TOKEN                      = var.oanda_api_token

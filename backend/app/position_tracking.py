@@ -1,4 +1,4 @@
-from . import automation_store as storage, practice_broker as broker, execution_config
+from . import automation_store as storage, broker_dispatch as broker, execution_config
 
 
 TRACKED_STATES = ('OPEN', 'FILLED', 'NEEDS_REVIEW', 'CLOSE_WHEN_TRADEABLE')

@@ -30,3 +30,31 @@ def reward_risk(entry, stop, target, direction):
     if risk <= 0 or reward <= 0:
         raise ValueError('Stop and target must protect and reward the selected direction')
     return reward / risk
+
+
+def structural_invalidation(direction, entry, stop, candidates):
+    for value in candidates:
+        if value is None:
+            continue
+        if direction == 'long' and stop <= value < entry:
+            return value
+        if direction == 'short' and entry < value <= stop:
+            return value
+    return stop
+
+
+def validate_plan_levels(direction, entry, stop, targets):
+    if direction == 'neutral':
+        return []
+    try:
+        ratios = [reward_risk(entry, stop, target, direction) for target in targets]
+        if ratios != sorted(ratios):
+            return ['Canonical targets must progress away from entry in the selected direction']
+    except (TypeError, ValueError, OverflowError):
+        return ['Canonical stop and targets do not protect and reward the selected direction']
+    return []
+
+
+def atr_drawdown_limit(atr, price):
+    from ..constants import EXIT_DRAWDOWN_ATR_MULTIPLIER
+    return EXIT_DRAWDOWN_ATR_MULTIPLIER * finite_positive(atr) / finite_positive(price) * 100

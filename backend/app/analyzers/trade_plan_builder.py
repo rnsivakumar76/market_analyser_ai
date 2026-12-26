@@ -20,6 +20,8 @@ import logging
 
 from ..models import TradePlan, VolatilityAnalysis, TechnicalAnalysis, ManagedStopProposal
 from domain.trading.management import tightened_stop
+from domain.trading.levels import structural_invalidation, validate_plan_levels, reward_risk
+from domain.trading.practice import canonical_entry_check
 
 logger = logging.getLogger(__name__)
 
@@ -77,16 +79,18 @@ def build_trade_plan(
     tp1 = float(volatility.take_profit_level1 if volatility.take_profit_level1 is not None else volatility.take_profit)
     tp2 = float(volatility.take_profit_level2 if volatility.take_profit_level2 is not None else volatility.take_profit)
     tp3 = float(volatility.take_profit)
-    rr = float(volatility.risk_reward_ratio)
 
     # ── Entry basis label ────────────────────────────────────────────────────
-    entry_dev = abs(entry - current_price) / current_price if current_price else 0.0
-    if entry_dev < 0.001:
+    try:
+        _, entry_ready = canonical_entry_check(entry, current_price)
+    except ValueError:
+        return None
+    if entry_ready:
         entry_basis = f"Market entry near current price (${entry:.2f})"
     elif direction == "short":
-        entry_basis = f"Pending short — sell a bounce up to ${entry:.2f}"
+        entry_basis = f"Pending short — reference entry ${entry:.2f}; await confirmation"
     elif direction == "long":
-        entry_basis = f"Pending long — buy a pullback down to ${entry:.2f}"
+        entry_basis = f"Pending long — reference entry ${entry:.2f}; await confirmation"
     else:
         entry_basis = f"Reference entry ${entry:.2f}"
 
@@ -97,7 +101,7 @@ def build_trade_plan(
     pp = tech_indicators.pivot_points if (tech_indicators and tech_indicators.pivot_points) else None
 
     if direction == "long":
-        structural = or_low if or_low > 0 else (pp.s1 if pp else 0.0)
+        structural = structural_invalidation(direction, entry, sl, (or_low, pp.s1 if pp else None))
         if structural > 0:
             invalidation = round(structural, 2)
             stop_basis = (f"Hard stop ${sl:.2f} (ATR-buffered); plan INVALID on a close "
@@ -105,7 +109,7 @@ def build_trade_plan(
         else:
             stop_basis = f"Hard stop ${sl:.2f} (ATR-buffered)."
     elif direction == "short":
-        structural = or_high if or_high > 0 else (pp.r1 if pp else 0.0)
+        structural = structural_invalidation(direction, entry, sl, (or_high, pp.r1 if pp else None))
         if structural > 0:
             invalidation = round(structural, 2)
             stop_basis = (f"Hard stop ${sl:.2f} (ATR-buffered); plan INVALID on a close "
@@ -115,19 +119,25 @@ def build_trade_plan(
     else:
         stop_basis = f"Reference band edge ${sl:.2f} (no directional stop)."
 
+    errors = validate_plan_levels(direction, entry, sl, (tp1, tp2, tp3))
+    rr = reward_risk(entry, sl, tp3, direction) if direction != 'neutral' and not errors else 0.0
+    is_actionable = bool(is_actionable) and not errors and entry_ready and direction != 'neutral'
+
     # ── Targets ladder ────────────────────────────────────────────────────────
     if direction == "neutral":
         target_basis = f"Expected range ${min(sl, tp3):.2f} – ${max(sl, tp3):.2f} (no directional targets)."
         narrative = (f"NEUTRAL — no directional edge. {target_basis} "
                      f"Use conditional triggers rather than forcing an entry.")
     else:
-        target_basis = (f"Scale out: TP1 ${tp1:.2f} (de-risk, move stop to break-even) → "
-                        f"TP2 ${tp2:.2f} → TP3 ${tp3:.2f} (runner).")
+        target_basis = (f"Reference targets: TP1 ${tp1:.2f} → TP2 ${tp2:.2f} → TP3 ${tp3:.2f}. "
+                        "Exit quantities and stop changes require a separately authorized management policy.")
         readiness = "Actionable now" if is_actionable else "Conditional — await trigger confirmation"
         narrative = (f"{direction.upper()} plan ({readiness}). {entry_basis}. "
                      f"{stop_basis} {target_basis} R:R {rr:.2f}.")
 
     plan = TradePlan(
+        validation_errors=errors,
+        entry_ready=entry_ready,
         direction=direction,
         entry=round(entry, 4),
         stop_loss=round(sl, 4),

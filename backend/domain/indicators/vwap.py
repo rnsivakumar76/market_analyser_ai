@@ -79,3 +79,9 @@ def classify_vwap_position(distance_pct: float) -> str:
     if distance_pct < 0:
         return "below"
     return "at"
+
+
+def session_vwap_bands(highs, lows, closes, vwap):
+    typical = (np.asarray(highs, dtype=float) + np.asarray(lows, dtype=float) + np.asarray(closes, dtype=float)) / 3
+    std = float(np.std(typical)) if len(typical) > 1 else 0.0
+    return round(vwap + std, 4), round(vwap - std, 4)

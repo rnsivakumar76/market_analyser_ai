@@ -6,7 +6,7 @@ from datetime import datetime, time as pytime
 from ..models import Signal
 from domain.trading.rvol import calculate_rvol as _domain_rvol
 from domain.trading.opening_range import detect_opening_range as _domain_orb
-from domain.constants import RVOL_LOOKBACK_DAYS
+from domain.constants import RVOL_LOOKBACK_DAYS, RVOL_HIGH_INTENT, ORB_OPENING_BARS, ORB_BAR_MINUTES
 
 logger = logging.getLogger(__name__)
 
@@ -21,10 +21,16 @@ def detect_opening_range(df_15m: pd.DataFrame) -> Dict[str, Any]:
     if df_15m.empty:
         return {"or_high": 0.0, "or_low": 0.0, "broken": "none"}
 
+    df_15m = df_15m.copy()
+    index = pd.DatetimeIndex(df_15m.index)
+    df_15m.index = index.tz_localize('UTC') if index.tz is None else index.tz_convert('UTC')
+    df_15m = df_15m[df_15m.index + pd.Timedelta(minutes=ORB_BAR_MINUTES) <= pd.Timestamp.now(tz='UTC')].sort_index()
+    if df_15m.empty:
+        return {"or_high": 0.0, "or_low": 0.0, "broken": "none"}
     last_date = df_15m.index[-1].date()
     daily_data = df_15m[df_15m.index.date == last_date]
 
-    if len(daily_data) < 1:
+    if len(daily_data) < ORB_OPENING_BARS:
         return {"or_high": 0.0, "or_low": 0.0, "broken": "none"}
 
     current_price = float(df_15m.iloc[-1]['Close'])
@@ -34,7 +40,8 @@ def detect_opening_range(df_15m: pd.DataFrame) -> Dict[str, Any]:
         current_price=current_price,
         opening_bar_index=0,
     )
-    return {"or_high": orb.or_high, "or_low": orb.or_low, "broken": orb.broken}
+    return {"or_high": orb.or_high, "or_low": orb.or_low, "broken": orb.broken,
+            "session_date": last_date.isoformat(), "session_basis": "UTC calendar day"}
 
 
 def calculate_rvol(df: pd.DataFrame, lookback_days: int = RVOL_LOOKBACK_DAYS) -> float:
@@ -93,6 +100,7 @@ def generate_expert_trade_plan(
     adx: Optional[float] = None,
     session_ctx: Any = None,
     trade_plan: Any = None,
+    decision: Any = None,
 ) -> Dict[str, Any]:
     """
     Generates a rich multi-line 'Battle Plan' for the day trader.
@@ -103,6 +111,13 @@ def generate_expert_trade_plan(
     contradicts the trade-level card. The opening-range / session logic is kept
     as qualitative confirmation guidance.
     """
+    if decision is not None:
+        direction = or_data.get('broken', 'none')
+        ready = decision.verdict in ('TRADE_LONG', 'TRADE_SHORT')
+        return {'battle_plan': f'{decision.headline}. {decision.detail} Opening range observation: {direction}; context only, not another trade instruction.',
+                'rvol': rvol, 'is_high_intent': ready and direction == signal_direction and rvol > RVOL_HIGH_INTENT,
+                'or_high': or_data.get('or_high', 0.0), 'or_low': or_data.get('or_low', 0.0), 'or_broken': direction,
+                'session_date': or_data.get('session_date'), 'session_basis': or_data.get('session_basis', 'UTC calendar day')}
     sections = []
     _has_plan = trade_plan is not None and getattr(trade_plan, "direction", "neutral") != "neutral"
 
