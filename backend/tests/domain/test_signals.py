@@ -600,7 +600,10 @@ class TestConflictDetector:
         result = detect_mtf_disagreement("bearish", "bullish")
         assert result.conflict_type == "mtf_disagreement"
         assert result.severity == "medium"
-        assert "dead cat" in result.guidance.lower()
+        assert "bullish within a bearish primary trend" in result.guidance.lower()
+        assert "Primary trend BEARISH vs execution momentum BULLISH" in result.headline
+        assert "monthly" not in result.guidance.lower()
+        assert "daily" not in result.headline.lower()
 
     def test_mtf_no_conflict_aligned(self):
         result = detect_mtf_disagreement("bullish", "bullish")

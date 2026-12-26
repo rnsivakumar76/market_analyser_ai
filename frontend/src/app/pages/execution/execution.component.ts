@@ -18,6 +18,8 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
   template: `
   <div class="exec-page">
     <app-practice-automation></app-practice-automation>
+    <details class="evaluation-tools">
+    <summary>Read-only diagnostics · evaluate a setup without placing an order</summary>
     <div class="ex-header">
       <div>
         <h2>Read-only setup evaluation</h2>
@@ -98,7 +100,8 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
     </div>
     }
 
-    <h3 class="ex-history-title">Decision history</h3>
+    <h3 class="ex-history-title">Evaluation and execution audit history</h3>
+    <p class="ex-sub">This audit can include read-only checks and order attempts. Broker-confirmed positions and current P&amp;L are shown in Activity above.</p>
     <div class="ex-history">
       @for (d of history(); track d.evaluated_at) {
         <div class="ex-h-row">
@@ -111,10 +114,13 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
         <div class="ex-empty">No decisions yet — run an evaluation.</div>
       }
     </div>
+    </details>
   </div>
   `,
   styles: [`
-    .exec-page { padding: 20px; max-width: 1000px; margin: 0 auto; }
+    .exec-page { padding: clamp(16px, 3vw, 40px); width: 100%; min-width: 0; box-sizing: border-box; color: var(--text-primary); }
+    .evaluation-tools { margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 20px; }
+    .evaluation-tools summary { cursor: pointer; font-weight: 700; margin-bottom: 20px; }
     .ex-header h2 { margin: 0; font-size: 1.3rem; }
     .ex-sub { margin: 4px 0 0; color: var(--text-secondary); font-size: 0.8rem; }
     .ex-banner { margin: 14px 0; padding: 12px 16px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--bg-secondary); font-size: 0.78rem; color: var(--text-secondary); line-height: 1.6; }

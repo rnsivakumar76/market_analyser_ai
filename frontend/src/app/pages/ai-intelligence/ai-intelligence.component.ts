@@ -168,6 +168,7 @@ interface RegimeGroup {
               <span class="rc-badge">{{ reg?.label || 'Conditions unavailable' }}</span>
             </div>
             <div class="rc-price">{{ inst.name }} &middot; {{ inst.current_price | number:'1.2-2' }}</div>
+            <p class="metric-note">{{ (inst.strategy_mode || store.strategyMode()).replace('_', ' ') }} snapshot · {{ inst.last_updated ? (inst.last_updated | date:'medium') : 'Timestamp unavailable' }}</p>
             <section class="decision-read">
               <h3>{{ inst.trade_signal.trade_verdict?.headline || 'Verdict unavailable — review required' }}</h3>
               <p>{{ inst.trade_signal.trade_verdict?.detail || 'Refresh analysis. A market regime alone does not confirm an entry.' }}</p>
@@ -181,7 +182,7 @@ interface RegimeGroup {
             }
             @if (inst.trade_signal.signal_conflict; as conflict) {
               @if (conflict.conflict_type !== 'none') {
-                <section class="insight-alert"><strong>{{ conflict.headline }}</strong><p>{{ conflict.guidance }}</p></section>
+                <section class="insight-alert"><strong>{{ conflict.headline }}</strong>@if (conflict.guidance !== inst.trade_signal.trade_verdict?.detail) { <p>{{ conflict.guidance }}</p> }</section>
               }
             }
             @if (!inst.trade_signal.trade_worthy) {
@@ -189,7 +190,7 @@ interface RegimeGroup {
             }
             <section class="next-step">
               <h4>What needs to happen next</h4>
-              <p>{{ inst.trade_signal.action_plan_details || inst.trade_signal.trade_verdict?.detail || 'No trigger supplied. Open the Dashboard and refresh analysis before considering an entry.' }}</p>
+              <p>{{ inst.trade_signal.action_plan_details && inst.trade_signal.action_plan_details !== inst.trade_signal.trade_verdict?.detail ? inst.trade_signal.action_plan_details : 'No distinct entry trigger supplied by this snapshot. Review the full analysis; do not infer a trigger from the condition label.' }}</p>
               @if (inst.trade_plan; as plan) {
                 @if (plan.direction === 'long' || plan.direction === 'short') {
                   <p class="plan-status">{{ plan.direction | titlecase }} plan · {{ plan.is_actionable ? 'Backend marks plan actionable; risk approval still required' : 'Conditional reference levels — not an entry instruction' }}</p>

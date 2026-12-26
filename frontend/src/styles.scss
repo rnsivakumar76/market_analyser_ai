@@ -1,21 +1,4 @@
 /* Global styles for Market Analyzer */
-[data-section] { position: relative; }
-[data-section]::before {
-  content: attr(data-section);
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  width: 19px;
-  height: 19px;
-  border-radius: 50%;
-  background: var(--accent-primary);
-  color: #fff;
-  font: 800 10px/1 "Segoe UI", sans-serif;
-  pointer-events: none;
-}
 
 * {
   margin: 0;

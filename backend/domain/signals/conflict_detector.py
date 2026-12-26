@@ -108,14 +108,14 @@ def detect_mtf_disagreement(
     # be repeated 2-3 times on the card. Trigger prices remain as structured fields.
     if trend_direction == BULLISH and strength_direction == BEARISH:
         guidance = (
-            "Daily momentum is pulling back against the long-term uptrend — a potential "
-            "dip-buy setup. Wait for daily momentum to stabilise before adding exposure; "
+            "Execution momentum is pulling back against the primary uptrend — a potential "
+            "dip-buy setup. Wait for execution momentum to stabilise before adding exposure; "
             "don't chase the dip."
         )
         return ConflictResult(
             conflict_type="mtf_disagreement",
             severity="medium",
-            headline="MTF Conflict: Monthly BULLISH vs Daily BEARISH momentum",
+            headline="MTF Conflict: Primary trend BULLISH vs execution momentum BEARISH",
             guidance=guidance,
             trigger_price_up=trigger_up,
             trigger_price_down=trigger_down,
@@ -123,13 +123,13 @@ def detect_mtf_disagreement(
 
     if trend_direction == BEARISH and strength_direction == BULLISH:
         guidance = (
-            "Daily is bouncing inside a broader downtrend — a dangerous dead cat bounce. "
-            "Avoid buying this move unless the monthly trend reverses."
+            "Execution momentum is bullish within a bearish primary trend. "
+            "The timeframes disagree; wait for alignment or a separately confirmed setup."
         )
         return ConflictResult(
             conflict_type="mtf_disagreement",
             severity="medium",
-            headline="MTF Conflict: Monthly BEARISH vs Daily BULLISH momentum",
+            headline="MTF Conflict: Primary trend BEARISH vs execution momentum BULLISH",
             guidance=guidance,
             trigger_price_up=trigger_up,
             trigger_price_down=trigger_down,

@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection, signal, SimpleChange } from '@angular/core';
 import { InstrumentCardComponent } from '../../components/instrument-card/instrument-card.component';
+import { OpportunitiesOverviewComponent } from '../../components/opportunities-overview/opportunities-overview.component';
 import { of } from 'rxjs';
 import { AiIntelligencePageComponent } from './ai-intelligence.component';
 import { MarketDataStore } from '../../services/market-data.store';
@@ -73,6 +74,25 @@ describe('AiIntelligencePageComponent trading insights', () => {
     fixture.detectChanges();
     return { fixture, text: (fixture.nativeElement as HTMLElement).textContent ?? '' };
   }
+
+  it('renders the selected horizon without leaking template expressions into opportunities', () => {
+    const fixture = TestBed.createComponent(OpportunitiesOverviewComponent);
+    fixture.componentInstance.instruments = [instrument()];
+    fixture.componentInstance.strategyMode = 'intraday';
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.ovw-horizon').textContent).toBe('Intraday');
+    expect(fixture.nativeElement.textContent).not.toContain('strategyMode ===');
+  });
+
+  it('shows snapshot provenance and does not repeat the verdict as an entry trigger', () => {
+    const inst = instrument();
+    inst.trade_signal.action_plan_details = inst.trade_signal.trade_verdict!.detail;
+    store.instruments.set([inst]);
+    const { text } = render();
+    expect(text).toContain('long term snapshot');
+    expect(text).toContain('No distinct entry trigger supplied');
+    expect(text.split('No confirmed entry.').length - 1).toBe(1);
+  });
 
   it('keeps a neutral signal neutral despite a bullish regime and suitable strategy', () => {
     const { text } = render();

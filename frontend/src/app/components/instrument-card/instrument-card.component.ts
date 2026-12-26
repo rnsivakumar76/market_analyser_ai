@@ -195,27 +195,24 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
           @if (analysisTab() === 'intelligence') {
           <div class="analysis-content">
             <div class="overview-tiles">
-              <section class="summary-tile" data-section="14">
-                <h3>Momentum</h3>
-                <div class="summary-metrics">
-                  <div><span>RSI</span><strong>{{ analysis.daily_strength.rsi.toFixed(1) }}</strong></div>
-                  <div><span>ADX</span><strong>{{ analysis.daily_strength.adx.toFixed(1) }}</strong></div>
-                  <div><span>ATR</span><strong>{{ analysis.volatility_risk.atr.toFixed(2) }}</strong></div>
-                  <div><span>VWAP</span><strong>{{ analysis.session_vwap?.vwap != null ? (analysis.session_vwap!.vwap | number:'1.2-2') : 'Unavailable' }}</strong></div>
-                </div>
+              <section class="summary-tile">
+                <h3>Market interpretation</h3>
+                @if (analysis.market_regime; as regime) {
+                  <p>{{ regime.label }}</p>
+                  <ul>@for (reason of regime.reasons; track reason) { <li>{{ reason }}</li> }</ul>
+                } @else { <p>Market interpretation is unavailable for this analysis.</p> }
+                <p class="summary-note">Raw momentum indicators, VWAP and pivot levels are in Technicals. Market conditions alone do not authorize an entry.</p>
               </section>
-              <section class="summary-tile" data-section="15">
-                <h3>Pivot matrix</h3>
-                @if (analysis.technical_indicators?.pivot_points; as pivots) {
-                  <div class="summary-metrics">
-                    <div><span>R1</span><strong>{{ pivots.r1 | number:'1.2-2' }}</strong></div>
-                    <div><span>Pivot</span><strong>{{ pivots.pivot | number:'1.2-2' }}</strong></div>
-                    <div><span>S1</span><strong>{{ pivots.s1 | number:'1.2-2' }}</strong></div>
-                  </div>
-                } @else { <p>Pivot data unavailable.</p> }
+              <section class="summary-tile">
+                <h3>Strategy context</h3>
+                @if (analysis.strategy_selection; as selection) {
+                  <p>{{ selection.action.replace('_', ' ') }} · {{ selection.recommended_mode.replace('_', ' ') }}</p>
+                  <ul>@for (reason of selection.reasons; track reason) { <li>{{ reason }}</li> }</ul>
+                } @else { <p>Strategy suitability is unavailable for this analysis.</p> }
               </section>
               <section class="summary-tile" data-section="17">
-                <h3>AI read</h3>
+                <h3>Rule-based assessment</h3>
+                <p class="summary-note">Calculated from this analysis snapshot; quality is not a probability of profit.</p>
                 <div class="summary-metrics">
                   <div><span>Regime</span><strong>{{ analysis.market_regime?.label || 'Unavailable' }}</strong></div>
                   <div><span>Quality</span><strong>{{ analysis.trade_signal.trade_quality?.quality_score ?? '—' }} / 100</strong></div>

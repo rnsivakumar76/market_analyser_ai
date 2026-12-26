@@ -13,11 +13,12 @@ import { apiErrorMessage } from '../../services/api-error';
   template: `
     <section class="automation-page">
       <div class="section-top"><h2>Live-account automated trading</h2><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
-      <p>1. Verify your live account. 2. Save a draft. 3. Explicitly authorise a live-money plan only after server activation. 4. Monitor Activity.</p>
+      <p>Verify your account, save a draft, then explicitly authorise the reviewed plan. Monitor broker outcomes in Activity.</p>
+      <p class="muted">Status refreshes every 30 seconds while this page is open. Broker details show their own checked-at time; failed refreshes must be treated as stale.</p>
       <p class="notice">LIVE MONEY: losses are real. Connecting or saving a draft never enables execution. Each plan can submit at most one entry attempt per arming. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
       <section class="panel">
-        <h3>1 · Broker account and balance</h3>
+        <h3>Broker account and balance</h3>
         @if (account(); as a) {
           @if (a.connected) {
             <div class="account-grid">
@@ -38,7 +39,7 @@ import { apiErrorMessage } from '../../services/api-error';
         <p>Balance is read from OANDA, never entered here. Allocation below is a sizing budget, not a deposit or reserved cash. This workflow uses your existing server-configured live OANDA account/token and is restricted to its configured owner. The separate LIVE_TRADING_ENABLED switch defaults to off. Broker sign-in/account switching is not available in the browser; tokens must be configured through deployment secrets.</p>
       </section>
       <section class="panel">
-        <h3>2 · Create a draft trading plan</h3>
+        <h3>Create a draft trading plan</h3>
         <form #planForm="ngForm" (ngSubmit)="create()">
           <div class="form-grid">
             <label>Plan name<input name="name" [(ngModel)]="draft.name" maxlength="80" required /></label>
@@ -59,7 +60,8 @@ import { apiErrorMessage } from '../../services/api-error';
         </form>
       </section>
       <section class="panel">
-        <h3>3 · Plans and current status</h3>
+        <h3>Plans and current status</h3>
+        <p class="muted">A completed entry attempt is not a closed position. Check Activity for the broker trade state and current protection.</p>
         @for (plan of plans(); track plan.plan_id) {
           <article class="plan-card">
             <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }} · {{ (plan.environment || 'practice') | uppercase }}</h4><strong>{{ plan.state }} / {{ liveStatus(plan) }}</strong></div>
@@ -83,7 +85,7 @@ import { apiErrorMessage } from '../../services/api-error';
         } @empty { <p>No saved plans. A watchlist entry alone never authorises trading.</p> }
       </section>
       <section class="panel">
-        <h3>4 · Activity and broker outcomes</h3>
+        <h3>Activity and broker outcomes</h3>
         <p>Last refreshed: {{ refreshedAt() ? (refreshedAt() | date:'medium') : 'Not loaded' }}. Refresh polls every 30 seconds while this page is open; the deployed worker checks armed plans independently every minute.</p>
         @for (item of activity(); track item.request_id) {
           <article class="activity-row"><strong>{{ item.symbol }} · {{ item.status }}</strong><span>{{ item.evaluated_at | date:'medium' }}</span>

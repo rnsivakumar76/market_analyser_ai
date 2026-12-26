@@ -64,9 +64,9 @@ type DirectionFilter = 'all' | 'long' | 'short' | 'range';
             </div>
 
             <!-- Direction tag -->
-            <div class="ovw-tags">strategyMode === 'intraday' ? 'Intraday' : 
+            <div class="ovw-tags">
               <span class="ovw-dir-tag" [class]="'dir-' + direction(inst)">{{ directionLabel(inst) }}</span>
-              <span class="ovw-horizon">{{ strategyMode === 'short_term' ? 'Short-Term' : 'Long-Term' }}</span>
+              <span class="ovw-horizon">{{ strategyMode === 'intraday' ? 'Intraday' : strategyMode === 'short_term' ? 'Short-Term' : 'Long-Term' }}</span>
             </div>
 
             <!-- Headline / verdict -->
