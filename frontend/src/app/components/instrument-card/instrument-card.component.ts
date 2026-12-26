@@ -956,7 +956,7 @@ import { OptionalFeaturesService } from '../../services/optional-features.servic
     /* TRADE VERDICT HERO */
     .trade-verdict { border-radius: 8px; padding: 14px 18px; margin-bottom: 16px; border-left: 5px solid; }
     .tv-headline { font-size: 1.02rem; font-weight: 950; letter-spacing: 0.5px; text-transform: uppercase; margin-bottom: 4px; }
-    .tv-detail { font-size: 0.82rem; line-height: 1.5; color: #cbd5e1; font-weight: 500; }
+    .tv-detail { font-size: 0.82rem; line-height: 1.5; color: var(--text-secondary); font-weight: 500; }
     .tv-green { background: rgba(16,185,129,0.12); border-left-color: var(--success); }
     .tv-green .tv-headline { color: var(--success); }
     .tv-red { background: rgba(239,68,68,0.12); border-left-color: var(--danger); }

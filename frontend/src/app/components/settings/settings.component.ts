@@ -64,19 +64,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     </div>
   `,
     styles: [`
-    .page-wrap {
-      padding: 24px;
-    }
-
+    :host { display: block; color: var(--text-primary); }
+    .page-wrap { padding: clamp(16px, 3vw, 40px); }
     .settings-modal {
-      background: var(--card-bg);
       width: 100%;
-      max-width: 640px;
-      margin: 0 auto;
-      border-radius: 12px;
-      padding: 24px;
-      border: 1px solid var(--border-color);
-      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+      min-width: 0;
+      box-sizing: border-box;
     }
 
     .settings-header {
@@ -117,7 +110,12 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
       margin-bottom: 16px;
     }
 
+    @media (max-width: 600px) {
+      .input-group { grid-template-columns: minmax(0, 1fr); }
+    }
+
     input {
+      min-width: 0;
       background: var(--bg-secondary);
       border: 1px solid var(--border-color);
       border-radius: 6px;
@@ -153,8 +151,7 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     }
 
     .instruments-list {
-      max-height: 300px;
-      overflow-y: auto;
+      height: auto;
       border: 1px solid var(--border-color);
       border-radius: 6px;
       background: var(--bg-secondary);
