@@ -47,7 +47,8 @@ import { apiErrorMessage } from '../../services/api-error';
         <label>Market search<input [(ngModel)]="searchTerm" name="capital-search" maxlength="80" placeholder="Search Capital.com markets" /></label>
         <button (click)="search()" [disabled]="!canRead() || searching() || searchTerm.trim().length < 2">{{ searching() ? 'Searching…' : 'Search markets' }}</button>
       </div>
-      <div class="presets">@for (term of suggestions; track term) { <button (click)="search(term)" [disabled]="!canRead() || searching()">{{ term }}</button> }</div>
+      <div class="presets">@for (term of suggestions; track term) { <button (click)="search(term)" [disabled]="!canRead() || searching()">{{ term }}</button> }<button (click)="search('Bitcoin')" [disabled]="!canRead() || searching()">Bitcoin / USD</button></div>
+      <p>The Bitcoin / USD shortcut searches Bitcoin markets. Verify USD instrument currency and the returned EPIC in contract details; results are not automatically selected or enabled for trading.</p>
       @if (marketError()) { <p class="warning" role="alert">{{ marketError() }}</p> }
       @if (truncated()) { <p class="warning">Only the first returned markets are displayed. Narrow your search; this is not a complete instrument catalogue.</p> }
       @if (marketsCheckedAt()) { <p>Search fetched {{ marketsCheckedAt() | date:'medium' }}. Click a result to inspect its EPIC; nothing is selected automatically.</p> }

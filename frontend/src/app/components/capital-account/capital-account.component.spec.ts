@@ -58,6 +58,18 @@ describe('Capital demo read-only workspace', () => {
     expect(service.searchCapitalMarkets).not.toHaveBeenCalled();
   });
 
+  it('searches Bitcoin through the USD shortcut without assuming an EPIC or placing orders', () => {
+    const fixture = TestBed.createComponent(CapitalAccountComponent);
+    fixture.detectChanges();
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find(item => item.textContent?.trim() === 'Bitcoin / USD')!;
+    expect(button).toBeDefined();
+    button.click();
+    expect(service.searchCapitalMarkets).toHaveBeenCalledOnceWith('Bitcoin');
+    expect(service.getCapitalMarket).not.toHaveBeenCalled();
+    expect(service.createAutomationPlan).not.toHaveBeenCalled();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
   it('discovers account IDs explicitly after a mismatch without connecting or loading positions', () => {
     service.getCapitalAccount.and.returnValue(of({ ...account, connected: false, account_id: null, error: 'Configured account mismatch' }));
     service.discoverCapitalAccounts.and.returnValue(of({ ...context, configured_account_id: 'DEMO-USD', active_account_id: 'api-123',
