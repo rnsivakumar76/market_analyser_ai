@@ -7,6 +7,8 @@ from domain.constants import (EXEC_MAX_RISK_PCT_TRADE, EXEC_DEFAULT_MIN_QUALITY,
                               EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY)
 from enum import Enum
 from datetime import date
+from decimal import Decimal, InvalidOperation
+from domain.trading.practice import finite_positive
 
 
 class Signal(str, Enum):
@@ -601,6 +603,7 @@ class WeeklyReportMeta(BaseModel):
 
 
 class InstrumentAnalysis(BaseModel):
+    level_policy_version: Optional[str] = None
     symbol: str
     name: str
     current_price: float
@@ -695,6 +698,13 @@ class StrategySettings(BaseModel):
     aggressiveness_mode: str = "balanced"  # "conservative" | "balanced" | "aggressive"
 
 
+class OptionalFeatures(BaseModel):
+    scanner: bool = False
+    policies: bool = False
+    alerts: bool = False
+    journal: bool = False
+
+
 class PracticeExecutionLimits(BaseModel):
     risk_pct_max: float = EXEC_MAX_RISK_PCT_TRADE
     aggregate_risk_pct_max: float = EXEC_MAX_RISK_PCT_AGGREGATE
@@ -729,6 +739,7 @@ class PracticeAccountStatus(BaseModel):
 
 
 class AutomationPlanStatus(AutomationPlanRequest):
+    level_policy_version: Optional[str] = None
     live_authorized: bool = False
     live_authorized_at: Optional[str] = None
     plan_id: str
@@ -766,7 +777,51 @@ class PracticeExecutionIntent(BaseModel):
     model_version: str
 
 
+class BrokerTradeStatus(BaseModel):
+    id: str
+    state: str
+    instrument: Optional[str] = None
+    price: Optional[str] = None
+    initialUnits: Optional[str] = None
+    currentUnits: Optional[str] = None
+    unrealizedPL: Optional[str] = None
+    realizedPL: Optional[str] = None
+    financing: Optional[str] = None
+    dividendAdjustment: Optional[str] = None
+    openTime: Optional[str] = None
+    closeTime: Optional[str] = None
+    has_protective_stop: bool
+    stop_loss: Optional[str] = None
+    stop_order_state: Optional[str] = None
+    take_profit: Optional[str] = None
+    take_profit_state: Optional[str] = None
+    trailing_stop_distance: Optional[str] = None
+    refreshed_at: Optional[str] = None
+
+    @field_validator('price', 'stop_loss', 'take_profit', 'trailing_stop_distance')
+    @classmethod
+    def positive_broker_price(cls, value):
+        if value is not None:
+            finite_positive(value)
+        return value
+
+    @field_validator('initialUnits', 'currentUnits', 'unrealizedPL', 'realizedPL', 'financing', 'dividendAdjustment')
+    @classmethod
+    def finite_broker_value(cls, value):
+        if value is not None:
+            try:
+                if not Decimal(value).is_finite():
+                    raise ValueError('Broker value must be finite')
+            except InvalidOperation:
+                raise ValueError('Broker value must be numeric')
+        return value
+
+
 class PracticeExecutionDecision(BaseModel):
+    plan_id: Optional[str] = None
+    mode: Optional[StrategyMode] = None
+    canonical_plan: Optional['TradePlan'] = None
+    execution_reward_risk: Optional[float] = None
     environment: Literal['practice', 'live'] = 'practice'
     risk_basis: Optional[float] = None
     symbol: str
@@ -789,7 +844,7 @@ class PracticeExecutionDecision(BaseModel):
     execution_blocked: Optional[str] = None
     trade_id: Optional[str] = None
     broker_transaction_id: Optional[str] = None
-    broker_trade: Optional[Dict[str, Any]] = None
+    broker_trade: Optional[BrokerTradeStatus] = None
     status_warning: Optional[str] = None
 
 

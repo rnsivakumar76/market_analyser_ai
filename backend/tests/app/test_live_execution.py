@@ -1,4 +1,5 @@
 import copy
+import asyncio
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -168,3 +169,39 @@ def test_wrong_owner_status_exposes_only_their_own_identity(setup, monkeypatch):
     assert response.json()['authenticated_user_id'] == 'not-owner'
     assert response.json()['account_id'] is None
     assert response.json()['execution_enabled'] is False
+
+
+def test_legacy_live_draft_requires_review_before_new_level_rules_apply(setup, monkeypatch):
+    client, rows, calls, plan = configure_live_plan(setup, monkeypatch)
+    rows[('owner', plan['plan_id'])].pop('level_policy_version')
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_live': True, 'account_id': 'live-account'})
+    assert response.status_code == 422
+    assert 'Trade-level rules were corrected' in response.json()['detail']
+    assert calls == []
+
+
+def test_previously_armed_live_plan_is_paused_instead_of_silently_reinterpreted(setup, monkeypatch):
+    client, rows, calls, plan = configure_live_plan(setup, monkeypatch)
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_live': True, 'account_id': 'live-account'})
+    assert response.status_code == 200
+    rows[('owner', plan['plan_id'])].pop('level_policy_version')
+    asyncio.run(automation.run_cycle())
+    assert rows[('owner', plan['plan_id'])]['state'] == 'PAUSED'
+    assert rows[('owner', plan['plan_id'])]['live_authorized'] is False
+    assert calls == []
+
+
+def test_position_refresh_failure_stops_the_entry_cycle(setup, monkeypatch):
+    client, rows, calls, plan = configure_live_plan(setup, monkeypatch)
+    monkeypatch.setattr(automation.position_tracking, 'refresh_positions', lambda owner: ([], ['uncertain-attempt']))
+    result = asyncio.run(automation.run_cycle())
+    assert result['status'] == 'BLOCKED'
+    assert calls == []
+
+
+@pytest.mark.usefixtures('_isolated')
+def test_live_cached_analysis_from_old_level_rules_cannot_approve(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
+    result, _ = engine.assess(_analysis(level_policy_version=None), user_id='test-owner')
+    assert result['approved'] is False
+    assert 'corrected saved ATR settings' in result['gateway_reasons'][0]

@@ -5,6 +5,7 @@ import { InstrumentCardComponent } from '../../components/instrument-card/instru
 import { of } from 'rxjs';
 import { AiIntelligencePageComponent } from './ai-intelligence.component';
 import { MarketDataStore } from '../../services/market-data.store';
+import { OptionalFeaturesService } from '../../services/optional-features.service';
 import { InstrumentAnalysis, MarketAnalyzerService } from '../../services/market-analyzer.service';
 
 function instrument(): InstrumentAnalysis {
@@ -59,6 +60,7 @@ describe('AiIntelligencePageComponent trading insights', () => {
         provideZonelessChangeDetection(),
         provideRouter([]),
         { provide: MarketDataStore, useValue: store },
+        { provide: OptionalFeaturesService, useValue: { flags: signal({ scanner: false, policies: false, alerts: false, journal: false }) } },
         { provide: MarketAnalyzerService, useValue: {
           getChallengers: () => of({ challengers: [] }), getOptimizerRuns: () => of({ runs: [] }),
         } },

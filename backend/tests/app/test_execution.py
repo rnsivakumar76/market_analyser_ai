@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from app import practice_broker, automation_store
 
 from app import execution
+from domain.constants import EXEC_LEVEL_POLICY_VERSION
 from app.models import (
     InstrumentAnalysis, TradeSignal, Signal, VolatilityAnalysis,
     StrategySelectionResult, InstrumentProfile, MarketRegime, TradeQuality,
@@ -83,6 +84,7 @@ def _analysis(**over):
         entry_price=2000.0, stop_loss=1990.0, take_profit=2030.0,
         description="", position_size=1, risk_reward_ratio=3.0)
     kw = dict(
+        level_policy_version=EXEC_LEVEL_POLICY_VERSION,
         symbol="XAUUSD", name="Gold", current_price=2000.0,
         monthly_trend=None, weekly_pullback=None, daily_strength=None,
         market_phase=None, trade_signal=sig, volatility_risk=vol,
@@ -104,6 +106,17 @@ def _analysis(**over):
     kw.update(over)
     # Fill required-but-irrelevant fields with None via model defaults where possible
     return InstrumentAnalysis.model_construct(**kw)
+
+
+def test_execution_reward_risk_uses_tp1_instead_of_final_target():
+    from app import practice_execution
+    plan = TradePlan(direction='long', entry=2000, stop_loss=1990, take_profit_1=2010,
+                     take_profit_2=2020, take_profit_3=2030, risk_reward=3, is_actionable=True)
+    result, _ = practice_execution.assess(_analysis(trade_plan=plan), user_id='test-owner')
+    assert result['approved'] is True
+    assert result['execution_reward_risk'] == 1
+    assert result['canonical_plan']['risk_reward'] == 3
+    assert result['intent']['take_profit'] == 2010
 
 
 class TestAdvisoryGates:

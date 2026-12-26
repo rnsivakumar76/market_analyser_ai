@@ -1,5 +1,6 @@
 import { Injectable, signal, inject, OnDestroy } from '@angular/core';
 import { interval, Subscription } from 'rxjs';
+import { OptionalFeaturesService } from './optional-features.service';
 import {
   MarketAnalyzerService,
   InstrumentAnalysis,
@@ -24,6 +25,7 @@ import {
 @Injectable({ providedIn: 'root' })
 export class MarketDataStore implements OnDestroy {
   private analyzerService = inject(MarketAnalyzerService);
+  private features = inject(OptionalFeaturesService);
   private analysisSub?: Subscription;
   private signalPollSub?: Subscription;
 
@@ -81,7 +83,7 @@ export class MarketDataStore implements OnDestroy {
     this.loadLastError();
     this.loadPreferences(); // runAnalysis fires inside, after mode is set
     this.startAutoRefresh();
-    this.loadSignals();
+    this.features.load().subscribe(flags => { if (flags.scanner) this.loadSignals(); });
   }
 
   ngOnDestroy() {
@@ -544,6 +546,8 @@ export class MarketDataStore implements OnDestroy {
   // ── Signals feed ─────────────────────────────────────────────────────
 
   loadSignals() {
+    if (!this.features.flags().scanner) return;
+    this.signalPollSub?.unsubscribe();
     this.analyzerService.getSignals(undefined, 50).subscribe({
       next: (resp) => this.signals.set(resp.signals || []),
       error: () => {}
@@ -557,7 +561,7 @@ export class MarketDataStore implements OnDestroy {
   }
 
   runSignalScan() {
-    if (this.scanning()) return;
+    if (!this.features.flags().scanner || this.scanning()) return;
     this.scanning.set(true);
     this.analyzerService.triggerSignalScan().subscribe({
       next: (resp) => {

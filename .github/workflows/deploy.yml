@@ -169,6 +169,10 @@ jobs:
           TF_VAR_auto_practice_enabled: 'false'
           TF_VAR_execution_environment: 'live'
           TF_VAR_live_trading_enabled: ${{ vars.LIVE_TRADING_ENABLED || 'false' }}
+          TF_VAR_feature_scanner_enabled: ${{ vars.FEATURE_SCANNER_ENABLED || 'false' }}
+          TF_VAR_feature_policies_enabled: ${{ vars.FEATURE_POLICIES_ENABLED || 'false' }}
+          TF_VAR_feature_alerts_enabled: ${{ vars.FEATURE_ALERTS_ENABLED || 'false' }}
+          TF_VAR_feature_journal_enabled: ${{ vars.FEATURE_JOURNAL_ENABLED || 'false' }}
           TF_VAR_automation_owner_id: ${{ vars.AUTOMATION_OWNER_ID }}
           TF_VAR_practice_account_id: ''
           TF_VAR_practice_api_token: ''

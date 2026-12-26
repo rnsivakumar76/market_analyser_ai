@@ -8,6 +8,7 @@ import requests
 from domain.constants import EXEC_MAX_QUOTE_AGE_SECONDS
 from domain.trading.practice import finite_positive, open_risk_amount, account_risk_pct, transaction_losses
 from .oanda_fetcher import OandaFetcher
+from .models import BrokerTradeStatus
 from . import execution_config
 
 
@@ -185,6 +186,17 @@ def trade_status(trade_id: str) -> dict:
     if not trade_id.isdigit():
         raise ValueError('Invalid broker trade identifier')
     trade = request('GET', f'/trades/{trade_id}')['trade']
+    if str(trade.get('id')) != trade_id or trade.get('state') not in ('OPEN', 'CLOSED', 'CLOSE_WHEN_TRADEABLE'):
+        raise ValueError('Broker trade identity or state is invalid')
     stop = trade.get('stopLossOrder') or trade.get('guaranteedStopLossOrder')
-    return {**{key: trade.get(key) for key in ('id', 'state', 'instrument', 'currentUnits', 'unrealizedPL', 'realizedPL', 'closeTime')},
-            'has_protective_stop': bool(stop and stop.get('state') == 'PENDING')}
+    trailing = trade.get('trailingStopLossOrder')
+    target = trade.get('takeProfitOrder')
+    return BrokerTradeStatus(**{**{key: trade.get(key) for key in ('id', 'state', 'instrument', 'price', 'initialUnits', 'currentUnits',
+                                             'unrealizedPL', 'realizedPL', 'financing', 'dividendAdjustment', 'openTime', 'closeTime')},
+            'has_protective_stop': bool((stop and stop.get('state') == 'PENDING') or (trailing and trailing.get('state') == 'PENDING')),
+            'stop_loss': stop.get('price') if stop and stop.get('state') == 'PENDING' else None,
+            'stop_order_state': stop.get('state') if stop else None,
+            'take_profit': target.get('price') if target and target.get('state') == 'PENDING' else None,
+            'take_profit_state': target.get('state') if target else None,
+            'trailing_stop_distance': trailing.get('distance') if trailing and trailing.get('state') == 'PENDING' else None,
+            'refreshed_at': datetime.now(timezone.utc).isoformat()}).model_dump(mode='json')

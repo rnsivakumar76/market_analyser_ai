@@ -3,7 +3,8 @@ import numpy as np
 from scipy.stats import percentileofscore
 from app.models import VolatilityAnalysis
 from domain.indicators.atr import calculate_atr as _domain_calculate_atr, calculate_atr_series
-from domain.constants import INDICATOR_ATR_PERIOD, VOLATILITY_REGIME_ATR_MULTIPLIERS
+from domain.constants import INDICATOR_ATR_PERIOD
+from domain.trading.levels import atr_multipliers, atr_price_levels
 
 
 def calculate_atr(data: pd.DataFrame, period: int = INDICATOR_ATR_PERIOD) -> float:
@@ -24,7 +25,8 @@ def analyze_volatility_and_risk(
     signal_direction: str,
     atr_multiplier_sl: float = 1.5,
     atr_multiplier_tp: float = 3.0,
-    entry_price: float = None
+    entry_price: float = None,
+    adaptive_multipliers: bool = True,
 ) -> VolatilityAnalysis:
     """Analyze volatility, calculate stop loss and take profit.
 
@@ -56,21 +58,8 @@ def analyze_volatility_and_risk(
     atr_pct_rank, atr_regime, hv_14, hv_pct, regime_label = _calc_volatility_regime(data, atr)
 
     # ── 2. Select multipliers ────────────────────────────────────────────────
-    _NORMAL_SL = 1.5
-    _NORMAL_TP = 3.0
-    caller_override = (atr_multiplier_sl != _NORMAL_SL or atr_multiplier_tp != _NORMAL_TP)
-
-    if caller_override:
-        sl_mult  = atr_multiplier_sl
-        tp1_mult = 1.0
-        tp2_mult = 2.0
-        tp3_mult = atr_multiplier_tp
-    else:
-        mults    = VOLATILITY_REGIME_ATR_MULTIPLIERS.get(atr_regime, VOLATILITY_REGIME_ATR_MULTIPLIERS["NORMAL"])
-        sl_mult  = mults["sl"]
-        tp1_mult = mults["tp1"]
-        tp2_mult = mults["tp2"]
-        tp3_mult = mults["tp3"]
+    mults = atr_multipliers(atr_regime, atr_multiplier_sl, atr_multiplier_tp, adaptive_multipliers)
+    sl_mult, tp3_mult = mults['sl'], mults['tp3']
 
     # ── 3. Anchor to ideal entry if provided ────────────────────────────────
     anchor = entry_price if (entry_price and entry_price > 0) else current_price
@@ -81,29 +70,19 @@ def analyze_volatility_and_risk(
     logger = logging.getLogger(__name__)
     logger.info(f"Volatility calc: signal_direction={signal_direction}, anchor={anchor}, atr={atr}, sl_mult={sl_mult}, tp3_mult={tp3_mult}")
 
+    levels = atr_price_levels(anchor, atr, signal_direction, mults)
+    sl, tp1, tp2, tp3 = (levels[key] for key in ('sl', 'tp1', 'tp2', 'tp3'))
     if signal_direction == "bullish":
-        sl  = anchor - (atr * sl_mult)
-        tp1 = anchor + (atr * tp1_mult)
-        tp2 = anchor + (atr * tp2_mult)
-        tp3 = anchor + (atr * tp3_mult)
         desc = (f"Bullish setup{regime_note}: Stop Loss at {sl:.2f}. "
                 f"Scaling Targets: TP1 (De-risk) at {tp1:.2f}, TP2 at {tp2:.2f}, Final TP at {tp3:.2f}.")
     elif signal_direction == "bearish":
-        sl  = anchor + (atr * sl_mult)
-        tp1 = anchor - (atr * tp1_mult)
-        tp2 = anchor - (atr * tp2_mult)
-        tp3 = anchor - (atr * tp3_mult)
         desc = (f"Bearish setup{regime_note}: Stop Loss at {sl:.2f}. "
                 f"Scaling Targets: TP1 (De-risk) at {tp1:.2f}, TP2 at {tp2:.2f}, Final TP at {tp3:.2f}.")
     else:
-        sl  = anchor - (atr * sl_mult)
-        tp1 = anchor + (atr * tp1_mult)
-        tp2 = anchor + (atr * tp2_mult)
-        tp3 = anchor + (atr * tp3_mult)
         desc = (f"Neutral market{regime_note}. ATR is {atr:.2f}. "
                 f"Expect daily swings between {sl:.2f} and {tp3:.2f}.")
 
-    rr_ratio = tp3_mult / sl_mult if sl_mult > 0 else 0
+    rr_ratio = levels['rr']
 
     logger.info(f"Volatility result: sl={sl}, tp3={tp3}, branch={'bearish' if signal_direction=='bearish' else 'bullish/neutral'}")
 

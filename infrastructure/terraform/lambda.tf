@@ -26,10 +26,14 @@ resource "aws_lambda_function" "api" {
       OANDA_ACCOUNT_ID          = var.oanda_account_id
       OANDA_API_TOKEN           = var.oanda_api_token
       OANDA_TRADING_ENVIRONMENT = var.execution_environment
-      LIVE_TRADING_ENABLED     = tostring(var.live_trading_enabled)
+      LIVE_TRADING_ENABLED      = tostring(var.live_trading_enabled)
       OANDA_TRADING_ACCOUNT_ID  = var.practice_account_id
       OANDA_TRADING_API_TOKEN   = var.practice_api_token
       AUTO_PRACTICE_ENABLED     = tostring(var.auto_practice_enabled)
+      FEATURE_SCANNER_ENABLED   = tostring(var.feature_scanner_enabled)
+      FEATURE_POLICIES_ENABLED  = tostring(var.feature_policies_enabled)
+      FEATURE_ALERTS_ENABLED    = tostring(var.feature_alerts_enabled)
+      FEATURE_JOURNAL_ENABLED   = tostring(var.feature_journal_enabled)
       AUTOMATION_OWNER_ID       = var.automation_owner_id
       AUTOMATION_RULE_ARN       = aws_cloudwatch_event_rule.practice_automation.arn
       TWELVEDATA_API_KEY        = var.twelvedata_api_key
@@ -184,6 +188,7 @@ resource "aws_cloudwatch_event_rule" "signal_scan" {
   name                = "${var.app_name}-signal-scan${local.env_suffix}"
   description         = "Run intraday signal scan every 15 minutes"
   schedule_expression = "rate(15 minutes)"
+  state               = var.feature_scanner_enabled ? "ENABLED" : "DISABLED"
 }
 
 resource "aws_cloudwatch_event_target" "signal_scan_target" {

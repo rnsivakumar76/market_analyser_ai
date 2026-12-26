@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { InstrumentAnalysis, MarketAnalyzerService, ChartData, NewsItem, IntradaySignal } from '../../services/market-analyzer.service';
 import { MultiTimeframeOverlayComponent } from '../multi-timeframe-overlay/multi-timeframe-overlay.component';
 import { TradeJournalComponent } from '../trade-journal/trade-journal.component';
+import { OptionalFeaturesService } from '../../services/optional-features.service';
 
 @Component({
   selector: 'app-instrument-card',
@@ -814,7 +815,7 @@ import { TradeJournalComponent } from '../trade-journal/trade-journal.component'
       </div>
 
        <!-- Journal Modal -->
-       @if (showJournalModal) {
+       @if (features.flags().journal && showJournalModal) {
         <app-trade-journal [prefill]="journalPrefill" (close)="closeJournalModal()"></app-trade-journal>
       }
 
@@ -1980,6 +1981,7 @@ export class InstrumentCardComponent implements OnChanges {
   @Output() modeChange = new EventEmitter<'long_term' | 'short_term'>();
 
   private marketAnalyzerService = inject(MarketAnalyzerService);
+  readonly features = inject(OptionalFeaturesService);
 
   expanded = signal(false);
 
@@ -3181,6 +3183,7 @@ export class InstrumentCardComponent implements OnChanges {
 
 
   openJournalModal() {
+    if (!this.features.flags().journal) return;
     const a = this.analysis;
     const direction = a.trade_signal.recommendation === 'bearish' ? 'short' : 'long';
     this.journalPrefill = {

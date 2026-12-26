@@ -6,13 +6,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from botocore.exceptions import ClientError
 
-from domain.constants import EXEC_MAX_AUTOMATION_PLANS
+from domain.constants import EXEC_MAX_AUTOMATION_PLANS, EXEC_LEVEL_POLICY_VERSION
 from domain.trading.practice import inside_session
 from .models import (AutomationPlanRequest, AutomationArmRequest, StrategyMode,
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
                      PracticeActivityResponse, PracticeExecutionDecision)
 from .practice_access import get_practice_owner, get_trading_user
-from . import automation_store as storage, practice_broker as broker, practice_execution as execution, execution_config
+from . import automation_store as storage, practice_broker as broker, practice_execution as execution, execution_config, position_tracking
 
 
 router = APIRouter(prefix='/api/automation', tags=['Account-bound trading automation'])
@@ -85,7 +85,8 @@ def create_plan(body: AutomationPlanRequest, user_id: str = Depends(get_practice
             raise ValueError('Plan risk exceeds the lower risk limit in Strategy settings')
         request = body.model_dump(mode='json')
         request['symbol'] = request['symbol'].upper()
-        plan = {**request, 'plan_id': uuid.uuid4().hex, 'account_id': status['account_id'],
+        plan = {**request, 'level_policy_version': EXEC_LEVEL_POLICY_VERSION,
+                'plan_id': uuid.uuid4().hex, 'account_id': status['account_id'],
                 'currency': status['currency'], 'state': 'DRAFT', 'run_status': 'NOT_ARMED',
                 'reason': 'Draft only. No orders can be submitted until explicitly armed.',
                 'strategy_settings': rules, 'created_at': datetime.now(timezone.utc).isoformat()}
@@ -144,21 +145,8 @@ def archive_plan(plan_id: str, user_id: str = Depends(get_practice_owner)):
 
 @router.get('/activity', response_model=PracticeActivityResponse)
 def activity(user_id: str = Depends(get_practice_owner)):
-    decisions = execution.history(user_id, limit=100)
-    try:
-        account_id, _ = broker.configuration()
-        for decision in decisions:
-            if decision.get('environment', 'practice') == execution_config.environment() and decision.get('status') in ('OPEN', 'FILLED') and decision.get('trade_id') and decision.get('account_id') == account_id:
-                try:
-                    trade = broker.trade_status(decision['trade_id'])
-                    decision.update(status=trade['state'], broker_trade=trade)
-                    if trade['state'] == 'OPEN' and not trade['has_protective_stop']:
-                        decision.update(status='NEEDS_REVIEW', execution_blocked='Open trade has no active protective stop. Check OANDA immediately.')
-                    storage.save_attempt(user_id, decision['request_id'], decision)
-                except Exception:
-                    decision['status_warning'] = 'Broker status refresh failed; the displayed state is the last known state'
-    except ValueError:
-        pass
+    decisions = execution.history(user_id, limit=100, include_open=True)
+    decisions, _ = position_tracking.refresh_positions(user_id, decisions)
     return {'decisions': decisions}
 
 
@@ -173,10 +161,7 @@ def reconcile(request_id: str, user_id: str = Depends(get_practice_owner)):
         if decision.get('environment', 'practice') != execution_config.environment() or decision.get('account_id') != account_id:
             raise ValueError('Account mismatch; check the original OANDA account')
         if decision.get('trade_id'):
-            trade = broker.trade_status(decision['trade_id'])
-            if trade['state'] == 'OPEN' and not trade['has_protective_stop']:
-                raise ValueError('The open broker trade has no active protective stop. Resolve this in OANDA first.')
-            decision.update(status=trade['state'], broker_trade=trade)
+            return position_tracking.refresh_trade(user_id, decision, reconcile=True)
         else:
             order = broker.request('GET', f"/orders/@nexus-{request_id}")['order']
             if order['state'] == 'FILLED':
@@ -221,10 +206,19 @@ async def run_cycle():
     if not execution.enabled():
         return {'status': 'DISABLED'}
     execution.require_owner(owner)
+    _, refresh_errors = position_tracking.refresh_positions(owner)
+    if refresh_errors:
+        return {'status': 'BLOCKED', 'reason': 'Managed-position reconciliation failed; no new entries are permitted.',
+                'unrefreshed_attempts': refresh_errors}
     candidates = [plan for plan in storage.listing(owner, 'PLAN#') if plan['state'] == 'ARMED']
     results = {}
     for plan in candidates:
         try:
+            if plan.get('environment') == 'live' and plan.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
+                plan.update(state='PAUSED', live_authorized=False, run_status='RULES_CHANGED',
+                            reason='Trade-level rules were corrected. Review ATR settings and create a new plan; existing positions are unchanged.')
+                save(owner, plan)
+                continue
             execution_config.require_plan_context(plan)
             now = datetime.now(timezone.utc)
             reason = session_reason(plan, now)
@@ -267,7 +261,8 @@ async def run_cycle():
             decision = execution.execute(analysis, owner, confirm=True, request_id=claimed['request_id'],
                                          allocation=plan['allocation'], risk_pct=plan['risk_pct'], expected_account=plan['account_id'],
                                          before_submit=lambda: verify_plan_before_submission(owner, claimed),
-                                         confirm_live=claimed.get('environment') == 'live' and claimed.get('live_authorized') is True)
+                                         confirm_live=claimed.get('environment') == 'live' and claimed.get('live_authorized') is True,
+                                         plan_id=claimed['plan_id'])
             claimed.update(state='COMPLETED' if decision.get('order_placed') else 'PAUSED',
                            run_status=decision['status'], reason=decision.get('execution_blocked') or '; '.join(decision.get('gateway_reasons', [])))
             if decision['status'] in ('SUBMITTING', 'NEEDS_REVIEW'):

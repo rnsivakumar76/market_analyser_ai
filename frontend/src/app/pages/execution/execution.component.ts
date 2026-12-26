@@ -84,7 +84,8 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
           <span>Direction <strong>{{ it.direction | uppercase }}</strong></span>
           <span>Entry <strong>{{ it.entry_price | number:'1.2-2' }}</strong></span>
           <span>Stop <strong>{{ it.stop_loss | number:'1.2-2' }}</strong></span>
-          <span>TP <strong>{{ it.take_profit ? (it.take_profit | number:'1.2-2') : '—' }}</strong></span>
+          <span>Take-profit (TP1, full exit) <strong>{{ it.take_profit ? (it.take_profit | number:'1.2-2') : '—' }}</strong></span>
+          @if (d.execution_reward_risk != null) { <span>Planned TP1 reward/risk before costs <strong>{{ d.execution_reward_risk | number:'1.2-2' }}:1</strong></span> }
           <span>Units <strong>{{ it.units | number:'1.0-2' }}</strong></span>
           <span>Risk <strong>{{ it.risk_amount | number:'1.0-2' }} ({{ it.risk_pct }}%)</strong></span>
         </div>

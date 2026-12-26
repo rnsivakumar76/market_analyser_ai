@@ -539,6 +539,7 @@ export interface AutomationPlanInput {
 }
 
 export interface AutomationPlan extends AutomationPlanInput {
+  level_policy_version?: string | null;
   plan_id: string;
   account_id: string;
   currency: string;
@@ -552,14 +553,46 @@ export interface AutomationPlan extends AutomationPlanInput {
   updated_at: string;
 }
 
+export interface OptionalFeatures {
+  scanner: boolean;
+  policies: boolean;
+  alerts: boolean;
+  journal: boolean;
+}
+
+export interface BrokerTradeStatus {
+  id?: string;
+  state: string;
+  instrument?: string | null;
+  price?: string | null;
+  initialUnits?: string | null;
+  currentUnits?: string | null;
+  unrealizedPL?: string | null;
+  realizedPL?: string | null;
+  financing?: string | null;
+  dividendAdjustment?: string | null;
+  openTime?: string | null;
+  closeTime?: string | null;
+  has_protective_stop?: boolean;
+  stop_loss?: string | null;
+  stop_order_state?: string | null;
+  take_profit?: string | null;
+  take_profit_state?: string | null;
+  trailing_stop_distance?: string | null;
+  refreshed_at?: string | null;
+}
+
 export interface ExecutionDecision {
+  plan_id?: string | null;
+  canonical_plan?: TradePlan | null;
+  execution_reward_risk?: number | null;
   request_id?: string;
   client_order_id?: string;
   status?: string;
   status_warning?: string;
   currency?: string;
   trade_id?: string;
-  broker_trade?: { state: string; realizedPL?: string; unrealizedPL?: string };
+  broker_trade?: BrokerTradeStatus | null;
   symbol: string;
   evaluated_at: string;
   account_state_source?: string;

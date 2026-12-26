@@ -226,6 +226,7 @@ EXEC_DEFAULT_AUTOMATION_HOURS: int = 24
 EXEC_MAX_UNITS_PRECISION: int = 8
 EXEC_LIVE_ALLOCATION_MAX: float = 1000.0
 EXEC_LIVE_CURRENCY: str = 'SGD'
+EXEC_LEVEL_POLICY_VERSION: str = 'saved-atr-v2'
 
 # ── Std-Dev Bands ────────────────────────────────────────────────────────────
 STDBAND_PERIOD: int = 20

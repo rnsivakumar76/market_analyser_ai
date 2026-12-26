@@ -4,6 +4,7 @@ import smtplib
 from email.message import EmailMessage
 from typing import Dict, Any, List
 from .models import InstrumentAnalysis, Signal
+from .features import optional_features
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,8 @@ def send_expert_alert(analysis: InstrumentAnalysis, config: Dict[str, Any]):
     - is_high_intent == False  (low RVOL / weak conviction setup)
     This prevents a flood of 'consolidating' notifications on every scan cycle.
     """
+    if not optional_features().alerts:
+        return
     expert_plan = analysis.expert_trade_plan
     if not expert_plan:
         return
@@ -170,7 +173,7 @@ def _build_signal_message(analysis: InstrumentAnalysis) -> str:
 
 def send_alerts(analysis: InstrumentAnalysis, config: Dict[str, Any]):
     """Send trade signal alert with entry/exit plan, R/R, and supporting data."""
-    if not analysis.trade_signal.trade_worthy:
+    if not optional_features().alerts or not analysis.trade_signal.trade_worthy:
         return
 
     message = _build_signal_message(analysis)

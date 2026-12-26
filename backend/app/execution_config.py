@@ -1,6 +1,7 @@
 import os
 
 from domain.trading.practice import live_allocation
+from domain.constants import EXEC_LEVEL_POLICY_VERSION
 
 
 def environment():
@@ -27,3 +28,5 @@ def require_plan_context(plan):
     validate_allocation(plan['allocation'], plan['currency'])
     if environment() == 'live' and plan.get('live_authorized') is not True:
         raise ValueError('This plan has not been explicitly authorised for live-money execution')
+    if environment() == 'live' and plan.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
+        raise ValueError('Trade-level rules were corrected. Review the saved ATR settings and create a new plan before arming.')

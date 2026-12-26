@@ -7,11 +7,13 @@ import logging
 import os
 import traceback
 from concurrent.futures import ThreadPoolExecutor
+from domain.constants import EXEC_LEVEL_POLICY_VERSION
 
 # Import auth dependencies - these are light
 from .auth import get_current_user
 from .practice_access import get_practice_owner
 from .automation import router as automation_router
+from .features import router as features_router, OptionalFeaturesMiddleware, optional_features
 from .oauth import router as auth_router
 from .news.geopolitical_routes import router as geopolitical_router
 from .chat_routes import router as chat_router
@@ -114,6 +116,8 @@ app.include_router(geopolitical_router)
 # Include AI chat routes
 app.include_router(chat_router)
 app.include_router(automation_router)
+app.include_router(features_router)
+app.add_middleware(OptionalFeaturesMiddleware)
 
 # Required for Authlib OAuth state storage
 SESSION_SECRET = os.environ.get("SESSION_SECRET", "super-secret-session-key")
@@ -361,7 +365,11 @@ def analyze_instrument_lazy(
         ideal_entry = _sane_entry(ideal_entry, current_price)
 
     # Initial volatility calculation using trend direction (may be updated after trade signal)
-    volatility = analyze_volatility_and_risk(execution_data, current_price, trend.direction.value, entry_price=ideal_entry)
+    level_settings = {'atr_multiplier_sl': strategy_settings.atr_multiplier_sl,
+                      'atr_multiplier_tp': strategy_settings.atr_multiplier_tp,
+                      'adaptive_multipliers': False} if strategy_settings else {}
+    volatility = analyze_volatility_and_risk(
+        execution_data, current_price, trend.direction.value, entry_price=ideal_entry, **level_settings)
     fundamentals = analyze_fundamentals(symbol)
     blowoff_top = analyze_blowoff_top(
         symbol=symbol,
@@ -443,7 +451,8 @@ def analyze_instrument_lazy(
         ideal_entry_for_signal = _sane_entry(ideal_entry_for_signal, current_price)
     
     logger.info(f"[{symbol}] Volatility recalc: recommendation={trade_signal.recommendation.value}, ideal_entry={ideal_entry_for_signal}, current_price={current_price}")
-    volatility = analyze_volatility_and_risk(execution_data, current_price, trade_signal.recommendation.value, entry_price=ideal_entry_for_signal)
+    volatility = analyze_volatility_and_risk(
+        execution_data, current_price, trade_signal.recommendation.value, entry_price=ideal_entry_for_signal, **level_settings)
     logger.info(f"[{symbol}] Volatility result: anchor={volatility.entry_price}, sl={volatility.stop_loss}, tp={volatility.take_profit}")
 
     # AI regime classification (SRS V0.2 AI-FR-02) — advisory label computed
@@ -635,6 +644,7 @@ def analyze_instrument_lazy(
         )
 
     return InstrumentAnalysis(
+        level_policy_version=EXEC_LEVEL_POLICY_VERSION if strategy_settings else None,
         symbol=symbol,
         name=name,
         current_price=round(current_price, 2),
@@ -1948,7 +1958,7 @@ async def run_signal_scan(request: Request, user_id: str = Depends(get_current_u
     data = await request.json()
     instruments = data.get('instruments', [])
     use_ai = data.get('use_ai', False)
-    send_telegram = data.get('send_telegram', False)
+    send_telegram = data.get('send_telegram', False) and optional_features().alerts
 
     # Load policies
     policies_data = _load_trading_policies(user_id)

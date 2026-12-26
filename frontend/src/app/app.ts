@@ -6,6 +6,7 @@ import { ThemeService } from './services/theme.service';
 import { MarketDataStore } from './services/market-data.store';
 import { ThemeToggleComponent } from './components/theme-toggle/theme-toggle.component';
 import { LoginComponent } from './components/login/login.component';
+import { OptionalFeaturesService } from './services/optional-features.service';
 
 /**
  * App shell — auth gate, top navigation and mobile bottom nav.
@@ -20,6 +21,7 @@ import { LoginComponent } from './components/login/login.component';
 })
 export class App implements OnInit {
   public authService = inject(AuthService);
+  readonly features = inject(OptionalFeaturesService);
   private themeService = inject(ThemeService);
   private marketData = inject(MarketDataStore);
 
@@ -44,6 +46,7 @@ export class App implements OnInit {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
+    this.features.load().subscribe();
     if (this.authService.isLoggedIn) {
       this.marketData.init();
     }

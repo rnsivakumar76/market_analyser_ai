@@ -66,7 +66,8 @@ import { apiErrorMessage } from '../../services/api-error';
             <p>{{ plan.reason }}</p>
             <p>{{ plan.mode.replace('_', ' ') }} horizon · {{ plan.direction }} · {{ plan.allocation | number:'1.2-2' }} {{ plan.currency }} allocation · {{ plan.risk_pct }}% risk · minimum quality {{ plan.minimum_quality }}</p>
             <p>{{ dayNames(plan.weekdays) }} · {{ plan.start_time }}–{{ plan.end_time }} {{ plan.timezone }}</p>
-            <p>Saved rules: conviction {{ plan.strategy_settings.conviction_threshold }}, ADX {{ plan.strategy_settings.adx_threshold }}, stop {{ plan.strategy_settings.atr_multiplier_sl }}× ATR, target {{ plan.strategy_settings.atr_multiplier_tp }}× ATR, {{ plan.strategy_settings.aggressiveness_mode }}.</p>
+            <p>Saved rules: conviction {{ plan.strategy_settings.conviction_threshold }}, ADX {{ plan.strategy_settings.adx_threshold }}, stop {{ plan.strategy_settings.atr_multiplier_sl }}× ATR, final reference target {{ plan.strategy_settings.atr_multiplier_tp }}× ATR, {{ plan.strategy_settings.aggressiveness_mode }}. The current automated take-profit closes the entire position at TP1, not the final target.</p>
+            @if (!plan.level_policy_version && plan.environment === 'live') { <p class="error">Legacy entry-level rules: review ATR settings and create a new draft before arming. Existing broker positions are unchanged.</p> }
             <p>Last checked: {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'Not checked yet' }} · Expires: {{ plan.expires_at ? (plan.expires_at | date:'medium') : 'Set on arming' }}</p>
             @if (plan.state === 'DRAFT' || plan.state === 'PAUSED') {
               @if (plan.environment === 'live') {
@@ -88,7 +89,28 @@ import { apiErrorMessage } from '../../services/api-error';
           <article class="activity-row"><strong>{{ item.symbol }} · {{ item.status }}</strong><span>{{ item.evaluated_at | date:'medium' }}</span>
             <p>{{ item.execution_blocked || item.gateway_reasons?.join('; ') }}</p>
             @if (item.status_warning) { <p class="error">{{ item.status_warning }}</p> }
-            @if (item.trade_id) { <p>OANDA trade {{ item.trade_id }} · {{ item.broker_trade?.state || item.status }} · realised P&amp;L {{ item.broker_trade?.realizedPL ?? 'Not refreshed' }} {{ item.currency }}</p> }
+            @if (item.intent; as intent) {
+              <p>Entry intent (not proof of a fill): planned entry {{ intent.entry_price | number:'1.2-8' }} · stop {{ intent.stop_loss | number:'1.2-8' }} · take-profit (TP1) {{ intent.take_profit | number:'1.2-8' }}.</p>
+              @if (item.execution_reward_risk != null) { <p>Planned reward/risk to the submitted TP1: {{ item.execution_reward_risk | number:'1.2-2' }}:1 before spread, slippage and charges. This is not the final-target analysis ratio.</p> }
+            }
+            @if (item.canonical_plan; as levels) { <p>Canonical targets at entry: TP1 {{ levels.take_profit_1 | number:'1.2-8' }} · TP2 {{ levels.take_profit_2 | number:'1.2-8' }} · TP3 {{ levels.take_profit_3 | number:'1.2-8' }}. TP2/TP3 are references, not additional broker orders. Partial exits and trailing management are not active.</p> }
+            @if (item.trade_id) {
+              <p>OANDA trade {{ item.trade_id }} · {{ item.broker_trade?.state || item.status }}</p>
+              @if (item.broker_trade; as trade) {
+                <div class="account-grid broker-position">
+                  <div><span>Actual fill price (instrument quote)</span><strong>{{ trade.price != null ? (trade.price | number:'1.2-8') : 'Unavailable' }}</strong></div>
+                  <div><span>Remaining units (signed)</span><strong>{{ trade.currentUnits ?? 'Unavailable' }}</strong></div>
+                  <div><span>Broker stop-loss (instrument quote)</span><strong>{{ trade.stop_loss != null ? (trade.stop_loss | number:'1.2-8') : 'No active fixed stop reported' }}</strong></div>
+                  <div><span>Broker take-profit (instrument quote)</span><strong>{{ trade.take_profit != null ? (trade.take_profit | number:'1.2-8') : 'No active target reported' }}</strong></div>
+                  <div><span>Unrealized P&amp;L ({{ item.currency || 'account currency' }})</span><strong>{{ trade.unrealizedPL != null ? (trade.unrealizedPL | number:'1.2-2') : 'Unavailable — not assumed zero' }}</strong></div>
+                  <div><span>Realized P&amp;L ({{ item.currency || 'account currency' }})</span><strong>{{ trade.realizedPL != null ? (trade.realizedPL | number:'1.2-2') : 'Unavailable' }}</strong></div>
+                  <div><span>Financing reported separately ({{ item.currency || 'account currency' }})</span><strong>{{ trade.financing != null ? (trade.financing | number:'1.2-2') : 'Unavailable' }}</strong></div>
+                </div>
+                @if (trade.trailing_stop_distance != null) { <p>Broker-reported trailing stop distance: {{ trade.trailing_stop_distance }} (instrument quote units).</p> }
+                @if (trade.state !== 'CLOSED' && !trade.has_protective_stop) { <p class="error">Protective stop is not confirmed. Check OANDA immediately.</p> }
+                <p>Broker details checked: {{ trade.refreshed_at ? (trade.refreshed_at | date:'medium') : 'Timestamp unavailable — treat as last known' }}. P&amp;L is a polled broker snapshot, not a streaming price or guaranteed net exit amount. A refresh warning means these values are stale.</p>
+              } @else { <p>Broker position details have not been refreshed. Planned levels above do not confirm active protection or a current profit.</p> }
+            }
             @if (item.client_order_id) { <p>Broker client ID: {{ item.client_order_id }}</p> }
             @if (item.status === 'NEEDS_REVIEW' || item.status === 'SUBMITTING' || item.trade_id) { <button (click)="reconcile(item)" [disabled]="busy()">Reconcile with OANDA — no new order</button> }
           </article>
@@ -175,7 +197,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
     const account = this.account();
     return !this.busy() && account?.connected && account.owner_authorized !== false && account.environment === 'live'
       && account.allocation_eligible && account.execution_enabled && account.storage_ready
-      && plan.environment === 'live' && plan.account_id === account.account_id && plan.currency === account.currency
+      && plan.environment === 'live' && !!plan.level_policy_version && plan.account_id === account.account_id && plan.currency === account.currency
       && this.confirmed.has(plan.plan_id) && this.accountConfirmations[plan.plan_id] === plan.account_id;
   }
 

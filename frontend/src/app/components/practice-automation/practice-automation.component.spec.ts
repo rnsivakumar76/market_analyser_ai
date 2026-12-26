@@ -9,7 +9,7 @@ const plan: AutomationPlan = {
   environment: 'live', allocation_currency: 'SGD', name: 'Euro plan', symbol: 'EURUSD', mode: 'long_term', direction: 'either', allocation: 1000, risk_pct: 0.25,
   minimum_quality: 60, timezone: 'UTC', weekdays: [0, 1, 2, 3, 4], start_time: '08:00', end_time: '17:00', expires_hours: 24,
   plan_id: 'testplan', account_id: 'live-account', currency: 'SGD', state: 'DRAFT', run_status: 'NOT_ARMED',
-  reason: 'Draft only', updated_at: '2026-12-25T12:00:00Z',
+  level_policy_version: 'saved-atr-v2', reason: 'Draft only', updated_at: '2026-12-25T12:00:00Z',
   strategy_settings: { conviction_threshold: 70, adx_threshold: 25, atr_multiplier_tp: 3, atr_multiplier_sl: 1.5,
     portfolio_value: 10000, risk_per_trade_percent: 1, aggressiveness_mode: 'balanced' },
 };
@@ -111,6 +111,51 @@ describe('Live account automation controls', () => {
     component.confirmed.add(plan.plan_id);
     component.accountConfirmations[plan.plan_id] = 'live-account';
     component.change({ ...plan, environment: undefined }, 'arm');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('renders actual broker protection and unrealized profit distinctly from entry intent', () => {
+    service.getAutomationActivity.and.returnValue(of({ decisions: [{ symbol: 'XAU', evaluated_at: '2026-12-25T12:00:00Z',
+      request_id: 'attempt', trade_id: '99', approved: true, order_placed: true, status: 'OPEN', currency: 'SGD',
+      execution_reward_risk: 0.67,
+      intent: { direction: 'long', entry_price: 2000, stop_loss: 1990, take_profit: 2007, units: 0.2, risk_amount: 2 },
+      broker_trade: { id: '99', state: 'OPEN', price: '2001.25', currentUnits: '0.2', stop_loss: '1990.00',
+        take_profit: '2007.00', unrealizedPL: '-1.23', realizedPL: '0', has_protective_stop: true,
+        financing: '-0.02', refreshed_at: '2026-12-25T12:00:00Z' } }] }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Actual fill price');
+    expect(text).toContain('2,001.25');
+    expect(text).toContain('Broker stop-loss');
+    expect(text).toContain('Broker take-profit');
+    expect(text).toContain('Unrealized P&L (SGD)');
+    expect(text).toContain('-1.23');
+    expect(text).toContain('0.67:1');
+    expect(text).toContain('not proof of a fill');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('does not manufacture zero profit when broker data is unavailable', () => {
+    service.getAutomationActivity.and.returnValue(of({ decisions: [{ symbol: 'XAU', evaluated_at: '2026-12-25T12:00:00Z',
+      request_id: 'attempt', trade_id: '99', approved: true, order_placed: true, status: 'OPEN', currency: 'SGD',
+      status_warning: 'Broker refresh failed; last known values',
+      broker_trade: { id: '99', state: 'OPEN', unrealizedPL: null, has_protective_stop: true } }] }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Unavailable — not assumed zero');
+    expect(fixture.nativeElement.textContent).toContain('Broker refresh failed; last known values');
+  });
+
+  it('does not arm a live draft saved under superseded trade-level rules', () => {
+    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true,
+      execution_enabled: true, storage_ready: true, account_id: 'live-account', currency: 'SGD' }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.confirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = 'live-account';
+    component.change({ ...plan, level_policy_version: null }, 'arm');
     expect(service.changeAutomationPlan).not.toHaveBeenCalled();
   });
 

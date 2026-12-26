@@ -3,7 +3,8 @@ import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
 
-from domain.constants import EXEC_MAX_ANALYSIS_AGE_SECONDS, EXEC_MAX_RISK_PCT_TRADE
+from domain.constants import EXEC_MAX_ANALYSIS_AGE_SECONDS, EXEC_MAX_RISK_PCT_TRADE, EXEC_LEVEL_POLICY_VERSION
+from domain.trading.levels import reward_risk
 from domain.trading.practice import finite_positive, conservative_loss_pct, account_risk_pct, effective_risk_pct
 from domain.trading.risk_gateway import AccountState, evaluate_intent
 from . import automation_store as storage, practice_broker as broker, execution_config
@@ -30,6 +31,8 @@ def risk_limit(user_id, requested):
 
 
 def require_analysis_context(analysis, user_id):
+    if execution_config.environment() == 'live' and getattr(analysis, 'level_policy_version', None) != EXEC_LEVEL_POLICY_VERSION:
+        raise ValueError('Fresh analysis using the corrected saved ATR settings is required')
     stamp = datetime.fromisoformat(analysis.last_updated.replace('Z', '+00:00'))
     if stamp.tzinfo is None or not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= EXEC_MAX_ANALYSIS_AGE_SECONDS:
         raise ValueError('Analysis is stale; a fresh backend analysis is required')
@@ -91,6 +94,9 @@ def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=
         if reason:
             raise ValueError(reason)
         result = evaluate_intent(intent, account)
+        decision.update(canonical_plan=analysis.trade_plan.model_dump(mode='json'),
+                        mode=getattr(analysis.strategy_mode, 'value', analysis.strategy_mode),
+                        execution_reward_risk=reward_risk(intent.entry_price, intent.stop_loss, intent.take_profit, intent.direction))
         decision.update(approved=result.approved, gateway_reasons=result.reasons,
                         status='EVALUATED' if result.approved else 'BLOCKED',
                         intent={**asdict(intent), 'risk_pct': account_risk_pct([intent.risk_amount], risk_basis)})
@@ -109,7 +115,7 @@ def evaluate(analysis, user_id, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRAD
 
 
 def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
-            risk_pct=EXEC_MAX_RISK_PCT_TRADE, expected_account=None, before_submit=None, confirm_live=False):
+            risk_pct=EXEC_MAX_RISK_PCT_TRADE, expected_account=None, before_submit=None, confirm_live=False, plan_id=None):
     require_owner(user_id)
     live = execution_config.environment() == 'live'
     if not confirm or not enabled() or (live and (not confirm_live or not expected_account or before_submit is None)):
@@ -135,7 +141,7 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
         if any(item.get('status') in ('SUBMITTING', 'NEEDS_REVIEW') for item in storage.listing(user_id, 'ATTEMPT#')):
             raise ValueError('An earlier submission is unresolved. Reconcile it before any further orders.')
         decision, snapshot = assess(analysis, allocation, risk_limit(user_id, risk_pct), user_id)
-        decision.update(request_id=request_id, client_order_id=f'nexus-{request_id}')
+        decision.update(request_id=request_id, client_order_id=f'nexus-{request_id}', plan_id=plan_id)
         if not storage.claim_attempt(user_id, request_id, decision):
             return storage.get(user_id, f'ATTEMPT#{request_id}')
         if not decision['approved']:
@@ -169,6 +175,12 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
         return decision
 
 
-def history(user_id, limit=20):
+def history(user_id, limit=20, include_open=False):
     require_owner(user_id)
-    return sorted(storage.listing(user_id, 'ATTEMPT#'), key=lambda item: item['evaluated_at'], reverse=True)[:limit]
+    rows = sorted(storage.listing(user_id, 'ATTEMPT#'), key=lambda item: item['evaluated_at'], reverse=True)
+    if include_open:
+        from .position_tracking import TRACKED_STATES
+        return rows[:limit] + [row for row in rows[limit:]
+                               if row.get('status') in ('SUBMITTING', 'NEEDS_REVIEW')
+                               or (row.get('trade_id') and row.get('status') in TRACKED_STATES)]
+    return rows[:limit]

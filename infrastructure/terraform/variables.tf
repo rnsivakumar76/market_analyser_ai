@@ -133,6 +133,30 @@ variable "live_trading_enabled" {
   default     = false
 }
 
+variable "feature_scanner_enabled" {
+  description = "Enable optional scanner UI, API, polling and scheduled scans"
+  type        = bool
+  default     = false
+}
+
+variable "feature_policies_enabled" {
+  description = "Enable the optional scanner policy editor and API, not execution risk controls"
+  type        = bool
+  default     = false
+}
+
+variable "feature_alerts_enabled" {
+  description = "Enable optional browser and legacy signal notifications"
+  type        = bool
+  default     = false
+}
+
+variable "feature_journal_enabled" {
+  description = "Enable the optional manual trade journal, not the execution audit ledger"
+  type        = bool
+  default     = false
+}
+
 variable "automation_owner_id" {
   description = "Exact authenticated user subject allowed to manage the selected execution account"
   type        = string
