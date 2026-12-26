@@ -6,11 +6,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import execution_config, practice_broker as broker, practice_execution as engine, automation
+from app import execution_config, practice_broker as broker, practice_execution as engine, automation, automation_store, position_manager
 from domain.trading.practice import live_allocation
 from test_execution import _analysis, _snapshot, _isolated
 from test_automation import setup, draft, ApiClient
 from app.practice_access import get_trading_user
+
+
+DURABLE_ACCOUNT_LOCK = automation_store.account_lock
 
 
 @pytest.fixture
@@ -36,6 +39,111 @@ def test_allocation_defaults_to_agreed_sgd_ceiling():
 def test_practice_flag_never_enables_live(live, monkeypatch):
     monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'true')
     assert execution_config.enabled() is False
+
+
+def test_request_environment_is_isolated_and_restored(live):
+    with execution_config.use_environment('practice'):
+        assert execution_config.environment() == 'practice'
+        with execution_config.use_environment('live'):
+            assert execution_config.environment() == 'live'
+        assert execution_config.environment() == 'practice'
+    assert execution_config.environment() == 'live'
+
+
+def test_demo_credentials_never_fall_back_to_live(live, monkeypatch):
+    monkeypatch.delenv('OANDA_TRADING_ACCOUNT_ID', raising=False)
+    monkeypatch.delenv('OANDA_TRADING_API_TOKEN', raising=False)
+    with execution_config.use_environment('practice'):
+        with pytest.raises(ValueError, match='practice'):
+            broker.configuration()
+
+
+def test_environment_specific_management_controls_do_not_enable_live(live, monkeypatch):
+    monkeypatch.setenv('POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setenv('PRACTICE_POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setenv('LIVE_POSITION_MANAGEMENT_ENABLED', 'false')
+    monkeypatch.setenv('PRACTICE_PYRAMIDING_ENABLED', 'true')
+    monkeypatch.setenv('LIVE_PYRAMIDING_ENABLED', 'false')
+    with execution_config.use_environment('practice'):
+        assert execution_config.management_enabled()
+        assert execution_config.campaign_enabled()
+    assert not execution_config.management_enabled()
+    assert not execution_config.campaign_enabled()
+
+
+def test_account_activity_actions_and_legacy_records_cannot_cross_environments(live, monkeypatch):
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'same-id')
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'same-id')
+    rows = [
+        {'environment': 'live', 'account_id': 'same-id', 'state': 'NEEDS_REVIEW'},
+        {'environment': 'practice', 'account_id': 'same-id', 'state': 'CONFIRMED'},
+        {'account_id': 'same-id', 'state': 'CONFIRMED'},
+        {'environment': 'practice', 'account_id': 'another-account', 'state': 'NEEDS_REVIEW'},
+    ]
+    monkeypatch.setattr(automation_store, 'listing', lambda *args: rows)
+    monkeypatch.setattr(automation_store, 'get', lambda *args: rows[0])
+    with execution_config.use_environment('practice'):
+        assert automation_store.scoped_listing('test-owner', 'ACTION#') == rows[1:3]
+        assert not position_manager.unresolved('test-owner')
+        with pytest.raises(ValueError, match='different broker account or environment'):
+            automation_store.scoped_get('test-owner', 'ACTION#live-action')
+    assert automation_store.scoped_listing('test-owner', 'ACTION#') == [rows[0]]
+    assert position_manager.unresolved('test-owner')
+
+
+def test_demo_and_live_broker_requests_use_their_own_origin_and_credentials(live, monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-account')
+    monkeypatch.setenv('OANDA_TRADING_API_TOKEN', 'test-practice-token')
+    calls = []
+    def request(method, url, **kwargs):
+        calls.append((url, kwargs['headers']['Authorization']))
+        return SimpleNamespace(status_code=200, json=lambda: {})
+    monkeypatch.setattr(broker.requests, 'request', request)
+    with execution_config.use_environment('practice'):
+        broker.request('GET', '/summary')
+    broker.request('GET', '/summary')
+    assert calls == [
+        ('https://api-fxpractice.oanda.com/v3/accounts/practice-account/summary', 'Bearer test-practice-token'),
+        ('https://api-fxtrade.oanda.com/v3/accounts/live-account/summary', 'Bearer test-live-token'),
+    ]
+
+
+def test_identical_account_ids_use_separate_execution_locks(live, monkeypatch):
+    records = {}
+    def put(**kwargs):
+        row = kwargs['Item']
+        key = (row['PK'], row['SK'])
+        assert key not in records
+        records[key] = row
+    def get(**kwargs):
+        key = kwargs['Key']
+        return {'Item': records[(key['PK'], key['SK'])]}
+    def delete(**kwargs):
+        key = kwargs['Key']
+        del records[(key['PK'], key['SK'])]
+    monkeypatch.setattr(automation_store, 'table', lambda: SimpleNamespace(put_item=put, get_item=get, delete_item=delete))
+    with DURABLE_ACCOUNT_LOCK('shared-id') as verify_live:
+        with execution_config.use_environment('practice'):
+            with DURABLE_ACCOUNT_LOCK('shared-id') as verify_demo:
+                verify_live()
+                verify_demo()
+                assert len(records) == 2
+                assert ('PRACTICE_ACCOUNT#shared-id', 'LOCK') in records
+                assert ('PRACTICE_ACCOUNT#practice#shared-id', 'LOCK') in records
+    assert not records
+
+
+def test_environment_specific_entry_switches_are_independent(live, monkeypatch):
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'true')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'false')
+    with execution_config.use_environment('practice'):
+        assert execution_config.enabled()
+    assert not execution_config.enabled()
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'false')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    with execution_config.use_environment('practice'):
+        assert not execution_config.enabled()
+    assert execution_config.enabled()
 
 
 def test_live_credentials_are_not_taken_from_practice_settings(live, monkeypatch):
@@ -126,6 +234,7 @@ def test_authorised_live_execution_uses_the_existing_risk_path_with_a_mocked_bro
 
 def configure_live_plan(setup, monkeypatch):
     client, rows, calls = setup
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'live-account')
     monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'live')
     monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
     monkeypatch.setattr(broker, 'account_status', lambda: {'account_id': 'live-account', 'currency': 'SGD', 'equity': 10000, 'environment': 'live', 'balance': 10000})

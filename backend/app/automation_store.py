@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from botocore.exceptions import ClientError
 
 from domain.constants import EXEC_ACCOUNT_LOCK_SECONDS
-from . import db
+from . import db, execution_config
 
 
 def table():
@@ -39,6 +39,17 @@ def listing(user_id, prefix):
         if 'LastEvaluatedKey' not in page:
             return items
         query['ExclusiveStartKey'] = page['LastEvaluatedKey']
+
+
+def scoped_get(user_id, suffix):
+    item = get(user_id, suffix)
+    if item is not None and not execution_config.matches_record(item):
+        raise ValueError('Record belongs to a different broker account or environment')
+    return item
+
+
+def scoped_listing(user_id, prefix):
+    return [item for item in listing(user_id, prefix) if execution_config.matches_record(item)]
 
 
 def put_plan(user_id, plan, expected_version=None):
@@ -129,7 +140,8 @@ def update_action(user_id, action, expected='SUBMITTING'):
 
 @contextmanager
 def account_lock(account_id):
-    lock_key = {'PK': f'PRACTICE_ACCOUNT#{account_id}', 'SK': 'LOCK'}
+    scope = account_id if execution_config.environment() == 'live' else f'practice#{account_id}'
+    lock_key = {'PK': f'PRACTICE_ACCOUNT#{scope}', 'SK': 'LOCK'}
     token = uuid.uuid4().hex
     expires = int(time.time()) + EXEC_ACCOUNT_LOCK_SECONDS
     table().put_item(Item={**lock_key, 'token': token, 'expires_at': expires},

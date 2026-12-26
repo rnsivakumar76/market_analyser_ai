@@ -36,8 +36,9 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setenv('OANDA_ENVIRONMENT', 'practice')
     monkeypatch.setenv('OANDA_ACCOUNT_ID', 'test-account')
     monkeypatch.setenv('OANDA_API_TOKEN', 'test-token')
-    for key in ('OANDA_TRADING_ENVIRONMENT', 'OANDA_TRADING_ACCOUNT_ID', 'OANDA_TRADING_API_TOKEN'):
-        monkeypatch.delenv(key, raising=False)
+    monkeypatch.delenv('OANDA_TRADING_ENVIRONMENT', raising=False)
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'test-account')
+    monkeypatch.setenv('OANDA_TRADING_API_TOKEN', 'test-practice-token')
     from app import config_loader, db
     monkeypatch.setattr(db, 'get_latest_analysis_results', lambda *args, **kwargs: {'psychological_guardrail': {'status': 'active'}})
     monkeypatch.setattr(config_loader, 'load_config', lambda **kwargs: {})

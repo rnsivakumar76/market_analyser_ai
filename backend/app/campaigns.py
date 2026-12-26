@@ -26,7 +26,7 @@ def prepare(user_id, plan, snapshot, intent, analysis_stamp=None):
         raise ValueError('Unresolved management actions block new entries')
     if snapshot['account_id'] != plan['account_id'] or snapshot['currency'] != plan['currency']:
         raise ValueError('Campaign account changed')
-    records = sorted([row for row in storage.listing(user_id, 'ATTEMPT#') if row.get('plan_id') == plan['plan_id']],
+    records = sorted([row for row in storage.scoped_listing(user_id, 'ATTEMPT#') if row.get('plan_id') == plan['plan_id']],
                      key=lambda row: row['evaluated_at'])
     if any(row.get('status') not in ('OPEN', 'FILLED') or not row.get('order_placed') for row in records):
         raise ValueError('A previous campaign attempt is not an open confirmed entry; create a new plan')

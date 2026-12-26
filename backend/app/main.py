@@ -11,7 +11,7 @@ from domain.constants import EXEC_LEVEL_POLICY_VERSION
 
 # Import auth dependencies - these are light
 from .auth import get_current_user
-from .practice_access import get_practice_owner
+from .practice_access import get_practice_owner, trading_environment
 from .automation import router as automation_router
 from .features import router as features_router, OptionalFeaturesMiddleware, optional_features
 from .oauth import router as auth_router
@@ -1438,7 +1438,7 @@ def _latest_analysis_for(symbol: str, mode: str, user_id: str):
     return None
 
 
-@app.post("/api/execution/evaluate", response_model=PracticeExecutionDecision)
+@app.post("/api/execution/evaluate", response_model=PracticeExecutionDecision, dependencies=[Depends(trading_environment)])
 async def execution_evaluate(body: ExecutionRequest, user_id: str = Depends(get_practice_owner)):
     """Dry-run execution evaluation: advisory gates + risk gateway. Never orders."""
     analysis = _latest_analysis_for(body.symbol, body.mode, user_id)
@@ -1449,7 +1449,7 @@ async def execution_evaluate(body: ExecutionRequest, user_id: str = Depends(get_
     return evaluate_execution(analysis, user_id=user_id)
 
 
-@app.post("/api/execution/execute", response_model=PracticeExecutionDecision)
+@app.post("/api/execution/execute", response_model=PracticeExecutionDecision, dependencies=[Depends(trading_environment)])
 async def execution_execute(body: ExecutionRequest, user_id: str = Depends(get_practice_owner)):
     """Evaluate then place a PRACTICE order only if every gate passes.
     Requires confirm=true + AUTO_PRACTICE_ENABLED + OANDA_ENVIRONMENT=practice."""
@@ -1461,7 +1461,7 @@ async def execution_execute(body: ExecutionRequest, user_id: str = Depends(get_p
     return execute_practice_order(analysis, confirm=body.confirm, user_id=user_id, request_id=body.request_id)
 
 
-@app.get("/api/execution/decisions", response_model=PracticeActivityResponse)
+@app.get("/api/execution/decisions", response_model=PracticeActivityResponse, dependencies=[Depends(trading_environment)])
 async def execution_decisions(symbol: Optional[str] = None, limit: int = 20,
                               user_id: str = Depends(get_practice_owner)):
     """Audit log of execution gate decisions."""

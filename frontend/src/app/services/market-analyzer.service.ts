@@ -932,59 +932,65 @@ export class MarketAnalyzerService {
 
   // ─── Execution (practice-only) ────────────────────────
 
-  getPracticeAccount(): Observable<PracticeAccount> {
-    return this.http.get<PracticeAccount>(`${this.apiUrl}/automation/account`);
+  private tradingQuery(environment?: string): string {
+    return environment ? `?environment=${encodeURIComponent(environment)}` : '';
   }
 
-  getAutomationPlans(): Observable<{ plans: AutomationPlan[] }> {
-    return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans`);
+  getPracticeAccount(environment?: string): Observable<PracticeAccount> {
+    return this.http.get<PracticeAccount>(`${this.apiUrl}/automation/account${this.tradingQuery(environment)}`);
+  }
+
+  getAutomationPlans(environment?: string): Observable<{ plans: AutomationPlan[] }> {
+    return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans${this.tradingQuery(environment)}`);
   }
 
   createAutomationPlan(plan: AutomationPlanInput): Observable<AutomationPlan> {
-    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans`, plan);
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans${this.tradingQuery(plan.environment)}`, plan);
   }
 
   changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive', context?: { environment?: string; account_id: string; confirm_management?: boolean }): Observable<AutomationPlan> {
     const live = context?.environment === 'live';
-    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}`, {
+    return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}${this.tradingQuery(context?.environment)}`, {
       confirm_practice: action === 'arm' && !live, confirm_live: action === 'arm' && live, account_id: context?.account_id,
       confirm_management: action === 'arm' && context?.confirm_management === true,
     });
   }
 
-  getManagedActions(): Observable<{ actions: ManagedAction[] }> {
-    return this.http.get<{ actions: ManagedAction[] }>(`${this.apiUrl}/automation/management/actions`);
+  getManagedActions(environment?: string): Observable<{ actions: ManagedAction[] }> {
+    return this.http.get<{ actions: ManagedAction[] }>(`${this.apiUrl}/automation/management/actions${this.tradingQuery(environment)}`);
   }
 
   closeManagedTrade(id: string, actionId: string, accountId: string, live: boolean): Observable<ManagedAction> {
-    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/close`, {
+    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/close${this.tradingQuery(live ? 'live' : 'practice')}`, {
       action_id: actionId, account_id: accountId, confirm: true, confirm_live: live,
     });
   }
 
-  reconcileManagedAction(id: string): Observable<ManagedAction> {
-    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/management/actions/${encodeURIComponent(id)}/reconcile`, {});
+  reconcileManagedAction(id: string, environment?: string): Observable<ManagedAction> {
+    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/management/actions/${encodeURIComponent(id)}/reconcile${this.tradingQuery(environment)}`, {});
   }
 
-  getAutomationActivity(): Observable<{ decisions: ExecutionDecision[] }> {
-    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/automation/activity`);
+  getAutomationActivity(environment?: string): Observable<{ decisions: ExecutionDecision[] }> {
+    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/automation/activity${this.tradingQuery(environment)}`);
   }
 
-  reconcileAutomationAttempt(id: string): Observable<ExecutionDecision> {
-    return this.http.post<ExecutionDecision>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/reconcile`, {});
+  reconcileAutomationAttempt(id: string, environment?: string): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/reconcile${this.tradingQuery(environment)}`, {});
   }
 
-  evaluateExecution(symbol: string, mode: string = 'long_term'): Observable<ExecutionDecision> {
-    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/evaluate`, { symbol, mode });
+  evaluateExecution(symbol: string, mode: string = 'long_term', environment?: string): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/evaluate${this.tradingQuery(environment)}`, { symbol, mode });
   }
 
-  executeTrade(symbol: string, mode: string = 'long_term', confirm: boolean = false): Observable<ExecutionDecision> {
-    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/execute`, { symbol, mode, confirm, request_id: crypto.randomUUID() });
+  executeTrade(symbol: string, mode: string = 'long_term', confirm: boolean = false, environment?: string): Observable<ExecutionDecision> {
+    return this.http.post<ExecutionDecision>(`${this.apiUrl}/execution/execute${this.tradingQuery(environment)}`, { symbol, mode, confirm, request_id: crypto.randomUUID() });
   }
 
-  getExecutionDecisions(symbol?: string): Observable<{ decisions: ExecutionDecision[] }> {
-    const q = symbol ? `?symbol=${encodeURIComponent(symbol)}` : '';
-    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/execution/decisions${q}`);
+  getExecutionDecisions(symbol?: string, environment?: string): Observable<{ decisions: ExecutionDecision[] }> {
+    const params: Record<string, string> = {};
+    if (symbol) params['symbol'] = symbol;
+    if (environment) params['environment'] = environment;
+    return this.http.get<{ decisions: ExecutionDecision[] }>(`${this.apiUrl}/execution/decisions`, { params });
   }
 
   getInstruments(): Observable<{ instruments: { symbol: string; name: string }[] }> {

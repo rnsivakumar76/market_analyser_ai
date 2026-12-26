@@ -154,15 +154,15 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
     if expected_account is not None and expected_account != account:
         raise ValueError('The configured broker account changed; the plan must be recreated')
     with storage.account_lock(account) as verify_lock:
-        existing = storage.get(user_id, f'ATTEMPT#{request_id}')
+        existing = storage.scoped_get(user_id, f'ATTEMPT#{request_id}')
         if existing:
             return existing
-        if any(item.get('status') in ('SUBMITTING', 'NEEDS_REVIEW') for item in storage.listing(user_id, 'ATTEMPT#')):
+        if any(item.get('status') in ('SUBMITTING', 'NEEDS_REVIEW') for item in storage.scoped_listing(user_id, 'ATTEMPT#')):
             raise ValueError('An earlier submission is unresolved. Reconcile it before any further orders.')
         from . import position_manager
         if position_manager.unresolved(user_id):
             raise ValueError('An unresolved position-management action blocks new entries')
-        context = storage.get(user_id, f'PLAN#{plan_id}') if plan_id else None
+        context = storage.scoped_get(user_id, f'PLAN#{plan_id}') if plan_id else None
         if context and (context.get('management') or {}).get('enabled'):
             execution_config.require_plan_context(context)
             if context['state'] != 'FIRING' or context.get('request_id') != request_id or before_submit is None:
@@ -171,7 +171,7 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
         decision, snapshot = assess(analysis, allocation, risk_limit(user_id, risk_pct), user_id, **extra)
         decision.update(request_id=request_id, client_order_id=f'nexus-{request_id}', plan_id=plan_id)
         if not storage.claim_attempt(user_id, request_id, decision):
-            return storage.get(user_id, f'ATTEMPT#{request_id}')
+            return storage.scoped_get(user_id, f'ATTEMPT#{request_id}')
         if not decision['approved']:
             return decision
         decision['status'] = 'SUBMITTING'
@@ -205,7 +205,7 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
 
 def history(user_id, limit=20, include_open=False):
     require_owner(user_id)
-    rows = sorted(storage.listing(user_id, 'ATTEMPT#'), key=lambda item: item['evaluated_at'], reverse=True)
+    rows = sorted(storage.scoped_listing(user_id, 'ATTEMPT#'), key=lambda item: item['evaluated_at'], reverse=True)
     if include_open:
         from .position_tracking import TRACKED_STATES
         return rows[:limit] + [row for row in rows[limit:]

@@ -41,8 +41,8 @@ def configuration() -> tuple:
         account = os.environ.get('OANDA_ACCOUNT_ID', '')
         token = os.environ.get('OANDA_API_TOKEN', '')
     else:
-        account = os.environ.get('OANDA_TRADING_ACCOUNT_ID', os.environ.get('OANDA_ACCOUNT_ID', ''))
-        token = os.environ.get('OANDA_TRADING_API_TOKEN', os.environ.get('OANDA_API_TOKEN', ''))
+        account = os.environ.get('OANDA_TRADING_ACCOUNT_ID', '')
+        token = os.environ.get('OANDA_TRADING_API_TOKEN', '')
     if not account or not token:
         raise ValueError(f'A server-configured OANDA {environment} account is required')
     if '/' in account or '?' in account:

@@ -1,4 +1,4 @@
-import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { Component, EventEmitter, inject, OnDestroy, OnInit, Output, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { forkJoin, interval, of, Subscription, switchMap } from 'rxjs';
@@ -12,10 +12,11 @@ import { apiErrorMessage } from '../../services/api-error';
   imports: [CommonModule, FormsModule],
   template: `
     <section class="automation-page">
-      <div class="section-top"><h2>Live-account automated trading</h2><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
+      <div class="section-top"><h2>OANDA automated trading</h2><label>Trading account<select [ngModel]="environment" (ngModelChange)="switchEnvironment($event)" [disabled]="loading() || busy()"><option value="practice">Demo / practice</option><option value="live">Live · real money</option></select></label><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
+      <p class="notice">Viewing {{ environment === 'live' ? 'LIVE · REAL MONEY' : 'DEMO · VIRTUAL FUNDS' }}. Switching this view does not pause plans, move positions, or enable trading. Armed plans on the other account may continue independently. To stop entries, select that account and pause its plans.</p>
       <p>Verify your account, save a draft, then explicitly authorise the reviewed plan. Monitor broker outcomes in Activity.</p>
       <p class="muted">Status refreshes every 30 seconds while this page is open. Broker details show their own checked-at time; failed refreshes must be treated as stale.</p>
-      <p class="notice">LIVE MONEY: losses are real. Connecting or saving a draft never enables execution. Legacy plans permit one entry attempt; explicitly authorized campaigns permit up to three entries under one total risk budget. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
+      <p class="notice">{{ environment === 'live' ? 'LIVE MONEY: losses are real.' : 'DEMO: orders use virtual funds, not your live account.' }} Connecting or saving a draft never enables execution. Legacy plans permit one entry attempt; explicitly authorized campaigns permit up to three entries under one total risk budget. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
       <section class="panel">
         <h3>Broker account and balance</h3>
@@ -37,7 +38,7 @@ import { apiErrorMessage } from '../../services/api-error';
           }
         } @else { <p>Account not verified. Automation controls remain disabled.</p> }
         @if (account()?.limits; as limits) { <p>Hard limits: {{ limits.risk_pct_max }}% planned risk per entry, {{ limits.aggregate_risk_pct_max }}% aggregate open risk, {{ limits.daily_loss_pct_max }}% daily loss limit, {{ limits.open_positions_max }} open trades maximum. Live risk limits use the sizing allocation, not your full account balance. Maximum live allocation: {{ limits.live_allocation_max }} {{ limits.live_currency }}; an account in another currency is blocked. Daily loss counts losing realised trades, fees and current unrealised losses since UTC midnight; profits do not offset this conservative loss measure. Stops can slip through gaps, so these are planned-risk controls, not guaranteed loss caps.</p> }
-        <p>Balance is read from OANDA, never entered here. Allocation below is a sizing budget, not a deposit or reserved cash. This workflow uses your existing server-configured live OANDA account/token and is restricted to its configured owner. The separate LIVE_TRADING_ENABLED switch defaults to off. Broker sign-in/account switching is not available in the browser; tokens must be configured through deployment secrets.</p>
+        <p>Balance is read from the selected OANDA account, never entered here. Allocation is a sizing budget, not a deposit or reserved cash. Demo and Live credentials are configured separately through deployment secrets and restricted to the configured owner. Selecting an account never changes its server execution switches. Strategy settings and the configured analysis market-data feed are shared; executable quotes and all account risk checks come from the selected account. Demo results do not establish live performance.</p>
       </section>
       <section class="panel">
         <h3>Create a draft trading plan</h3>
@@ -63,7 +64,7 @@ import { apiErrorMessage } from '../../services/api-error';
             <p>These new policies remain disabled on the server until non-live broker validation. Existing positions do not inherit them.</p>
           }
           <p>Overnight sessions belong to the day they start. Entry expiry/session end only stops new entries and additions; it does not close positions. All entries require fresh strategy confirmation and account risk checks. Strategy settings and the selected management policy are captured with this draft.</p>
-          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || account()?.environment !== 'live' || !account()?.allocation_eligible || busy()">Save draft — no trading yet</button>
+          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || account()?.environment !== environment || !account()?.allocation_eligible || busy()">Save draft — no trading yet</button>
         </form>
       </section>
       <section class="panel">
@@ -80,12 +81,12 @@ import { apiErrorMessage } from '../../services/api-error';
             @if (!plan.level_policy_version && plan.environment === 'live') { <p class="error">Legacy entry-level rules: review ATR settings and create a new draft before arming. Existing broker positions are unchanged.</p> }
             <p>Last checked: {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'Not checked yet' }} · Expires: {{ plan.expires_at ? (plan.expires_at | date:'medium') : 'Set on arming' }}</p>
             @if (plan.state === 'DRAFT' || plan.state === 'PAUSED') {
-              @if (plan.environment === 'live') {
-                <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I understand this uses REAL MONEY and authorize the reviewed entry plan on account {{ plan.account_id }} under these limits.</label>
+              @if (plan.environment === environment) {
+                <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I authorize the reviewed {{ plan.environment === 'live' ? 'REAL MONEY' : 'DEMO / virtual funds' }} entry plan on account {{ plan.account_id }} under these limits.</label>
                 @if (plan.management?.enabled) { <label class="inline"><input type="checkbox" [checked]="managementConfirmed.has(plan.plan_id)" (change)="toggleManagementConfirmation(plan.plan_id)" />I authorize +1R break-even, +2R / 1.5 ATR trailing, 50/25/25 exits{{ plan.management?.pyramiding ? ' and up to three campaign entries within the total risk cap' : '' }}. These rules remain active for the resulting trades even if I pause entries.</label> }
-                <label>Type the complete live account ID to confirm<input [name]="'confirm-' + plan.plan_id" [(ngModel)]="accountConfirmations[plan.plan_id]" autocomplete="off" /></label>
-                <button (click)="change(plan, 'arm')" [disabled]="!canArm(plan)">Arm live-money plan</button>
-              } @else { <p>Practice/legacy plans cannot execute on a live account. Create a new live draft.</p> }
+                <label>Type the complete {{ plan.environment === 'live' ? 'live' : 'demo' }} account ID to confirm<input [name]="'confirm-' + plan.plan_id" [(ngModel)]="accountConfirmations[plan.plan_id]" autocomplete="off" /></label>
+                <button (click)="change(plan, 'arm')" [disabled]="!canArm(plan)">{{ plan.environment === 'live' ? 'Arm live-money plan' : 'Arm demo plan' }}</button>
+              } @else { <p>This plan cannot execute on the selected account. Select its original environment; it cannot be transferred.</p> }
             }
             @if (plan.state === 'ARMED' || plan.state === 'ACTIVE') { <button (click)="change(plan, 'pause')" [disabled]="busy()">Pause future checks</button> }
             @if (plan.state !== 'ARMED' && plan.state !== 'ACTIVE' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy()">Archive</button> }
@@ -168,6 +169,8 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   private service = inject(MarketAnalyzerService);
   private poll?: Subscription;
   private defaultsApplied = false;
+  environment: 'practice' | 'live' = 'live';
+  @Output() environmentChange = new EventEmitter<'practice' | 'live'>();
   account = signal<PracticeAccount | null>(null);
   plans = signal<AutomationPlan[]>([]);
   activity = signal<ExecutionDecision[]>([]);
@@ -189,20 +192,34 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   ngOnInit() { this.store.init(); this.load(); this.poll = interval(30000).subscribe(() => this.load()); }
   ngOnDestroy() { this.poll?.unsubscribe(); }
 
+  switchEnvironment(value: 'practice' | 'live') {
+    if (this.loading() || this.busy() || value === this.environment || !['practice', 'live'].includes(value)) return;
+    this.environment = value;
+    this.account.set(null); this.plans.set([]); this.activity.set([]); this.managedActions.set([]);
+    this.confirmed.clear(); this.managementConfirmed.clear(); this.accountConfirmations = {}; this.closeConfirmations = {}; this.closeActionIds = {};
+    this.defaultsApplied = false; this.managementPreset = 'none'; this.refreshedAt.set(null); this.error.set('');
+    this.draft = { ...this.draft, environment: value, allocation_currency: '', name: '', allocation: 0, risk_pct: 0 };
+    this.environmentChange.emit(value);
+    this.load();
+  }
+
   load() {
     if (this.loading() || this.busy()) return;
+    const environment = this.environment;
     this.loading.set(true);
-    this.service.getPracticeAccount().pipe(switchMap(account => account.owner_authorized === false
+    this.service.getPracticeAccount(environment).pipe(switchMap(account => account.owner_authorized === false
       ? of({ account, plans: { plans: [] as AutomationPlan[] }, activity: { decisions: [] as ExecutionDecision[] } })
-      : forkJoin({ account: of(account), plans: this.service.getAutomationPlans(), activity: this.service.getAutomationActivity() }))).subscribe({
+      : forkJoin({ account: of(account), plans: this.service.getAutomationPlans(environment), activity: this.service.getAutomationActivity(environment) }))).subscribe({
       next: data => {
+        if (environment !== this.environment) return;
         if (this.account()?.account_id !== data.account.account_id || this.account()?.environment !== data.account.environment) {
           this.confirmed.clear(); this.managementConfirmed.clear(); this.accountConfirmations = {}; this.closeConfirmations = {}; this.closeActionIds = {}; this.managedActions.set([]);
         }
         this.account.set(data.account); this.plans.set(data.plans.plans); this.activity.set(data.activity.decisions);
         if (!this.defaultsApplied && data.account.limits) {
-          this.draft.allocation = data.account.limits.live_allocation_max ?? 0;
-          this.draft.allocation_currency = data.account.limits.live_currency ?? '';
+          this.draft.environment = environment;
+          this.draft.allocation = Math.min(data.account.equity ?? 0, data.account.limits.live_allocation_max ?? 0);
+          this.draft.allocation_currency = data.account.currency ?? '';
           this.draft.risk_pct = data.account.limits.risk_pct_max;
           this.draft.minimum_quality = data.account.limits.minimum_quality_default;
           this.draft.expires_hours = data.account.limits.expiry_hours_default;
@@ -211,19 +228,23 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
         this.refreshedAt.set(new Date()); this.error.set(''); this.loading.set(false);
         if (data.account.management_enabled) this.loadActions();
       },
-      error: err => { this.error.set(apiErrorMessage(err, 'Cannot verify automation status')); this.account.set(null); this.loading.set(false); },
+      error: err => { if (environment !== this.environment) return; this.error.set(apiErrorMessage(err, 'Cannot verify automation status')); this.account.set(null); this.loading.set(false); },
     });
   }
 
   toggleManagementConfirmation(id: string) { this.managementConfirmed.has(id) ? this.managementConfirmed.delete(id) : this.managementConfirmed.add(id); }
 
   loadActions() {
-    this.service.getManagedActions().subscribe({ next: result => this.managedActions.set(result.actions), error: err => this.fail(err) });
+    const environment = this.environment;
+    this.service.getManagedActions(environment).subscribe({
+      next: result => { if (environment === this.environment) this.managedActions.set(result.actions); },
+      error: err => { if (environment === this.environment) this.fail(err); },
+    });
   }
 
   closePosition(item: ExecutionDecision) {
     const account = this.account();
-    if (this.busy() || !account?.management_enabled || !account.account_id || !item.request_id || !item.trade_id || item.account_id !== account.account_id || item.environment !== account.environment || this.closeConfirmations[item.request_id] !== item.trade_id) return;
+    if (this.busy() || this.loading() || account?.environment !== this.environment || !account?.management_enabled || !account.account_id || !item.request_id || !item.trade_id || item.account_id !== account.account_id || item.environment !== account.environment || this.closeConfirmations[item.request_id] !== item.trade_id) return;
     this.busy.set(true);
     const key = this.closeActionIds[item.request_id] ??= crypto.randomUUID().replaceAll('-', '');
     this.service.closeManagedTrade(item.request_id, key, account.account_id, item.environment === 'live').subscribe({
@@ -232,9 +253,9 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   }
 
   reconcileAction(action: ManagedAction) {
-    if (this.busy()) return;
+    if (this.busy() || action.environment !== this.environment || action.account_id !== this.account()?.account_id) return;
     this.busy.set(true);
-    this.service.reconcileManagedAction(action.action_id).subscribe({ next: () => { this.busy.set(false); this.load(); this.loadActions(); }, error: err => this.fail(err) });
+    this.service.reconcileManagedAction(action.action_id, this.environment).subscribe({ next: () => { this.busy.set(false); this.load(); this.loadActions(); }, error: err => this.fail(err) });
   }
 
   toggleDay(day: number) { this.draft.weekdays = this.draft.weekdays.includes(day) ? this.draft.weekdays.filter(value => value !== day) : [...this.draft.weekdays, day].sort(); }
@@ -242,36 +263,36 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   dayNames(days: number[]) { return days.map(day => this.days[day].label).join(', '); }
   liveStatus(plan: AutomationPlan) { return this.activity().find(item => item.request_id === plan.request_id)?.status || plan.run_status; }
 
-  allocationCeiling() { return Math.min(this.account()?.equity ?? 0, this.account()?.limits?.live_allocation_max ?? 0); }
+  allocationCeiling() { return this.environment === 'live' ? Math.min(this.account()?.equity ?? 0, this.account()?.limits?.live_allocation_max ?? 0) : this.account()?.equity ?? 0; }
 
   canArm(plan: AutomationPlan) {
     const account = this.account();
-    return !this.busy() && account?.connected && account.owner_authorized !== false && account.environment === 'live'
+    return !this.busy() && !this.loading() && account?.connected && account.owner_authorized !== false && account.environment === this.environment
       && account.allocation_eligible && account.execution_enabled && account.storage_ready
-      && plan.environment === 'live' && !!plan.level_policy_version && plan.account_id === account.account_id && plan.currency === account.currency
+      && plan.environment === this.environment && (this.environment !== 'live' || !!plan.level_policy_version) && plan.account_id === account.account_id && plan.currency === account.currency
       && (!plan.management?.enabled || (account.management_enabled && this.managementConfirmed.has(plan.plan_id)))
       && (!plan.management?.pyramiding || account.campaign_enabled)
       && this.confirmed.has(plan.plan_id) && this.accountConfirmations[plan.plan_id] === plan.account_id;
   }
 
   create() {
-    if (!this.account()?.connected || !this.account()?.allocation_eligible || this.account()?.environment !== 'live') return;
+    if (this.busy() || this.loading() || !this.account()?.connected || !this.account()?.allocation_eligible || this.account()?.environment !== this.environment) return;
     this.busy.set(true);
     const managed = this.managementPreset !== 'none';
     const management = { enabled: managed, break_even: managed, trailing: managed, partial_exits: managed, pyramiding: this.managementPreset === 'campaign' };
-    this.service.createAutomationPlan({ ...this.draft, management }).subscribe({ next: () => { this.draft.name = ''; this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+    this.service.createAutomationPlan({ ...this.draft, environment: this.environment, allocation_currency: this.account()?.currency, management }).subscribe({ next: () => { this.draft.name = ''; this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   change(plan: AutomationPlan, action: 'arm' | 'pause' | 'archive') {
-    if (action === 'arm' && !this.canArm(plan)) return;
+    if (this.busy() || this.loading() || plan.environment !== this.environment || plan.account_id !== this.account()?.account_id || (action === 'arm' && !this.canArm(plan))) return;
     this.busy.set(true);
     this.service.changeAutomationPlan(plan.plan_id, action, { environment: plan.environment, account_id: plan.account_id, ...(plan.management?.enabled ? { confirm_management: this.managementConfirmed.has(plan.plan_id) } : {}) }).subscribe({ next: () => { this.confirmed.delete(plan.plan_id); this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   reconcile(item: ExecutionDecision) {
-    if (!item.request_id) return;
+    if (this.busy() || this.loading() || !item.request_id || item.environment !== this.environment || item.account_id !== this.account()?.account_id) return;
     this.busy.set(true);
-    this.service.reconcileAutomationAttempt(item.request_id).subscribe({ next: () => { this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+    this.service.reconcileAutomationAttempt(item.request_id, this.environment).subscribe({ next: () => { this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   private fail(err: { error?: { detail?: string } }) { this.error.set(err.error?.detail || 'Operation failed. Check the last known plan and broker state before retrying.'); this.busy.set(false); }

@@ -8,7 +8,7 @@ from botocore.exceptions import ClientError
 from fastapi import FastAPI
 import httpx
 
-from app import automation, automation_store, practice_broker, practice_execution, main
+from app import automation, automation_store, practice_broker, practice_execution, main, execution_config
 from app.models import AutomationPlanRequest
 from app.practice_access import get_practice_owner
 
@@ -262,4 +262,122 @@ def test_close_api_requires_exact_account_and_explicit_confirmation(setup, monke
     path = f"/api/automation/activity/{'a' * 32}/close"
     assert client.post(path, json={'action_id': 'b' * 32, 'account_id': 'practice-id'}).status_code == 409
     assert client.post(path, json={'action_id': 'b' * 32, 'account_id': 'other', 'confirm': True}).status_code == 409
+    assert not calls
+
+
+def test_demo_and_live_plans_are_isolated_without_changing_global_configuration(setup, monkeypatch):
+    client, rows, calls = setup
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'live-id')
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-id')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    monkeypatch.setattr(practice_broker, 'account_status', lambda: {
+        'account_id': execution_config.account_id(), 'currency': 'SGD', 'equity': 10000,
+        'balance': 10000, 'environment': execution_config.environment()})
+    monkeypatch.setattr(practice_broker, 'snapshot', lambda symbol: {
+        'account_id': execution_config.account_id(), 'currency': 'SGD', 'equity': 10000})
+    saved = {}
+    for environment in ('practice', 'live'):
+        response = client.post(f'/api/automation/plans?environment={environment}', json={
+            'name': environment, 'symbol': 'EURUSD', 'allocation': 1000, 'allocation_currency': 'SGD',
+            'environment': environment, 'weekdays': list(range(7)), 'start_time': '00:00', 'end_time': '23:59'})
+        assert response.status_code == 200, response.text
+        saved[environment] = response.json()
+        listing = client.get(f'/api/automation/plans?environment={environment}').json()['plans']
+        assert [row['plan_id'] for row in listing] == [saved[environment]['plan_id']]
+    for selected, other in (('practice', 'live'), ('live', 'practice')):
+        wrong = client.post(f"/api/automation/plans/{saved[other]['plan_id']}/pause?environment={selected}")
+        assert wrong.status_code == 404
+        assert rows[('owner', saved[other]['plan_id'])]['state'] == 'DRAFT'
+    assert execution_config.environment() == 'practice'
+    assert not calls
+
+
+def test_worker_checks_both_environments_independently_and_restores_context(monkeypatch):
+    seen = []
+    async def cycle():
+        seen.append(execution_config.environment())
+        if execution_config.environment() == 'practice':
+            raise RuntimeError('Demo unavailable')
+        return {'status': 'CHECKED'}
+    monkeypatch.setattr(automation, 'run_environment_cycle', cycle)
+    with execution_config.use_environment('live'):
+        result = asyncio.run(automation.run_cycle())
+        assert execution_config.environment() == 'live'
+    assert seen == ['practice', 'live']
+    assert result['environments']['practice']['status'] == 'BLOCKED'
+    assert result['environments']['live']['status'] == 'CHECKED'
+
+
+def test_both_accounts_receive_management_checks_before_entry_analysis(setup, monkeypatch):
+    seen = []
+    monkeypatch.setenv('PRACTICE_POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setenv('LIVE_POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setattr(automation.position_manager, 'run_cycle', lambda owner: seen.append(f'manage-{execution_config.environment()}'))
+    monkeypatch.setattr(automation.position_manager, 'unresolved', lambda owner: False)
+    async def entry_cycle():
+        seen.append(f'entry-{execution_config.environment()}')
+        return {'status': 'CHECKED'}
+    monkeypatch.setattr(automation, 'run_environment_cycle', entry_cycle)
+    asyncio.run(automation.run_cycle())
+    assert seen == ['manage-practice', 'manage-live', 'entry-practice', 'entry-live']
+
+
+def test_demo_management_runs_with_entries_off_and_does_not_enable_live_management(setup, monkeypatch):
+    seen = []
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'false')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'false')
+    monkeypatch.setenv('PRACTICE_POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setenv('LIVE_POSITION_MANAGEMENT_ENABLED', 'false')
+    monkeypatch.setattr(automation.position_manager, 'run_cycle', lambda owner: seen.append(execution_config.environment()))
+    monkeypatch.setattr(automation.position_manager, 'unresolved', lambda owner: False)
+    result = asyncio.run(automation.run_cycle())
+    assert seen == ['practice']
+    assert result['environments']['practice']['status'] == 'DISABLED'
+    assert result['environments']['live']['status'] == 'DISABLED'
+
+
+def test_worker_executes_account_bound_plans_on_both_accounts_without_rearming(setup, monkeypatch):
+    client, rows, calls = setup
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'live-id')
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-id')
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    for environment, account in (('practice', 'practice-id'), ('live', 'live-id')):
+        with execution_config.use_environment(environment):
+            monkeypatch.setattr(practice_broker, 'account_status', lambda: {
+                'account_id': execution_config.account_id(), 'currency': 'SGD', 'equity': 10000,
+                'balance': 10000, 'environment': execution_config.environment()})
+            monkeypatch.setattr(practice_broker, 'snapshot', lambda symbol: {
+                'account_id': execution_config.account_id(), 'currency': 'SGD', 'equity': 10000})
+            payload = {'name': environment, 'symbol': 'EURUSD', 'allocation': 1000, 'allocation_currency': 'SGD',
+                       'environment': environment, 'weekdays': list(range(7)), 'start_time': '00:00', 'end_time': '23:59'}
+            plan = client.post(f'/api/automation/plans?environment={environment}', json=payload).json()
+            response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm?environment={environment}", json={
+                'confirm_practice': environment == 'practice', 'confirm_live': environment == 'live', 'account_id': account})
+            assert response.status_code == 200, response.text
+    asyncio.run(automation.run_cycle())
+    asyncio.run(automation.run_cycle())
+    assert [call['expected_account'] for call in calls] == ['practice-id', 'live-id']
+    assert all(row['state'] == 'COMPLETED' for row in rows.values())
+
+
+def test_concurrent_gui_requests_do_not_share_the_selected_environment(setup, monkeypatch):
+    from app.practice_access import get_trading_user
+    client, _, _ = setup
+    client.app.dependency_overrides[get_trading_user] = lambda: 'owner'
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'live-id')
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-id')
+    monkeypatch.setattr(practice_broker, 'account_status', lambda: {
+        'account_id': execution_config.account_id(), 'currency': 'SGD', 'equity': 10000,
+        'balance': 10000, 'environment': execution_config.environment()})
+    async def load_both():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=client.app), base_url='http://test') as session:
+            return await asyncio.gather(*(session.get(f'/api/automation/account?environment={value}') for value in ('practice', 'live')))
+    responses = asyncio.run(load_both())
+    assert [(row.json()['environment'], row.json()['account_id']) for row in responses] == [('practice', 'practice-id'), ('live', 'live-id')]
+    assert execution_config.environment() == 'practice'
+
+
+def test_invalid_environment_query_cannot_select_a_broker(setup):
+    client, _, calls = setup
+    assert client.get('/api/automation/plans?environment=production').status_code == 422
     assert not calls

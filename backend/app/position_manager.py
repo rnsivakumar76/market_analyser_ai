@@ -21,7 +21,7 @@ def enabled():
 def identity(user_id, request_id):
     require_owner(user_id)
     request_id = uuid.UUID(request_id).hex
-    decision = storage.get(user_id, f'ATTEMPT#{request_id}')
+    decision = storage.scoped_get(user_id, f'ATTEMPT#{request_id}')
     account, _ = broker.configuration()
     if not decision or not decision.get('trade_id') or decision.get('account_id') != account or decision.get('environment') != execution_config.environment():
         raise ValueError('Only recorded positions on the configured account may be managed')
@@ -32,7 +32,7 @@ def identity(user_id, request_id):
 
 
 def actions(user_id):
-    return storage.listing(user_id, 'ACTION#')
+    return storage.scoped_listing(user_id, 'ACTION#')
 
 
 def unresolved(user_id):
@@ -64,7 +64,7 @@ def perform(user_id, request_id, key, kind, units='ALL', stop=None, expected_uni
         raise ValueError('Position management is disabled on the server')
     account, _ = broker.configuration()
     with storage.account_lock(account) as verify:
-        existing = storage.get(user_id, f'ACTION#{key}')
+        existing = storage.scoped_get(user_id, f'ACTION#{key}')
         if existing:
             if existing['request_id'] != request_id or existing['kind'] != kind or existing['account_id'] != account or existing['environment'] != execution_config.environment():
                 raise ValueError('Action identifier belongs to a different request')
@@ -111,7 +111,7 @@ def perform(user_id, request_id, key, kind, units='ALL', stop=None, expected_uni
                   'environment': execution_config.environment(), 'kind': kind, 'state': 'SUBMITTING',
                   'created_at': datetime.now(timezone.utc).isoformat(), 'payload': payload}
         if not storage.claim_action(user_id, record):
-            return storage.get(user_id, f'ACTION#{key}')
+            return storage.scoped_get(user_id, f'ACTION#{key}')
         try:
             verify()
             response = broker.request('PUT', suffix, management=True, json=body)
@@ -132,7 +132,7 @@ def reconcile_action(user_id, key):
     require_owner(user_id)
     account, _ = broker.configuration()
     with storage.account_lock(account):
-        record = storage.get(user_id, f'ACTION#{key}')
+        record = storage.scoped_get(user_id, f'ACTION#{key}')
         if not record or record['account_id'] != account or record['environment'] != execution_config.environment():
             raise ValueError('Management action is not on the configured account')
         if record['state'] in FINAL:
@@ -186,7 +186,7 @@ def run_cycle(user_id):
     if not enabled() or unresolved(user_id):
         return
     blocked = []
-    for decision in storage.listing(user_id, 'ATTEMPT#'):
+    for decision in storage.scoped_listing(user_id, 'ATTEMPT#'):
         if decision.get('trade_id') and decision.get('status') in ('OPEN', 'FILLED') and decision.get('environment') == execution_config.environment():
             try:
                 manage_trade(user_id, decision)

@@ -36,7 +36,7 @@ def refresh_trade(user_id, decision, reconcile=False):
 
 
 def refresh_positions(user_id, decisions=None):
-    decisions = storage.listing(user_id, 'ATTEMPT#') if decisions is None else decisions
+    decisions = storage.scoped_listing(user_id, 'ATTEMPT#') if decisions is None else decisions
     errors = []
     for decision in decisions:
         if not decision.get('trade_id') or decision.get('status') not in TRACKED_STATES:

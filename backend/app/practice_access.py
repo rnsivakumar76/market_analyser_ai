@@ -1,8 +1,15 @@
 import os
+from typing import Literal, Optional
+from . import execution_config
 from fastapi import HTTPException, Request
 
 from .auth import get_current_user
 from .practice_execution import require_owner
+
+
+async def trading_environment(environment: Optional[Literal['practice', 'live']] = None):
+    with execution_config.use_environment(environment or execution_config.environment()):
+        yield execution_config.environment()
 
 
 async def get_trading_user(request: Request):

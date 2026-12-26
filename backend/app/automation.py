@@ -12,11 +12,11 @@ from domain.trading.practice import inside_session
 from .models import (AutomationPlanRequest, AutomationArmRequest, StrategyMode,
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
                      PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse)
-from .practice_access import get_practice_owner, get_trading_user
+from .practice_access import get_practice_owner, get_trading_user, trading_environment
 from . import automation_store as storage, practice_broker as broker, practice_execution as execution, execution_config, position_tracking
 
 
-router = APIRouter(prefix='/api/automation', tags=['Account-bound trading automation'])
+router = APIRouter(prefix='/api/automation', tags=['Account-bound trading automation'], dependencies=[Depends(trading_environment)])
 
 
 def strategy(user_id):
@@ -26,7 +26,10 @@ def strategy(user_id):
 def load_plan(user_id, plan_id):
     if not plan_id.isalnum():
         raise HTTPException(status_code=422, detail='Invalid plan identifier')
-    plan = storage.get(user_id, f'PLAN#{plan_id}')
+    try:
+        plan = storage.scoped_get(user_id, f'PLAN#{plan_id}')
+    except ValueError:
+        raise HTTPException(status_code=404, detail='Plan not found on this account/environment')
     if not plan:
         raise HTTPException(status_code=404, detail='Plan not found')
     return plan
@@ -62,14 +65,14 @@ def account(user_id: str = Depends(get_trading_user)):
 
 @router.get('/plans', response_model=AutomationPlansResponse)
 def plans(user_id: str = Depends(get_practice_owner)):
-    return {'plans': sorted(storage.listing(user_id, 'PLAN#'), key=lambda plan: plan['updated_at'], reverse=True)}
+    return {'plans': sorted(storage.scoped_listing(user_id, 'PLAN#'), key=lambda plan: plan['updated_at'], reverse=True)}
 
 
 @router.post('/plans', response_model=AutomationPlanStatus)
 def create_plan(body: AutomationPlanRequest, user_id: str = Depends(get_practice_owner)):
     from .config_loader import load_config, get_instruments
     try:
-        if sum(plan['state'] in ('DRAFT', 'ARMED', 'ACTIVE', 'FIRING', 'PAUSED') for plan in storage.listing(user_id, 'PLAN#')) >= EXEC_MAX_AUTOMATION_PLANS:
+        if sum(plan['state'] in ('DRAFT', 'ARMED', 'ACTIVE', 'FIRING', 'PAUSED') for plan in storage.scoped_listing(user_id, 'PLAN#')) >= EXEC_MAX_AUTOMATION_PLANS:
             raise ValueError('Too many active plans; archive an unused plan first')
         allowed = {item['symbol'].upper() for item in get_instruments(load_config(user_id=user_id))}
         if body.symbol.upper() not in allowed:
@@ -125,7 +128,7 @@ def arm_plan(plan_id: str, body: AutomationArmRequest, user_id: str = Depends(ge
             raise ValueError('The broker account changed. Recreate the plan.')
         if plan['allocation'] > snapshot['equity']:
             raise ValueError('Allocation exceeds current broker equity')
-        if (plan.get('management') or {}).get('enabled') and any(row.get('plan_id') == plan_id for row in storage.listing(user_id, 'ATTEMPT#')):
+        if (plan.get('management') or {}).get('enabled') and any(row.get('plan_id') == plan_id for row in storage.scoped_listing(user_id, 'ATTEMPT#')):
             raise ValueError('A plan with an entry attempt cannot be rearmed; create a new plan after review')
         plan['management_authorized'] = candidate.get('management_authorized', False)
         plan.update(live_authorized=live, live_authorized_at=datetime.now(timezone.utc).isoformat() if live else None,
@@ -165,7 +168,7 @@ def activity(user_id: str = Depends(get_practice_owner)):
 def reconcile(request_id: str, user_id: str = Depends(get_practice_owner)):
     try:
         request_id = uuid.UUID(request_id).hex
-        decision = storage.get(user_id, f'ATTEMPT#{request_id}')
+        decision = storage.scoped_get(user_id, f'ATTEMPT#{request_id}')
         if not decision:
             raise ValueError('Execution attempt not found')
         account_id, _ = broker.configuration()
@@ -228,7 +231,7 @@ def verify_plan_before_submission(user_id, plan):
     execution_config.require_plan_context(plan)
     if session_reason(plan, datetime.now(timezone.utc)):
         raise ValueError('The plan session ended or expired before submission')
-    current = storage.get(user_id, f"PLAN#{plan['plan_id']}")
+    current = storage.scoped_get(user_id, f"PLAN#{plan['plan_id']}")
     if not current or current['state'] != 'FIRING' or current.get('request_id') != plan['request_id']:
         raise ValueError('The plan no longer authorises this submission')
     execution_config.require_plan_context(current)
@@ -239,7 +242,28 @@ def verify_plan_before_submission(user_id, plan):
 
 
 async def run_cycle():
-    from .main import analyze_all, _latest_analysis_for
+    results = {}
+    for selected in ('practice', 'live'):
+        with execution_config.use_environment(selected):
+            try:
+                blocked = manage_environment()
+                if blocked:
+                    results[selected] = blocked
+            except Exception:
+                results[selected] = {'status': 'BLOCKED', 'reason': 'Account management failed; verify configuration and Activity.'}
+    for selected in ('practice', 'live'):
+        if selected in results:
+            continue
+        with execution_config.use_environment(selected):
+            try:
+                results[selected] = await run_environment_cycle()
+            except Exception:
+                results[selected] = {'status': 'BLOCKED', 'reason': 'Account cycle failed; verify this account configuration and Activity.'}
+    status = 'BLOCKED' if any(result['status'] == 'BLOCKED' for result in results.values()) else 'CHECKED'
+    return {'status': status, 'environments': results}
+
+
+def manage_environment():
     owner = os.environ.get('AUTOMATION_OWNER_ID', '')
     if execution_config.management_enabled():
         execution.require_owner(owner)
@@ -252,6 +276,12 @@ async def run_cycle():
             return {'status': 'BLOCKED', 'reason': 'Position management requires review; no new entries permitted.'}
         if position_manager.unresolved(owner):
             return {'status': 'BLOCKED', 'reason': 'Reconcile pending position-management actions before new entries.'}
+    return None
+
+
+async def run_environment_cycle():
+    from .main import analyze_all, _latest_analysis_for
+    owner = os.environ.get('AUTOMATION_OWNER_ID', '')
     if not execution.enabled():
         return {'status': 'DISABLED'}
     execution.require_owner(owner)
@@ -259,7 +289,7 @@ async def run_cycle():
     if refresh_errors:
         return {'status': 'BLOCKED', 'reason': 'Managed-position reconciliation failed; no new entries are permitted.',
                 'unrefreshed_attempts': refresh_errors}
-    candidates = [plan for plan in storage.listing(owner, 'PLAN#') if plan['state'] in ('ARMED', 'ACTIVE')]
+    candidates = [plan for plan in storage.scoped_listing(owner, 'PLAN#') if plan['state'] in ('ARMED', 'ACTIVE')]
     results = {}
     for plan in candidates:
         try:
@@ -326,7 +356,7 @@ async def run_cycle():
             if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
                 raise
         except Exception as exc:
-            current = storage.get(owner, f"PLAN#{plan['plan_id']}")
+            current = storage.scoped_get(owner, f"PLAN#{plan['plan_id']}")
             if current and current['state'] in ('ARMED', 'FIRING'):
                 current.update(run_status='BLOCKED', reason=str(exc), last_checked_at=datetime.now(timezone.utc).isoformat())
                 if current['state'] == 'FIRING':

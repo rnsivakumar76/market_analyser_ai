@@ -118,7 +118,7 @@ variable "auto_practice_enabled" {
 }
 
 variable "execution_environment" {
-  description = "OANDA execution environment; live account status is readable while order execution is disabled"
+  description = "Default OANDA environment for legacy callers; GUI and worker use explicit per-account environments"
   type        = string
   default     = "live"
   validation {
@@ -141,6 +141,18 @@ variable "position_management_enabled" {
 
 variable "pyramiding_enabled" {
   description = "Enable explicitly authorized campaign additions after non-live validation"
+  type        = bool
+  default     = false
+}
+
+variable "practice_position_management_enabled" {
+  description = "Enable authorized demo-only position management independently of live management"
+  type        = bool
+  default     = false
+}
+
+variable "practice_pyramiding_enabled" {
+  description = "Enable authorized demo-only campaign additions after practice validation"
   type        = bool
   default     = false
 }

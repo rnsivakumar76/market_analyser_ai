@@ -17,12 +17,12 @@ import { PracticeAutomationComponent } from '../../components/practice-automatio
   imports: [CommonModule, FormsModule, PracticeAutomationComponent],
   template: `
   <div class="exec-page">
-    <app-practice-automation></app-practice-automation>
+    <app-practice-automation (environmentChange)="selectEnvironment($event)"></app-practice-automation>
     <details class="evaluation-tools">
     <summary>Read-only diagnostics · evaluate a setup without placing an order</summary>
     <div class="ex-header">
       <div>
-        <h2>Read-only setup evaluation</h2>
+        <h2>Read-only setup evaluation · {{ environment === 'live' ? 'LIVE ACCOUNT' : 'DEMO ACCOUNT' }}</h2>
         <p class="ex-sub">No orders &middot; champion signals &middot; risk gateway enforced</p>
       </div>
     </div>
@@ -170,6 +170,7 @@ export class ExecutionPageComponent implements OnInit {
   store = inject(MarketDataStore);
   private service = inject(MarketAnalyzerService);
 
+  environment: 'practice' | 'live' = 'live';
   symbol = 'XAUUSD';
   mode = 'long_term';
   busy = signal(false);
@@ -186,18 +187,27 @@ export class ExecutionPageComponent implements OnInit {
     this.loadHistory();
   }
 
+  selectEnvironment(environment: 'practice' | 'live'): void {
+    this.environment = environment;
+    this.history.set([]); this.lastDecision.set(null); this.requestError.set(''); this.manualConfirmed = false; this.busy.set(false);
+    this.loadHistory();
+  }
+
   loadHistory(): void {
-    this.service.getExecutionDecisions().subscribe({
-      next: r => this.history.set(r.decisions ?? []),
-      error: () => this.history.set([]),
+    const environment = this.environment;
+    this.service.getExecutionDecisions(undefined, environment).subscribe({
+      next: r => { if (environment === this.environment) this.history.set(r.decisions ?? []); },
+      error: () => { if (environment === this.environment) this.history.set([]); },
     });
   }
 
   evaluate(): void {
+    if (this.busy()) return;
+    const environment = this.environment;
     this.busy.set(true);
-    this.service.evaluateExecution(this.symbol, this.mode).subscribe({
-      next: d => { this.lastDecision.set(d); this.busy.set(false); this.loadHistory(); },
-      error: err => { this.requestError.set(err.error?.detail || 'Request failed. Check Activity and OANDA before retrying any order.'); this.busy.set(false); },
+    this.service.evaluateExecution(this.symbol, this.mode, environment).subscribe({
+      next: d => { if (environment !== this.environment) return; this.lastDecision.set(d); this.busy.set(false); this.loadHistory(); },
+      error: err => { if (environment !== this.environment) return; this.requestError.set(err.error?.detail || 'Request failed. Check Activity and OANDA before retrying any order.'); this.busy.set(false); },
     });
   }
 
@@ -206,9 +216,10 @@ export class ExecutionPageComponent implements OnInit {
     this.manualConfirmed = false;
     this.requestError.set('');
     this.busy.set(true);
-    this.service.executeTrade(this.symbol, this.mode, true).subscribe({
-      next: d => { this.lastDecision.set(d); this.busy.set(false); this.loadHistory(); },
-      error: err => { this.requestError.set(err.error?.detail || 'Request failed. Check Activity and OANDA before retrying any order.'); this.busy.set(false); },
+    const environment = this.environment;
+    this.service.executeTrade(this.symbol, this.mode, true, environment).subscribe({
+      next: d => { if (environment !== this.environment) return; this.lastDecision.set(d); this.busy.set(false); this.loadHistory(); },
+      error: err => { if (environment !== this.environment) return; this.requestError.set(err.error?.detail || 'Request failed. Check Activity and OANDA before retrying any order.'); this.busy.set(false); },
     });
   }
 }

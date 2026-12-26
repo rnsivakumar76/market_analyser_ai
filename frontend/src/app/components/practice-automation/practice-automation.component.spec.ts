@@ -1,9 +1,10 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { PracticeAutomationComponent } from './practice-automation.component';
-import { MarketAnalyzerService, AutomationPlan } from '../../services/market-analyzer.service';
+import { MarketAnalyzerService, AutomationPlan, ExecutionDecision } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
+import { ExecutionPageComponent } from '../../pages/execution/execution.component';
 
 const plan: AutomationPlan = {
   environment: 'live', allocation_currency: 'SGD', name: 'Euro plan', symbol: 'EURUSD', mode: 'long_term', direction: 'either', allocation: 1000, risk_pct: 0.25,
@@ -19,7 +20,8 @@ describe('Live account automation controls', () => {
 
   beforeEach(() => {
     service = jasmine.createSpyObj('MarketAnalyzerService', ['getPracticeAccount', 'getAutomationPlans', 'getAutomationActivity',
-      'createAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction']);
+      'createAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
+    service.getExecutionDecisions.and.returnValue(of({ decisions: [] }));
     service.getManagedActions.and.returnValue(of({ actions: [] }));
     service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: false,
       storage_ready: true, account_id: 'live-account', currency: 'SGD', balance: 10000, equity: 10000 }));
@@ -27,7 +29,7 @@ describe('Live account automation controls', () => {
     service.getAutomationActivity.and.returnValue(of({ decisions: [] }));
     service.createAutomationPlan.and.returnValue(of(plan));
     service.changeAutomationPlan.and.returnValue(of({ ...plan, state: 'ARMED' }));
-    TestBed.configureTestingModule({ imports: [PracticeAutomationComponent], providers: [provideZonelessChangeDetection(),
+    TestBed.configureTestingModule({ imports: [PracticeAutomationComponent, ExecutionPageComponent], providers: [provideZonelessChangeDetection(),
       { provide: MarketAnalyzerService, useValue: service },
       { provide: MarketDataStore, useValue: { init: jasmine.createSpy('init'), instruments: signal([{ symbol: 'EURUSD', name: 'Euro' }]) } },
     ] });
@@ -202,6 +204,116 @@ describe('Live account automation controls', () => {
     component.closeConfirmations['attempt'] = '42';
     component.closePosition({ ...item, account_id: 'other' });
     expect(service.closeManagedTrade).not.toHaveBeenCalled();
+  });
+
+  it('switches views without pausing, arming or transferring plans and clears authorizations', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.confirmed.add(plan.plan_id);
+    component.managementConfirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = plan.account_id;
+    component.draft.name = 'Live draft';
+    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'practice', allocation_eligible: true,
+      execution_enabled: false, account_id: 'demo-account', currency: 'USD' }));
+    service.getAutomationPlans.and.returnValue(of({ plans: [] }));
+    component.switchEnvironment('practice');
+    fixture.detectChanges();
+    expect(service.getPracticeAccount).toHaveBeenCalledWith('practice');
+    expect(service.getAutomationPlans).toHaveBeenCalledWith('practice');
+    expect(service.getAutomationActivity).toHaveBeenCalledWith('practice');
+    expect(component.confirmed.size).toBe(0);
+    expect(component.managementConfirmed.size).toBe(0);
+    expect(component.accountConfirmations).toEqual({});
+    expect(component.draft.environment).toBe('practice');
+    expect(component.draft.name).toBe('');
+    expect(component.plans()).toEqual([]);
+    expect(fixture.nativeElement.textContent).toContain('DEMO · VIRTUAL FUNDS');
+    expect(fixture.nativeElement.textContent).toContain('does not pause plans');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+    expect(service.closeManagedTrade).not.toHaveBeenCalled();
+  });
+
+  it('requires demo confirmation and the exact demo account ID, without accepting a live plan', () => {
+    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'practice', allocation_eligible: true,
+      execution_enabled: true, storage_ready: true, account_id: 'demo-account', currency: 'USD' }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    const component = fixture.componentInstance;
+    component.environment = 'practice';
+    fixture.detectChanges();
+    const demo = { ...plan, environment: 'practice' as const, account_id: 'demo-account', currency: 'USD' };
+    expect(component.canArm(demo)).toBeFalsy();
+    component.confirmed.add(demo.plan_id);
+    component.accountConfirmations[demo.plan_id] = 'live-account';
+    expect(component.canArm(demo)).toBeFalsy();
+    component.accountConfirmations[demo.plan_id] = 'demo-account';
+    expect(component.canArm(demo)).toBeTrue();
+    expect(component.canArm(plan)).toBeFalsy();
+    component.change(demo, 'arm');
+    expect(service.changeAutomationPlan).toHaveBeenCalledWith(demo.plan_id, 'arm', { environment: 'practice', account_id: 'demo-account' });
+  });
+
+  it('saves a demo-only draft with the selected account currency', () => {
+    service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'practice', allocation_eligible: true,
+      execution_enabled: false, storage_ready: true, account_id: 'demo-account', currency: 'USD' }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    const component = fixture.componentInstance;
+    component.environment = 'practice';
+    fixture.detectChanges();
+    component.draft = { ...plan };
+    component.create();
+    const payload = service.createAutomationPlan.calls.mostRecent().args[0];
+    expect(payload.environment).toBe('practice');
+    expect(payload.allocation_currency).toBe('USD');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('does not switch accounts while an operation is in flight', () => {
+    const component = TestBed.createComponent(PracticeAutomationComponent).componentInstance;
+    component.busy.set(true);
+    component.switchEnvironment('practice');
+    expect(component.environment).toBe('live');
+    expect(service.getPracticeAccount).not.toHaveBeenCalled();
+  });
+
+  it('ignores late management responses from the previously selected environment', () => {
+    const pending = new Subject<{ actions: [] }>();
+    service.getManagedActions.and.returnValue(pending);
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.loadActions();
+    service.getPracticeAccount.and.returnValue(of({ connected: false, environment: 'practice', execution_enabled: false, error: 'Demo credentials required' }));
+    service.getAutomationPlans.and.returnValue(of({ plans: [] }));
+    component.switchEnvironment('practice');
+    component.managedActions.set([]);
+    const current = component.managedActions();
+    pending.next({ actions: [] });
+    expect(component.managedActions()).toBe(current);
+    expect(component.account()?.connected).toBeFalse();
+    expect(component.canArm(plan)).toBeFalsy();
+  });
+
+  it('switches read-only diagnostic history to the same selected environment', () => {
+    const component = TestBed.createComponent(ExecutionPageComponent).componentInstance;
+    component.lastDecision.set({ symbol: 'SPX', environment: 'live', evaluated_at: '', approved: false, order_placed: false });
+    component.selectEnvironment('practice');
+    expect(component.environment).toBe('practice');
+    expect(component.lastDecision()).toBeNull();
+    expect(service.getExecutionDecisions).toHaveBeenCalledWith(undefined, 'practice');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('ignores a diagnostic evaluation returning after switching away from its account', () => {
+    const pending = new Subject<ExecutionDecision>();
+    service.evaluateExecution.and.returnValue(pending);
+    const component = TestBed.createComponent(ExecutionPageComponent).componentInstance;
+    component.evaluate();
+    expect(service.evaluateExecution).toHaveBeenCalledWith(component.symbol, component.mode, 'live');
+    component.selectEnvironment('practice');
+    pending.next({ symbol: 'SPX', environment: 'live', evaluated_at: '', approved: true, order_placed: false });
+    expect(component.lastDecision()).toBeNull();
+    expect(component.environment).toBe('practice');
   });
 
   it('uses the broker outcome instead of a stale plan status', () => {
