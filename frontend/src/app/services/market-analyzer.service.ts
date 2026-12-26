@@ -502,7 +502,30 @@ export interface InstrumentAnalysis {
   strategy_selection?: StrategySelection;
 }
 
+export interface ManagementPolicy {
+  enabled: boolean;
+  break_even: boolean;
+  trailing: boolean;
+  partial_exits: boolean;
+  pyramiding: boolean;
+}
+
+export interface ManagedAction {
+  action_id: string;
+  request_id: string;
+  trade_id: string;
+  account_id: string;
+  environment: 'practice' | 'live';
+  kind: string;
+  state: string;
+  created_at: string;
+  reason?: string;
+  transaction_id?: string;
+}
+
 export interface PracticeAccount {
+  management_enabled?: boolean;
+  campaign_enabled?: boolean;
   owner_authorized?: boolean;
   authenticated_user_id?: string;
   allocation_eligible?: boolean;
@@ -522,6 +545,7 @@ export interface PracticeAccount {
 }
 
 export interface AutomationPlanInput {
+  management?: ManagementPolicy;
   environment?: 'live' | 'practice';
   allocation_currency?: string;
   name: string;
@@ -539,6 +563,9 @@ export interface AutomationPlanInput {
 }
 
 export interface AutomationPlan extends AutomationPlanInput {
+  management_policy_version?: string | null;
+  management_authorized?: boolean;
+  campaign_stage?: number;
   level_policy_version?: string | null;
   plan_id: string;
   account_id: string;
@@ -583,6 +610,15 @@ export interface BrokerTradeStatus {
 }
 
 export interface ExecutionDecision {
+  management_warning?: string | null;
+  management_checked_at?: string | null;
+  environment?: 'practice' | 'live';
+  account_id?: string;
+  management?: ManagementPolicy;
+  management_authorized?: boolean;
+  management_policy_version?: string;
+  campaign_stage?: number;
+  exit_units?: number[];
   plan_id?: string | null;
   canonical_plan?: TradePlan | null;
   execution_reward_risk?: number | null;
@@ -908,11 +944,26 @@ export class MarketAnalyzerService {
     return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans`, plan);
   }
 
-  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive', context?: { environment?: string; account_id: string }): Observable<AutomationPlan> {
+  changeAutomationPlan(id: string, action: 'arm' | 'pause' | 'archive', context?: { environment?: string; account_id: string; confirm_management?: boolean }): Observable<AutomationPlan> {
     const live = context?.environment === 'live';
     return this.http.post<AutomationPlan>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/${action}`, {
       confirm_practice: action === 'arm' && !live, confirm_live: action === 'arm' && live, account_id: context?.account_id,
+      confirm_management: action === 'arm' && context?.confirm_management === true,
     });
+  }
+
+  getManagedActions(): Observable<{ actions: ManagedAction[] }> {
+    return this.http.get<{ actions: ManagedAction[] }>(`${this.apiUrl}/automation/management/actions`);
+  }
+
+  closeManagedTrade(id: string, actionId: string, accountId: string, live: boolean): Observable<ManagedAction> {
+    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/activity/${encodeURIComponent(id)}/close`, {
+      action_id: actionId, account_id: accountId, confirm: true, confirm_live: live,
+    });
+  }
+
+  reconcileManagedAction(id: string): Observable<ManagedAction> {
+    return this.http.post<ManagedAction>(`${this.apiUrl}/automation/management/actions/${encodeURIComponent(id)}/reconcile`, {});
   }
 
   getAutomationActivity(): Observable<{ decisions: ExecutionDecision[] }> {

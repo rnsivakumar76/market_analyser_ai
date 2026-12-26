@@ -332,7 +332,8 @@ def generate_trade_signal(
     action_plan_details = "Market conditions do not support a high-probability trade."
     psychological_guard = "Discipline: Do not force a trade in choppy or uncertain markets."
     pyramiding_plan = "N/A"
-    scaling_plan = "Wait for clear trend alignment."
+    scaling_plan = ("Stage 1: Await canonical TradePlan levels before defining exits. No exit orders are authorized here."
+                    if trade_worthy else "Wait for clear trend alignment.")
 
     # NOTE: scaling_plan is populated with canonical trade_plan numbers in main.py
     # after the plan is built. Do NOT compute pivot/fib-based scaling here — that

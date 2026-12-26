@@ -89,3 +89,33 @@ def test_unknown_submission_is_never_treated_as_a_confirmed_fill(monkeypatch):
     with pytest.raises(broker.OrderOutcomeUnknown):
         broker.submit({'direction': 'long', 'units': 1, 'stop_loss': 1, 'take_profit': 3, 'price_bound': 2},
                       {'metadata': {'displayPrecision': 2}, 'last_transaction_id': '1', 'instrument': 'EUR_USD', 'quotes': {'time': datetime.now(timezone.utc).isoformat()}}, 'test-id')
+
+
+def test_management_switch_cannot_be_used_to_open_orders(monkeypatch):
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', 'practice')
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'false')
+    monkeypatch.setenv('POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setattr(broker, 'configuration', lambda: ('account', 'unused'))
+    calls = []
+    monkeypatch.setattr(broker.requests, 'request', lambda *args, **kwargs: calls.append((args, kwargs)) or SimpleNamespace(status_code=200, json=lambda: {}))
+    with pytest.raises(ValueError, match='not permitted'):
+        broker.request('POST', '/orders', management=True, json={})
+    with pytest.raises(ValueError, match='disabled'):
+        broker.request('POST', '/orders', json={})
+    broker.request('PUT', '/trades/42/close', management=True, json={'units': 'ALL'})
+    assert len(calls) == 1
+    assert 'management' not in calls[0][1]
+
+
+def test_management_market_requires_completed_fresh_execution_candles(broker_data):
+    from datetime import timedelta
+    stamp = datetime.now(timezone.utc) - timedelta(hours=1, minutes=1)
+    broker_data['/instruments/EUR_USD/candles'] = {'candles': [
+        {'time': (stamp - timedelta(hours=index)).isoformat(), 'complete': True, 'mid': {'h': '1.12', 'l': '1.08', 'c': '1.1'}}
+        for index in reversed(range(15))]}
+    result = broker.management_market('EURUSD', 'short_term')
+    assert result['atr'] > 0
+    assert result['candle_close'] == 1.1
+    broker_data['/instruments/EUR_USD/candles']['candles'][-1]['complete'] = False
+    with pytest.raises(ValueError, match='unavailable'):
+        broker.management_market('EURUSD', 'short_term')

@@ -533,7 +533,58 @@ class ShadowEvaluation(BaseModel):
     notes: str = ""
 
 
+class ManagedStopProposal(BaseModel):
+    stop_loss: float = Field(gt=0, allow_inf_nan=False)
+    initial_stop_loss: float = Field(gt=0, allow_inf_nan=False)
+    previous_broker_stop: float = Field(gt=0, allow_inf_nan=False)
+    basis: str
+
+
+class ManagementPolicy(BaseModel):
+    enabled: bool = False
+    break_even: bool = False
+    trailing: bool = False
+    partial_exits: bool = False
+    pyramiding: bool = False
+
+    @model_validator(mode='after')
+    def explicit_opt_in(self):
+        if not self.enabled and any((self.break_even, self.trailing, self.partial_exits, self.pyramiding)):
+            raise ValueError('Position management must be explicitly enabled')
+        if self.trailing and not self.break_even:
+            raise ValueError('Trailing requires the reviewed break-even policy')
+        if self.pyramiding and not (self.break_even and self.trailing and self.partial_exits):
+            raise ValueError('Pyramiding requires break-even, trailing protection and partial exits')
+        return self
+
+
+class ManagedActionRequest(BaseModel):
+    action_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+    account_id: str
+    confirm: bool = False
+    confirm_live: bool = False
+
+
+class ManagedActionStatus(BaseModel):
+    action_id: str
+    request_id: str
+    trade_id: str
+    account_id: str
+    environment: Literal['practice', 'live']
+    kind: str
+    state: str
+    created_at: str
+    reason: Optional[str] = None
+    transaction_id: Optional[str] = None
+    payload: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ManagedActionsResponse(BaseModel):
+    actions: List[ManagedActionStatus]
+
+
 class AutomationPlanRequest(BaseModel):
+    management: ManagementPolicy = Field(default_factory=ManagementPolicy)
     environment: Literal['practice', 'live'] = 'practice'
     allocation_currency: Optional[str] = None
     name: str = Field(min_length=1, max_length=80)
@@ -573,6 +624,7 @@ class AutomationPlanRequest(BaseModel):
 
 
 class AutomationArmRequest(BaseModel):
+    confirm_management: bool = False
     confirm_practice: bool = False
     confirm_live: bool = False
     account_id: Optional[str] = None
@@ -727,6 +779,8 @@ class PracticeAccountStatus(BaseModel):
     allocation_eligible: bool = False
     execution_enabled: bool = False
     storage_ready: bool = False
+    management_enabled: bool = False
+    campaign_enabled: bool = False
     account_id: Optional[str] = None
     currency: Optional[str] = None
     balance: Optional[float] = None
@@ -739,6 +793,9 @@ class PracticeAccountStatus(BaseModel):
 
 
 class AutomationPlanStatus(AutomationPlanRequest):
+    management_policy_version: Optional[str] = None
+    management_authorized: bool = False
+    campaign_stage: int = 0
     level_policy_version: Optional[str] = None
     live_authorized: bool = False
     live_authorized_at: Optional[str] = None
@@ -818,6 +875,13 @@ class BrokerTradeStatus(BaseModel):
 
 
 class PracticeExecutionDecision(BaseModel):
+    management_warning: Optional[str] = None
+    management_checked_at: Optional[str] = None
+    management: ManagementPolicy = Field(default_factory=ManagementPolicy)
+    management_policy_version: Optional[str] = None
+    management_authorized: bool = False
+    campaign_stage: Optional[int] = None
+    exit_units: Optional[List[float]] = None
     plan_id: Optional[str] = None
     mode: Optional[StrategyMode] = None
     canonical_plan: Optional['TradePlan'] = None

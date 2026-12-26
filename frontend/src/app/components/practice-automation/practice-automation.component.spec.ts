@@ -19,7 +19,8 @@ describe('Live account automation controls', () => {
 
   beforeEach(() => {
     service = jasmine.createSpyObj('MarketAnalyzerService', ['getPracticeAccount', 'getAutomationPlans', 'getAutomationActivity',
-      'createAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt']);
+      'createAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction']);
+    service.getManagedActions.and.returnValue(of({ actions: [] }));
     service.getPracticeAccount.and.returnValue(of({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: false,
       storage_ready: true, account_id: 'live-account', currency: 'SGD', balance: 10000, equity: 10000 }));
     service.getAutomationPlans.and.returnValue(of({ plans: [plan] }));
@@ -157,6 +158,50 @@ describe('Live account automation controls', () => {
     component.accountConfirmations[plan.plan_id] = 'live-account';
     component.change({ ...plan, level_policy_version: null }, 'arm');
     expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('saves campaign rules only on an explicitly selected new draft', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.draft = { ...plan };
+    component.managementPreset = 'campaign';
+    component.create();
+    expect(service.createAutomationPlan.calls.mostRecent().args[0].management).toEqual({ enabled: true, break_even: true, trailing: true, partial_exits: true, pyramiding: true });
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+    expect(service.closeManagedTrade).not.toHaveBeenCalled();
+  });
+
+  it('requires separate management authorization and both server switches for a campaign', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    const managed = { ...plan, management: { enabled: true, break_even: true, trailing: true, partial_exits: true, pyramiding: true } };
+    component.account.set({ connected: true, environment: 'live', allocation_eligible: true, execution_enabled: true,
+      storage_ready: true, account_id: 'live-account', currency: 'SGD', management_enabled: true, campaign_enabled: true });
+    component.confirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = 'live-account';
+    expect(component.canArm(managed)).toBeFalsy();
+    component.managementConfirmed.add(plan.plan_id);
+    expect(component.canArm(managed)).toBeTrue();
+    component.account.update(value => ({ ...value!, campaign_enabled: false }));
+    expect(component.canArm(managed)).toBeFalsy();
+    component.change(managed, 'arm');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('never closes a position from an unconfirmed click or wrong account', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.account.set({ connected: true, environment: 'live', execution_enabled: false, account_id: 'live-account', management_enabled: true });
+    const item = { symbol: 'EURUSD', request_id: 'attempt', trade_id: '42', account_id: 'live-account', environment: 'live' as const,
+      evaluated_at: '2026-12-25T12:00:00Z', status: 'OPEN', approved: true, order_placed: true };
+    component.closePosition(item);
+    expect(service.closeManagedTrade).not.toHaveBeenCalled();
+    component.closeConfirmations['attempt'] = '42';
+    component.closePosition({ ...item, account_id: 'other' });
+    expect(service.closeManagedTrade).not.toHaveBeenCalled();
   });
 
   it('uses the broker outcome instead of a stale plan status', () => {

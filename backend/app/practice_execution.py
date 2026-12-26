@@ -52,7 +52,7 @@ def require_guardrail(analysis, user_id):
         raise ValueError('A fresh ACTIVE psychological/risk guardrail is required')
 
 
-def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=None):
+def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=None, plan_context=None):
     from .execution import _advisory_gate_reasons, build_intent
     decision = {'environment': execution_config.environment(), 'symbol': analysis.symbol, 'evaluated_at': datetime.now(timezone.utc).isoformat(),
                 'approved': False, 'order_placed': False, 'status': 'BLOCKED',
@@ -93,6 +93,25 @@ def assess(analysis, allocation=None, risk_pct=EXEC_MAX_RISK_PCT_TRADE, user_id=
         intent, reason = build_intent(analysis, equity, risk_pct, snapshot=snapshot, allocation=allocation)
         if reason:
             raise ValueError(reason)
+        if plan_context and (plan_context.get('management') or {}).get('enabled'):
+            from .campaigns import prepare
+            from domain.constants import MANAGEMENT_POLICY_VERSION
+            intent, permitted, stage, splits = prepare(user_id, plan_context, snapshot, intent, analysis_stamp=analysis.last_updated)
+            account.authorized_addition_symbol = permitted
+            policy = plan_context['management']
+            if policy.get('partial_exits'):
+                from domain.trading.management import require_target_ladder
+                require_target_ladder(analysis.trade_plan.entry,
+                                      (analysis.trade_plan.take_profit_1, analysis.trade_plan.take_profit_2, analysis.trade_plan.take_profit_3), intent.direction)
+                from dataclasses import replace
+                intent = replace(intent, take_profit=finite_positive(analysis.trade_plan.take_profit_3))
+                precision = int(snapshot['metadata']['displayPrecision'])
+                from decimal import Decimal
+                for value in (analysis.trade_plan.take_profit_1, analysis.trade_plan.take_profit_2, analysis.trade_plan.take_profit_3):
+                    if Decimal(str(value)) != Decimal(str(value)).quantize(Decimal(1).scaleb(-precision)):
+                        raise ValueError('Canonical partial targets do not match broker precision')
+            decision.update(management=policy, management_authorized=True, management_policy_version=MANAGEMENT_POLICY_VERSION,
+                            campaign_stage=stage, exit_units=splits)
         result = evaluate_intent(intent, account)
         decision.update(canonical_plan=analysis.trade_plan.model_dump(mode='json'),
                         mode=getattr(analysis.strategy_mode, 'value', analysis.strategy_mode),
@@ -140,7 +159,16 @@ def execute(analysis, user_id, confirm=False, request_id=None, allocation=None,
             return existing
         if any(item.get('status') in ('SUBMITTING', 'NEEDS_REVIEW') for item in storage.listing(user_id, 'ATTEMPT#')):
             raise ValueError('An earlier submission is unresolved. Reconcile it before any further orders.')
-        decision, snapshot = assess(analysis, allocation, risk_limit(user_id, risk_pct), user_id)
+        from . import position_manager
+        if position_manager.unresolved(user_id):
+            raise ValueError('An unresolved position-management action blocks new entries')
+        context = storage.get(user_id, f'PLAN#{plan_id}') if plan_id else None
+        if context and (context.get('management') or {}).get('enabled'):
+            execution_config.require_plan_context(context)
+            if context['state'] != 'FIRING' or context.get('request_id') != request_id or before_submit is None:
+                raise ValueError('Managed entry requires an explicitly claimed campaign stage')
+        extra = {'plan_context': context} if context and (context.get('management') or {}).get('enabled') else {}
+        decision, snapshot = assess(analysis, allocation, risk_limit(user_id, risk_pct), user_id, **extra)
         decision.update(request_id=request_id, client_order_id=f'nexus-{request_id}', plan_id=plan_id)
         if not storage.claim_attempt(user_id, request_id, decision):
             return storage.get(user_id, f'ATTEMPT#{request_id}')

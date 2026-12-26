@@ -2,7 +2,7 @@ import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { forkJoin, interval, of, Subscription, switchMap } from 'rxjs';
-import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount } from '../../services/market-analyzer.service';
+import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { apiErrorMessage } from '../../services/api-error';
 
@@ -15,7 +15,7 @@ import { apiErrorMessage } from '../../services/api-error';
       <div class="section-top"><h2>Live-account automated trading</h2><button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
       <p>Verify your account, save a draft, then explicitly authorise the reviewed plan. Monitor broker outcomes in Activity.</p>
       <p class="muted">Status refreshes every 30 seconds while this page is open. Broker details show their own checked-at time; failed refreshes must be treated as stale.</p>
-      <p class="notice">LIVE MONEY: losses are real. Connecting or saving a draft never enables execution. Each plan can submit at most one entry attempt per arming. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
+      <p class="notice">LIVE MONEY: losses are real. Connecting or saving a draft never enables execution. Legacy plans permit one entry attempt; explicitly authorized campaigns permit up to three entries under one total risk budget. Pausing or archiving does not close existing positions. A completed plan cannot run again.</p>
       @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
       <section class="panel">
         <h3>Broker account and balance</h3>
@@ -26,7 +26,8 @@ import { apiErrorMessage } from '../../services/api-error';
               <div><span>Account</span><strong>{{ a.account_id }}</strong></div>
               <div><span>Balance ({{ a.currency }})</span><strong>{{ a.balance | number:'1.2-2' }}</strong></div>
               <div><span>Equity / NAV ({{ a.currency }})</span><strong>{{ a.equity | number:'1.2-2' }}</strong></div>
-              <div><span>Server execution switch</span><strong>{{ a.execution_enabled ? 'ENABLED' : 'DISABLED' }}</strong></div>
+              <div><span>New-entry execution</span><strong>{{ a.execution_enabled ? 'ENABLED' : 'DISABLED' }}</strong></div>
+              <div><span>Position management / pyramiding</span><strong>{{ a.management_enabled ? 'ENABLED' : 'DISABLED' }} / {{ a.campaign_enabled ? 'ENABLED' : 'DISABLED' }}</strong></div>
               <div><span>Durable plan storage</span><strong>{{ a.storage_ready ? 'Available' : 'Unavailable — cannot trade' }}</strong></div>
             </div>
             @if (a.error) { <p class="error">{{ a.error }}</p> }
@@ -55,7 +56,13 @@ import { apiErrorMessage } from '../../services/api-error';
             <label>Expire after arming (hours)<input name="expiry" type="number" [(ngModel)]="draft.expires_hours" min="1" [max]="account()?.limits?.expiry_hours_max ?? 0" required /></label>
           </div>
           <fieldset><legend>Session starting days</legend>@for (day of days; track day.value) { <label class="inline"><input type="checkbox" [checked]="draft.weekdays.includes(day.value)" (change)="toggleDay(day.value)" />{{ day.label }}</label> }</fieldset>
-          <p>Overnight sessions belong to the day they start. All plans require the backend's ready verdict, an actionable canonical TradePlan, fresh prices, and account risk checks. Active economic-event risk blocks entries. Orders use the canonical stop and first target; automated scale-outs and pyramiding are not included. Your current Strategy settings are captured with the draft; changing them requires a new plan.</p>
+          <label>Position-management policy<select name="management" [(ngModel)]="managementPreset"><option value="none">Legacy: one entry, full exit at TP1</option><option value="managed">Managed exits: break-even, ATR trailing and 50/25/25 targets</option><option value="campaign">Livermore-style campaign: managed exits plus up to three entries</option></select></label>
+          @if (managementPreset !== 'none') {
+            <p class="notice">Opt-in rules: at +1R tighten toward entry (costs not covered); at +2R trail 1.5× ATR from completed execution candles, never widening. Close 50% at canonical TP1, 25% at TP2 and the rest at TP3. Stop and final TP3 remain broker-held. App-managed exits may be delayed by outages or closed markets. A gap can trigger the broker-held final target before earlier partial exits run, closing the remainder instead. First two exit quantities round down to broker precision; the remainder stays for TP3. Minimum trade sizes can block this plan.</p>
+            @if (managementPreset === 'campaign') { <p>Campaign: total planned risk no more than the selected risk percentage, capped at 0.25% of allocation across all entries. Unit caps 50/30/20; additions at +1R/+2R from the initial fill require fresh confirmation. No averaging down or automatic rearming. Pausing stops additions, not protection management.</p> }
+            <p>These new policies remain disabled on the server until non-live broker validation. Existing positions do not inherit them.</p>
+          }
+          <p>Overnight sessions belong to the day they start. Entry expiry/session end only stops new entries and additions; it does not close positions. All entries require fresh strategy confirmation and account risk checks. Strategy settings and the selected management policy are captured with this draft.</p>
           <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || account()?.environment !== 'live' || !account()?.allocation_eligible || busy()">Save draft — no trading yet</button>
         </form>
       </section>
@@ -67,19 +74,21 @@ import { apiErrorMessage } from '../../services/api-error';
             <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }} · {{ (plan.environment || 'practice') | uppercase }}</h4><strong>{{ plan.state }} / {{ liveStatus(plan) }}</strong></div>
             <p>{{ plan.reason }}</p>
             <p>{{ plan.mode.replace('_', ' ') }} horizon · {{ plan.direction }} · {{ plan.allocation | number:'1.2-2' }} {{ plan.currency }} allocation · {{ plan.risk_pct }}% risk · minimum quality {{ plan.minimum_quality }}</p>
+            @if (plan.management?.enabled) { <p>Management policy {{ plan.management_policy_version }} · {{ plan.management_authorized ? 'Authorized for resulting trades' : 'Not authorized yet' }}{{ plan.management?.pyramiding ? ' · Confirmed campaign stages: ' + (plan.campaign_stage ?? 0) + ' / 3' : '' }}</p> }
             <p>{{ dayNames(plan.weekdays) }} · {{ plan.start_time }}–{{ plan.end_time }} {{ plan.timezone }}</p>
-            <p>Saved rules: conviction {{ plan.strategy_settings.conviction_threshold }}, ADX {{ plan.strategy_settings.adx_threshold }}, stop {{ plan.strategy_settings.atr_multiplier_sl }}× ATR, final reference target {{ plan.strategy_settings.atr_multiplier_tp }}× ATR, {{ plan.strategy_settings.aggressiveness_mode }}. The current automated take-profit closes the entire position at TP1, not the final target.</p>
+            <p>Saved rules: conviction {{ plan.strategy_settings.conviction_threshold }}, ADX {{ plan.strategy_settings.adx_threshold }}, stop {{ plan.strategy_settings.atr_multiplier_sl }}× ATR, final reference target {{ plan.strategy_settings.atr_multiplier_tp }}× ATR, {{ plan.strategy_settings.aggressiveness_mode }}. {{ plan.management?.partial_exits ? 'Managed exits: 50% TP1 / 25% TP2 / remainder TP3, with broker-held final TP3.' : 'Full-position take-profit at TP1.' }}</p>
             @if (!plan.level_policy_version && plan.environment === 'live') { <p class="error">Legacy entry-level rules: review ATR settings and create a new draft before arming. Existing broker positions are unchanged.</p> }
             <p>Last checked: {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'Not checked yet' }} · Expires: {{ plan.expires_at ? (plan.expires_at | date:'medium') : 'Set on arming' }}</p>
             @if (plan.state === 'DRAFT' || plan.state === 'PAUSED') {
               @if (plan.environment === 'live') {
-                <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I understand this uses REAL MONEY and authorise one live entry on account {{ plan.account_id }} under these limits.</label>
+                <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I understand this uses REAL MONEY and authorize the reviewed entry plan on account {{ plan.account_id }} under these limits.</label>
+                @if (plan.management?.enabled) { <label class="inline"><input type="checkbox" [checked]="managementConfirmed.has(plan.plan_id)" (change)="toggleManagementConfirmation(plan.plan_id)" />I authorize +1R break-even, +2R / 1.5 ATR trailing, 50/25/25 exits{{ plan.management?.pyramiding ? ' and up to three campaign entries within the total risk cap' : '' }}. These rules remain active for the resulting trades even if I pause entries.</label> }
                 <label>Type the complete live account ID to confirm<input [name]="'confirm-' + plan.plan_id" [(ngModel)]="accountConfirmations[plan.plan_id]" autocomplete="off" /></label>
                 <button (click)="change(plan, 'arm')" [disabled]="!canArm(plan)">Arm live-money plan</button>
               } @else { <p>Practice/legacy plans cannot execute on a live account. Create a new live draft.</p> }
             }
-            @if (plan.state === 'ARMED') { <button (click)="change(plan, 'pause')" [disabled]="busy()">Pause future checks</button> }
-            @if (plan.state !== 'ARMED' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy()">Archive</button> }
+            @if (plan.state === 'ARMED' || plan.state === 'ACTIVE') { <button (click)="change(plan, 'pause')" [disabled]="busy()">Pause future checks</button> }
+            @if (plan.state !== 'ARMED' && plan.state !== 'ACTIVE' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy()">Archive</button> }
             @if (plan.state === 'FIRING' || plan.state === 'NEEDS_REVIEW') { <p class="error">Do not re-submit. Check Activity and the OANDA account. Submission can be in flight or unresolved.</p> }
           </article>
         } @empty { <p>No saved plans. A watchlist entry alone never authorises trading.</p> }
@@ -91,11 +100,12 @@ import { apiErrorMessage } from '../../services/api-error';
           <article class="activity-row"><strong>{{ item.symbol }} · {{ item.status }}</strong><span>{{ item.evaluated_at | date:'medium' }}</span>
             <p>{{ item.execution_blocked || item.gateway_reasons?.join('; ') }}</p>
             @if (item.status_warning) { <p class="error">{{ item.status_warning }}</p> }
+            @if (item.management_warning) { <p class="error">{{ item.management_warning }} · {{ item.management_checked_at | date:'medium' }}</p> }
             @if (item.intent; as intent) {
-              <p>Entry intent (not proof of a fill): planned entry {{ intent.entry_price | number:'1.2-8' }} · stop {{ intent.stop_loss | number:'1.2-8' }} · take-profit (TP1) {{ intent.take_profit | number:'1.2-8' }}.</p>
-              @if (item.execution_reward_risk != null) { <p>Planned reward/risk to the submitted TP1: {{ item.execution_reward_risk | number:'1.2-2' }}:1 before spread, slippage and charges. This is not the final-target analysis ratio.</p> }
+              <p>Entry intent (not proof of a fill): planned entry {{ intent.entry_price | number:'1.2-8' }} · stop {{ intent.stop_loss | number:'1.2-8' }} · broker take-profit ({{ item.management?.partial_exits ? 'TP3 final protection' : 'TP1 full exit' }}) {{ intent.take_profit | number:'1.2-8' }}.</p>
+              @if (item.execution_reward_risk != null) { <p>Planned reward/risk to the submitted broker target: {{ item.execution_reward_risk | number:'1.2-2' }}:1 before spread, slippage and charges. This is not the final-target analysis ratio.</p> }
             }
-            @if (item.canonical_plan; as levels) { <p>Canonical targets at entry: TP1 {{ levels.take_profit_1 | number:'1.2-8' }} · TP2 {{ levels.take_profit_2 | number:'1.2-8' }} · TP3 {{ levels.take_profit_3 | number:'1.2-8' }}. TP2/TP3 are references, not additional broker orders. Partial exits and trailing management are not active.</p> }
+            @if (item.canonical_plan; as levels) { <p>Canonical targets at entry: TP1 {{ levels.take_profit_1 | number:'1.2-8' }} · TP2 {{ levels.take_profit_2 | number:'1.2-8' }} · TP3 {{ levels.take_profit_3 | number:'1.2-8' }}. {{ item.management?.enabled ? 'This trade has an explicitly authorized management policy; check server management status and the action ledger below.' : 'Legacy trade: TP2/TP3 are references, not additional broker orders. Partial exits and trailing management are not active.' }}</p> }
             @if (item.trade_id) {
               <p>OANDA trade {{ item.trade_id }} · {{ item.broker_trade?.state || item.status }}</p>
               @if (item.broker_trade; as trade) {
@@ -113,10 +123,21 @@ import { apiErrorMessage } from '../../services/api-error';
                 <p>Broker details checked: {{ trade.refreshed_at ? (trade.refreshed_at | date:'medium') : 'Timestamp unavailable — treat as last known' }}. P&amp;L is a polled broker snapshot, not a streaming price or guaranteed net exit amount. A refresh warning means these values are stale.</p>
               } @else { <p>Broker position details have not been refreshed. Planned levels above do not confirm active protection or a current profit.</p> }
             }
+            @if (item.trade_id && item.broker_trade?.state === 'OPEN') {
+              <label>Close this recorded position only — type trade ID {{ item.trade_id }}<input [name]="'close-' + item.request_id" [(ngModel)]="closeConfirmations[item.request_id!]" autocomplete="off" /></label>
+              <button (click)="closePosition(item)" [disabled]="busy() || !account()?.management_enabled || closeConfirmations[item.request_id!] !== item.trade_id">Close remaining position · {{ item.environment === 'live' ? 'REAL MONEY' : 'practice' }}</button>
+            }
             @if (item.client_order_id) { <p>Broker client ID: {{ item.client_order_id }}</p> }
             @if (item.status === 'NEEDS_REVIEW' || item.status === 'SUBMITTING' || item.trade_id) { <button (click)="reconcile(item)" [disabled]="busy()">Reconcile with OANDA — no new order</button> }
           </article>
         } @empty { <p>No execution attempts recorded.</p> }
+        <h4>Position-management action ledger</h4>
+        <button (click)="loadActions()" [disabled]="busy()">Refresh management actions — no orders</button>
+        @for (action of managedActions(); track action.action_id) {
+          <article class="activity-row"><strong>{{ action.kind }} · {{ action.state }} · trade {{ action.trade_id }}</strong><p>{{ action.created_at | date:'medium' }} · {{ action.reason }}</p>
+            @if (action.state === 'NEEDS_REVIEW' || action.state === 'SUBMITTING') { <button (click)="reconcileAction(action)" [disabled]="busy()">Reconcile action — never resubmit</button> }
+          </article>
+        }
       </section>
     </section>
   `,
@@ -154,6 +175,11 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   busy = signal(false);
   error = signal('');
   refreshedAt = signal<Date | null>(null);
+  managementPreset = 'none';
+  managementConfirmed = new Set<string>();
+  managedActions = signal<ManagedAction[]>([]);
+  closeConfirmations: Record<string, string> = {};
+  private closeActionIds: Record<string, string> = {};
   confirmed = new Set<string>();
   accountConfirmations: Record<string, string> = {};
   readonly days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label, value) => ({ label, value }));
@@ -171,7 +197,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
       : forkJoin({ account: of(account), plans: this.service.getAutomationPlans(), activity: this.service.getAutomationActivity() }))).subscribe({
       next: data => {
         if (this.account()?.account_id !== data.account.account_id || this.account()?.environment !== data.account.environment) {
-          this.confirmed.clear(); this.accountConfirmations = {};
+          this.confirmed.clear(); this.managementConfirmed.clear(); this.accountConfirmations = {}; this.closeConfirmations = {}; this.closeActionIds = {}; this.managedActions.set([]);
         }
         this.account.set(data.account); this.plans.set(data.plans.plans); this.activity.set(data.activity.decisions);
         if (!this.defaultsApplied && data.account.limits) {
@@ -183,9 +209,32 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
           this.defaultsApplied = true;
         }
         this.refreshedAt.set(new Date()); this.error.set(''); this.loading.set(false);
+        if (data.account.management_enabled) this.loadActions();
       },
       error: err => { this.error.set(apiErrorMessage(err, 'Cannot verify automation status')); this.account.set(null); this.loading.set(false); },
     });
+  }
+
+  toggleManagementConfirmation(id: string) { this.managementConfirmed.has(id) ? this.managementConfirmed.delete(id) : this.managementConfirmed.add(id); }
+
+  loadActions() {
+    this.service.getManagedActions().subscribe({ next: result => this.managedActions.set(result.actions), error: err => this.fail(err) });
+  }
+
+  closePosition(item: ExecutionDecision) {
+    const account = this.account();
+    if (this.busy() || !account?.management_enabled || !account.account_id || !item.request_id || !item.trade_id || item.account_id !== account.account_id || item.environment !== account.environment || this.closeConfirmations[item.request_id] !== item.trade_id) return;
+    this.busy.set(true);
+    const key = this.closeActionIds[item.request_id] ??= crypto.randomUUID().replaceAll('-', '');
+    this.service.closeManagedTrade(item.request_id, key, account.account_id, item.environment === 'live').subscribe({
+      next: () => { this.busy.set(false); this.closeConfirmations = {}; this.load(); this.loadActions(); }, error: err => this.fail(err),
+    });
+  }
+
+  reconcileAction(action: ManagedAction) {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.service.reconcileManagedAction(action.action_id).subscribe({ next: () => { this.busy.set(false); this.load(); this.loadActions(); }, error: err => this.fail(err) });
   }
 
   toggleDay(day: number) { this.draft.weekdays = this.draft.weekdays.includes(day) ? this.draft.weekdays.filter(value => value !== day) : [...this.draft.weekdays, day].sort(); }
@@ -200,19 +249,23 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
     return !this.busy() && account?.connected && account.owner_authorized !== false && account.environment === 'live'
       && account.allocation_eligible && account.execution_enabled && account.storage_ready
       && plan.environment === 'live' && !!plan.level_policy_version && plan.account_id === account.account_id && plan.currency === account.currency
+      && (!plan.management?.enabled || (account.management_enabled && this.managementConfirmed.has(plan.plan_id)))
+      && (!plan.management?.pyramiding || account.campaign_enabled)
       && this.confirmed.has(plan.plan_id) && this.accountConfirmations[plan.plan_id] === plan.account_id;
   }
 
   create() {
     if (!this.account()?.connected || !this.account()?.allocation_eligible || this.account()?.environment !== 'live') return;
     this.busy.set(true);
-    this.service.createAutomationPlan(this.draft).subscribe({ next: () => { this.draft.name = ''; this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+    const managed = this.managementPreset !== 'none';
+    const management = { enabled: managed, break_even: managed, trailing: managed, partial_exits: managed, pyramiding: this.managementPreset === 'campaign' };
+    this.service.createAutomationPlan({ ...this.draft, management }).subscribe({ next: () => { this.draft.name = ''; this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   change(plan: AutomationPlan, action: 'arm' | 'pause' | 'archive') {
     if (action === 'arm' && !this.canArm(plan)) return;
     this.busy.set(true);
-    this.service.changeAutomationPlan(plan.plan_id, action, { environment: plan.environment, account_id: plan.account_id }).subscribe({ next: () => { this.confirmed.delete(plan.plan_id); this.busy.set(false); this.load(); }, error: err => this.fail(err) });
+    this.service.changeAutomationPlan(plan.plan_id, action, { environment: plan.environment, account_id: plan.account_id, ...(plan.management?.enabled ? { confirm_management: this.managementConfirmed.has(plan.plan_id) } : {}) }).subscribe({ next: () => { this.confirmed.delete(plan.plan_id); this.busy.set(false); this.load(); }, error: err => this.fail(err) });
   }
 
   reconcile(item: ExecutionDecision) {

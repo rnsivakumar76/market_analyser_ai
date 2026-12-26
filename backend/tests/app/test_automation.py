@@ -212,3 +212,54 @@ def test_unconfigured_auth_secret_blocks_automation(monkeypatch):
     app = FastAPI()
     app.include_router(automation.router)
     assert ApiClient(app).get('/api/automation/plans').status_code == 503
+
+
+def test_managed_plan_requires_separate_authorization_and_server_switches(setup, monkeypatch):
+    client, _, _ = setup
+    policy = {'enabled': True, 'break_even': True, 'trailing': True, 'partial_exits': True, 'pyramiding': True}
+    plan = draft(client, management=policy)
+    path = f"/api/automation/plans/{plan['plan_id']}/arm"
+    monkeypatch.setenv('POSITION_MANAGEMENT_ENABLED', 'false')
+    monkeypatch.setenv('PYRAMIDING_ENABLED', 'false')
+    assert client.post(path, json={'confirm_practice': True, 'confirm_management': True}).status_code == 422
+    monkeypatch.setenv('POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setenv('PYRAMIDING_ENABLED', 'true')
+    assert client.post(path, json={'confirm_practice': True}).status_code == 422
+    response = client.post(path, json={'confirm_practice': True, 'confirm_management': True})
+    assert response.status_code == 200
+    assert response.json()['management_authorized'] is True
+
+
+def test_explicit_campaign_lifecycle_permits_three_stages_without_rearming(setup, monkeypatch):
+    from app import position_manager
+    client, rows, calls = setup
+    monkeypatch.setenv('POSITION_MANAGEMENT_ENABLED', 'true')
+    monkeypatch.setenv('PYRAMIDING_ENABLED', 'true')
+    monkeypatch.setattr(position_manager, 'run_cycle', lambda owner: None)
+    monkeypatch.setattr(practice_execution, 'assess', lambda *args, **kwargs: ({'approved': True, 'gateway_reasons': []}, None))
+    policy = {'enabled': True, 'break_even': True, 'trailing': True, 'partial_exits': True, 'pyramiding': True}
+    plan = draft(client, management=policy)
+    assert client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': True, 'confirm_management': True}).status_code == 200
+    def execute(*args, **kwargs):
+        kwargs['before_submit']()
+        stage = len(calls)
+        calls.append(kwargs)
+        return {'status': 'OPEN', 'order_placed': True, 'campaign_stage': stage, 'gateway_reasons': []}
+    monkeypatch.setattr(practice_execution, 'execute', execute)
+    for expected in ('ACTIVE', 'ACTIVE', 'COMPLETED'):
+        asyncio.run(automation.run_cycle())
+        assert rows[('owner', plan['plan_id'])]['state'] == expected
+    asyncio.run(automation.run_cycle())
+    assert len(calls) == 3
+    assert len({call['request_id'] for call in calls}) == 3
+
+
+def test_close_api_requires_exact_account_and_explicit_confirmation(setup, monkeypatch):
+    from app import position_manager
+    client, _, calls = setup
+    monkeypatch.setattr(practice_broker, 'configuration', lambda: ('practice-id', 'unused'))
+    monkeypatch.setattr(position_manager, 'perform', lambda *args: calls.append(args))
+    path = f"/api/automation/activity/{'a' * 32}/close"
+    assert client.post(path, json={'action_id': 'b' * 32, 'account_id': 'practice-id'}).status_code == 409
+    assert client.post(path, json={'action_id': 'b' * 32, 'account_id': 'other', 'confirm': True}).status_code == 409
+    assert not calls

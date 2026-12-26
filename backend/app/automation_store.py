@@ -99,6 +99,34 @@ def save_trade_snapshot(user_id, decision, trade, status, warning=None):
         return False
 
 
+def save_management_warning(user_id, decision, warning):
+    values = {':trade': decision['trade_id'], ':account': decision['account_id']}
+    if warning:
+        values.update({':warning': warning, ':checked': datetime.now(timezone.utc).isoformat()})
+        update = 'SET management_warning = :warning, management_checked_at = :checked'
+    else:
+        update = 'REMOVE management_warning'
+    table().update_item(Key=key(user_id, f"ATTEMPT#{decision['request_id']}"), UpdateExpression=update,
+                        ConditionExpression='trade_id = :trade AND account_id = :account', ExpressionAttributeValues=values)
+
+
+def claim_action(user_id, action):
+    try:
+        table().put_item(Item=db._convert_value({**key(user_id, f"ACTION#{action['action_id']}"), **action}),
+                         ConditionExpression='attribute_not_exists(PK)')
+        return True
+    except ClientError as exc:
+        if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
+            raise
+        return False
+
+
+def update_action(user_id, action, expected='SUBMITTING'):
+    table().put_item(Item=db._convert_value({**key(user_id, f"ACTION#{action['action_id']}"), **action}),
+                     ConditionExpression='#state = :state', ExpressionAttributeNames={'#state': 'state'},
+                     ExpressionAttributeValues={':state': expected})
+
+
 @contextmanager
 def account_lock(account_id):
     lock_key = {'PK': f'PRACTICE_ACCOUNT#{account_id}', 'SK': 'LOCK'}

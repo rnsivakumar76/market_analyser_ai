@@ -16,6 +16,14 @@ def enabled():
     return os.environ.get(key, '').lower() in ('1', 'true', 'yes')
 
 
+def management_enabled():
+    return os.environ.get('POSITION_MANAGEMENT_ENABLED', '').lower() == 'true'
+
+
+def campaign_enabled():
+    return management_enabled() and os.environ.get('PYRAMIDING_ENABLED', '').lower() == 'true'
+
+
 def validate_allocation(allocation, currency):
     if environment() != 'live':
         return allocation

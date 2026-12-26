@@ -50,9 +50,13 @@ def configuration() -> tuple:
     return account, token
 
 
-def request(method: str, suffix: str, **kwargs) -> dict:
+def request(method: str, suffix: str, management=False, **kwargs) -> dict:
     account, token = configuration()
-    if method != 'GET' and not execution_config.enabled():
+    if management:
+        parts = suffix.split('/')
+        if not execution_config.management_enabled() or method != 'PUT' or len(parts) != 4 or parts[1] != 'trades' or not parts[2].isdigit() or parts[3] not in ('orders', 'close'):
+            raise ValueError('Position management is disabled or the broker operation is not permitted')
+    elif method != 'GET' and not execution_config.enabled():
         raise ValueError('Broker order execution is disabled on the server')
     response = requests.request(method, f'{base_url()}/v3/accounts/{account}{suffix}',
                                 headers={'Authorization': f'Bearer {token}'}, timeout=15,
@@ -180,6 +184,36 @@ def submit(intent: dict, snapshot_data: dict, request_id: str) -> dict:
         raise OrderOutcomeUnknown('Broker submission outcome is uncertain') from exc
     except Exception as exc:
         raise OrderOutcomeUnknown('Broker submission outcome is uncertain') from exc
+
+
+def management_market(symbol, mode=None):
+    from domain.constants import INDICATOR_ATR_PERIOD, MANAGEMENT_EXECUTION_CANDLES
+    from domain.indicators.atr import calculate_atr
+    instrument = instrument_name(symbol)
+    metadata = next((item for item in request('GET', '/instruments', params={'instruments': instrument})['instruments']
+                     if item['name'] == instrument), None)
+    if not metadata:
+        raise ValueError('Instrument metadata unavailable')
+    quote = request('GET', '/pricing', params={'instruments': instrument})['prices'][0]
+    if quote.get('instrument') != instrument or quote.get('status') != 'tradeable':
+        raise ValueError('Managed instrument is not tradeable')
+    require_fresh_quote(quote)
+    result = {'instrument': instrument, 'metadata': metadata,
+              'bid': finite_positive(quote['bids'][0]['price']), 'ask': finite_positive(quote['asks'][0]['price'])}
+    if mode:
+        interval, duration = MANAGEMENT_EXECUTION_CANDLES[mode]
+        candles = request('GET', f'/instruments/{instrument}/candles',
+                          params={'granularity': interval, 'price': 'M', 'count': INDICATOR_ATR_PERIOD + 2})['candles']
+        candles = [item for item in candles if item.get('complete')]
+        if len(candles) < INDICATOR_ATR_PERIOD + 1:
+            raise ValueError('Completed execution candles unavailable for trailing')
+        stamp = datetime.fromisoformat(candles[-1]['time'].replace('Z', '+00:00'))
+        age = (datetime.now(timezone.utc) - stamp).total_seconds()
+        if not duration <= age <= duration * 2:
+            raise ValueError('Completed execution candles are stale')
+        result.update(atr=finite_positive(calculate_atr(*[[float(item['mid'][key]) for item in candles] for key in ('h', 'l', 'c')])),
+                      candle_close=finite_positive(candles[-1]['mid']['c']))
+    return result
 
 
 def trade_status(trade_id: str) -> dict:

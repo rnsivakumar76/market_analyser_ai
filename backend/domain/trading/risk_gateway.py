@@ -50,6 +50,7 @@ class AccountState:
     open_position_symbols: tuple = () # symbols with open positions
     aggregate_risk_pct: float = 0.0   # % of equity already at risk
     state_source: str = "live"        # live | assumed
+    authorized_addition_symbol: Optional[str] = None
 
 
 @dataclass
@@ -122,7 +123,7 @@ def evaluate_intent(
         reasons.append(
             f"Max open positions reached ({len(account.open_position_symbols)}/{max_open_positions})")
 
-    if intent.symbol in account.open_position_symbols:
+    if intent.symbol in account.open_position_symbols and account.authorized_addition_symbol != intent.symbol:
         reasons.append(f"Position already open on {intent.symbol}")
 
     return GatewayDecision(

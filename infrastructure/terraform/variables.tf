@@ -133,6 +133,18 @@ variable "live_trading_enabled" {
   default     = false
 }
 
+variable "position_management_enabled" {
+  description = "Explicitly enable authorized managed-position exits; remains independent of new-entry execution"
+  type        = bool
+  default     = false
+}
+
+variable "pyramiding_enabled" {
+  description = "Enable explicitly authorized campaign additions after non-live validation"
+  type        = bool
+  default     = false
+}
+
 variable "feature_scanner_enabled" {
   description = "Enable optional scanner UI, API, polling and scheduled scans"
   type        = bool

@@ -18,9 +18,20 @@ level and human-readable basis labels), never as a competing set of trade levels
 from typing import Optional, Dict, Any
 import logging
 
-from ..models import TradePlan, VolatilityAnalysis, TechnicalAnalysis
+from ..models import TradePlan, VolatilityAnalysis, TechnicalAnalysis, ManagedStopProposal
+from domain.trading.management import tightened_stop
 
 logger = logging.getLogger(__name__)
+
+
+def build_managed_stop(plan: TradePlan, fill_price: float, broker_stop: float, executable_mark: float,
+                       atr: Optional[float] = None, candle_close: Optional[float] = None, precision: Optional[int] = None) -> Optional[ManagedStopProposal]:
+    stop = tightened_stop(fill_price, plan.stop_loss, broker_stop, executable_mark, plan.direction,
+                          atr=atr, candle_close=candle_close, precision=precision)
+    if stop is None:
+        return None
+    return ManagedStopProposal(stop_loss=stop, initial_stop_loss=plan.stop_loss, previous_broker_stop=broker_stop,
+                               basis='Explicitly authorized break-even / completed-candle ATR tightening; original TradePlan unchanged')
 
 
 def _direction_label(signal_direction: str) -> str:

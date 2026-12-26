@@ -167,6 +167,8 @@ jobs:
       - name: Terraform Init & Apply
         env:
           TF_VAR_auto_practice_enabled: 'false'
+          TF_VAR_position_management_enabled: 'false'
+          TF_VAR_pyramiding_enabled: 'false'
           TF_VAR_execution_environment: 'live'
           TF_VAR_live_trading_enabled: ${{ vars.LIVE_TRADING_ENABLED || 'false' }}
           TF_VAR_feature_scanner_enabled: ${{ vars.FEATURE_SCANNER_ENABLED || 'false' }}
