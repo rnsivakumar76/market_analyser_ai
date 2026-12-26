@@ -2783,11 +2783,18 @@ _http_handler = Mangum(app)
 
 
 def handler(event, context):
+    import asyncio
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = None
+    if loop is None or loop.is_closed():
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
     if event.get('source') == 'aws.events':
-        import asyncio
         from .automation import run_cycle
         rule_arn = os.environ.get('AUTOMATION_RULE_ARN', '')
         if not rule_arn or rule_arn not in event.get('resources', []):
             return {'status': 'IGNORED'}
-        return asyncio.run(run_cycle())
+        return loop.run_until_complete(run_cycle())
     return _http_handler(event, context)

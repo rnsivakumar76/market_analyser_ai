@@ -2,6 +2,7 @@ import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { MarketAnalyzerService, WeeklyReport } from '../../services/market-analyzer.service';
 import { MarkdownPipe } from '../../pipes/markdown.pipe';
+import { apiErrorMessage } from '../../services/api-error';
 
 /**
  * AI Analyst — weekly LLM-generated market intelligence report
@@ -97,10 +98,14 @@ export class AnalystPageComponent implements OnInit {
     this.error.set(null);
     this.service.getWeeklyReport().subscribe({
       next: r => { this.report.set(r); this.loading.set(false); },
-      error: () => {
+      error: err => {
         this.report.set(null);
         this.loading.set(false);
-        this.error.set(null); // 404 = no report yet, not an error
+        if (err.status === 404) {
+          this.error.set(null); // 404 = no report yet, not an error
+        } else {
+          this.error.set(apiErrorMessage(err, 'Cannot load weekly report'));
+        }
       }
     });
   }
@@ -110,7 +115,7 @@ export class AnalystPageComponent implements OnInit {
     this.error.set(null);
     this.service.generateWeeklyReport().subscribe({
       next: r => { this.report.set(r); this.generating.set(false); },
-      error: () => { this.generating.set(false); this.error.set('Report generation failed — check backend logs.'); }
+      error: err => { this.generating.set(false); this.error.set(apiErrorMessage(err, 'Report generation failed')); }
     });
   }
 }

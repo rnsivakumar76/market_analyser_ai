@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { forkJoin, interval, Subscription } from 'rxjs';
 import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
+import { apiErrorMessage } from '../../services/api-error';
 
 @Component({
   selector: 'app-practice-automation',
@@ -144,7 +145,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
         }
         this.refreshedAt.set(new Date()); this.error.set(''); this.loading.set(false);
       },
-      error: err => { this.error.set(err.error?.detail || 'Cannot verify automation status. Account owner, dedicated practice credentials and durable storage must be configured by the server administrator.'); this.account.set(null); this.loading.set(false); },
+      error: err => { this.error.set(apiErrorMessage(err, 'Cannot verify automation status')); this.account.set(null); this.loading.set(false); },
     });
   }
 

@@ -166,10 +166,10 @@ jobs:
         uses: hashicorp/setup-terraform@v3
       - name: Terraform Init & Apply
         env:
-          TF_VAR_auto_practice_enabled: ${{ vars.AUTO_PRACTICE_ENABLED || 'false' }}
+          TF_VAR_auto_practice_enabled: 'false'
           TF_VAR_automation_owner_id: ${{ vars.AUTOMATION_OWNER_ID }}
-          TF_VAR_practice_account_id: ${{ secrets.OANDA_PRACTICE_ACCOUNT_ID }}
-          TF_VAR_practice_api_token: ${{ secrets.OANDA_PRACTICE_API_TOKEN }}
+          TF_VAR_practice_account_id: ''
+          TF_VAR_practice_api_token: ''
         run: |
           cd ${{ env.TF_ROOT }}
           ENV=${{ needs.setup.outputs.environment }}
