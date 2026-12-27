@@ -43,6 +43,45 @@ describe('Live account automation controls', () => {
     ] });
   });
 
+  it('opens Plans first and switches sections without account requests or trading actions', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent); fixture.detectChanges();
+    const component = fixture.componentInstance;
+    expect(component.workspaceSection()).toBe('plans');
+    const accountCalls = service.getPracticeAccount.calls.count();
+    const input = fixture.nativeElement.querySelector('input[name="name"]') as HTMLInputElement;
+    input.value = 'Unsaved work'; input.dispatchEvent(new Event('input')); fixture.detectChanges();
+    const buttons = fixture.nativeElement.querySelectorAll('.workspace-nav button') as NodeListOf<HTMLButtonElement>;
+    for (let index = 0; index < buttons.length; index++) { buttons[index].click(); fixture.detectChanges(); }
+    expect(component.workspaceSection()).toBe('account');
+    expect(fixture.nativeElement.querySelector('[aria-label="Account and risk"]').hidden).toBeFalse();
+    expect(fixture.nativeElement.querySelector('[aria-label="New draft plan"]').hidden).toBeTrue();
+    buttons[1].click(); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('input[name="name"]')).toBe(input);
+    expect(input.value).toBe('Unsaved work');
+    expect(service.getPracticeAccount.calls.count()).toBe(accountCalls);
+    expect(service.createAutomationPlan).not.toHaveBeenCalled(); expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('keeps uncertain broker outcomes visible outside the selected section', () => {
+    service.getAutomationActivity.and.returnValue(of({decisions:[{symbol:'EURUSD',evaluated_at:'2026-12-27T00:00:00Z',approved:false,order_placed:false,status:'NEEDS_REVIEW',request_id:'uncertain'}]}));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent); fixture.detectChanges();
+    expect(fixture.componentInstance.attentionCount()).toBe(1);
+    expect(fixture.nativeElement.querySelector('[aria-label="Positions and Activity"]').hidden).toBeTrue();
+    const review = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>).find(button => button.textContent?.trim() === 'Review Activity')!;
+    expect(review.closest('[hidden]')).toBeNull(); review.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.workspaceSection()).toBe('activity');
+    expect(service.reconcileAutomationAttempt).not.toHaveBeenCalled(); expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  for (const width of [375,1280]) {
+    it(`keeps the section navigation inside a ${width}px workspace`, () => {
+      const fixture = TestBed.createComponent(PracticeAutomationComponent); fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement; host.style.display='block'; host.style.width=`${width}px`;
+      expect(host.scrollWidth).toBeLessThanOrEqual(width + 1);
+      expect(fixture.nativeElement.querySelector('button.primary')).not.toBeNull();
+    });
+  }
+
   for (const broker of ['oanda', 'capital']) {
     it(`opens the ${broker} practice workspace from overview navigation without enabling plans`, () => {
       TestBed.configureTestingModule({ providers:[{provide:ActivatedRoute,useValue:{snapshot:{queryParamMap:convertToParamMap({broker,environment:'practice'})}}}] });

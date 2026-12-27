@@ -19,8 +19,8 @@ import { CapitalAccountComponent } from '../../components/capital-account/capita
   imports: [CommonModule, FormsModule, PracticeAutomationComponent, CapitalAccountComponent],
   template: `
   <div class="exec-page">
-    <div class="ex-controls"><label>Broker workspace<select [(ngModel)]="broker"><option value="oanda">OANDA · account-bound automation</option><option value="capital">Capital.com · demo</option></select></label></div>
-    @if (broker === 'capital') { <app-capital-account></app-capital-account><app-practice-automation broker="capital"></app-practice-automation> }
+    <header class="execution-heading"><div><span class="execution-eyebrow">Trading workspace</span><h1>Execution</h1><p>Review plans, verify readiness and monitor broker-confirmed outcomes.</p></div><div class="ex-controls"><label>Broker workspace<select [(ngModel)]="broker"><option value="oanda">OANDA · account-bound automation</option><option value="capital">Capital.com · demo</option></select></label></div></header>
+    @if (broker === 'capital') { <app-practice-automation broker="capital"></app-practice-automation><details class="evaluation-tools"><summary>Capital market discovery &amp; broker account positions · read only</summary><app-capital-account></app-capital-account></details> }
     <div [hidden]="broker !== 'oanda'">
     <app-practice-automation [environment]="environment" (environmentChange)="selectEnvironment($event)"></app-practice-automation>
     <details class="evaluation-tools">
@@ -125,6 +125,10 @@ import { CapitalAccountComponent } from '../../components/capital-account/capita
   `,
   styles: [`
     .exec-page { padding: clamp(16px, 3vw, 40px); width: 100%; min-width: 0; box-sizing: border-box; color: var(--text-primary); }
+    .execution-heading { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:20px; margin-bottom:24px; padding-bottom:24px; border-bottom:1px solid var(--border-color); }
+    .execution-heading h1 { font-size:1.8rem; margin:6px 0; } .execution-heading p { color:var(--text-secondary); font-size:.9rem; margin:0; line-height:1.6; }
+    .execution-eyebrow { font-size:.72rem; text-transform:uppercase; letter-spacing:.1em; color:var(--text-secondary); font-weight:700; }
+    .execution-heading .ex-controls { margin:0; } .evaluation-tools { background:var(--bg-secondary); border-radius:12px; padding:18px; }
     .evaluation-tools { margin-top: 24px; border-top: 1px solid var(--border-color); padding-top: 20px; }
     .evaluation-tools summary { cursor: pointer; font-weight: 700; margin-bottom: 20px; }
     .ex-header h2 { margin: 0; font-size: 1.3rem; }
