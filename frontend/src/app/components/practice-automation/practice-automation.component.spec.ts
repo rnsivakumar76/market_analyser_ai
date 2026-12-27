@@ -201,6 +201,7 @@ describe('Live account automation controls', () => {
         expect(component.loading()).toBeFalse();
         expect(component.account()).toBeNull();
         expect(component.error()).toContain('timed out');
+        expect(component.error()).toContain(`/automation/${stalled}`);
         expect(component.canArm(plan)).toBeFalse();
         expect(pending.observed).toBeFalse();
         service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
@@ -220,6 +221,206 @@ describe('Live account automation controls', () => {
       }
     });
   }
+
+  it('retains the actual Arm rejection next to the plan across successful and pending refreshes', () => {
+    service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
+      execution_enabled: true, storage_ready: true, account_id: plan.account_id, currency: plan.currency }));
+    service.changeAutomationPlan.and.returnValue(throwError(() => ({ status: 422, error: { detail: 'Broker price is stale' } })));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.confirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = plan.account_id;
+    component.change(plan, 'arm');
+    component.load();
+    fixture.detectChanges();
+    expect(component.error()).toContain('Broker price is stale');
+    expect(fixture.nativeElement.querySelector('.plan-card').textContent).toContain('Broker price is stale');
+    const pending = new Subject<any>();
+    service.getAutomationActivity.and.returnValue(pending);
+    component.load();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.plan-card').textContent).toContain('Broker price is stale');
+    expect(component.armingBlockers(plan).join(' ')).toContain('/automation/activity');
+    expect(component.armingBlockers(plan).join(' ')).not.toContain('Wait for the current operation or account refresh to finish.');
+    expect(component.canArm(plan)).toBeFalse();
+  });
+
+  it('does not hide a disconnected account reason behind downstream status requests', () => {
+    service.getPracticeAccount.and.returnValue(of({ connected: false, environment: 'live', execution_enabled: false, error: 'Broker account verification failed' }));
+    service.getAutomationActivity.and.returnValue(new Subject<any>());
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Broker account verification failed');
+    expect(fixture.componentInstance.loading()).toBeFalse();
+    expect(service.getAutomationPlans).not.toHaveBeenCalled();
+    expect(service.getAutomationActivity).not.toHaveBeenCalled();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('waits a full polling interval after a slow refresh completes', () => {
+    jasmine.clock().install();
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    try {
+      const pending = new Subject<any>();
+      service.getAutomationActivity.and.returnValue(pending);
+      fixture.detectChanges();
+      jasmine.clock().tick(20000);
+      pending.next({ decisions: [] }); pending.complete();
+      service.getAutomationActivity.and.returnValue(of({ decisions: [] }));
+      jasmine.clock().tick(10001);
+      expect(service.getPracticeAccount).toHaveBeenCalledTimes(1);
+      jasmine.clock().tick(20000);
+      expect(service.getPracticeAccount).toHaveBeenCalledTimes(2);
+    } finally { fixture.destroy(); jasmine.clock().uninstall(); }
+  });
+
+  it('does not let a failed management read release an in-flight Arm request', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.account.update(value => ({ ...value!, execution_enabled: true }));
+    component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+    const actions = new Subject<any>();
+    service.getManagedActions.and.returnValue(actions);
+    component.loadActions();
+    service.changeAutomationPlan.and.returnValue(new Subject<any>());
+    component.change(plan, 'arm');
+    actions.error({ status: 503 });
+    expect(component.busy()).toBeTrue();
+    expect(component.canArm(plan)).toBeFalse();
+  });
+
+  it('cancels pending status requests when leaving the page', () => {
+    const pending = new Subject<any>();
+    service.getPracticeAccount.and.returnValue(pending);
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    fixture.destroy();
+    expect(pending.observed).toBeFalse();
+  });
+
+  it('bounds a stalled Arm request and requires fresh status, review and new authorization rather than retrying', () => {
+    jasmine.clock().install();
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    try {
+      service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true,
+        execution_enabled: true, storage_ready: true, account_id: plan.account_id, currency: plan.currency }));
+      fixture.detectChanges();
+      const component = fixture.componentInstance;
+      component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+      const pending = new Subject<AutomationPlan>();
+      service.changeAutomationPlan.and.returnValue(pending);
+      component.change(plan, 'arm');
+      expect(component.busy()).toBeTrue();
+      expect(component.armingBlockers(plan).join(' ')).toContain('Arming plan Euro plan');
+      jasmine.clock().tick(35001);
+      expect(component.busy()).toBeFalse();
+      expect(pending.observed).toBeFalse();
+      expect(component.error()).toContain('Outcome unknown');
+      expect(component.planErrors()[plan.plan_id]).toContain('timed out');
+      expect(component.account()).toBeNull();
+      component.acknowledgeStatusReview();
+      expect(component.uncertainOperation()).not.toBe('');
+      component.change(plan, 'arm');
+      expect(service.changeAutomationPlan).toHaveBeenCalledTimes(1);
+      component.load();
+      expect(component.reviewReady()).toBeTrue();
+      expect(component.canArm(plan)).toBeFalse();
+      component.acknowledgeStatusReview();
+      expect(component.uncertainOperation()).toBe('');
+      expect(component.canArm(plan)).toBeFalse();
+      component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+      expect(component.canArm(plan)).toBeTrue();
+      expect(service.changeAutomationPlan).toHaveBeenCalledTimes(1);
+      pending.next({ ...plan, state: 'ARMED' });
+      expect(component.plans()[0].state).toBe('DRAFT');
+    } finally { fixture.destroy(); jasmine.clock().uninstall(); }
+  });
+
+  for (const status of [0, 408, 502]) {
+    it(`does not interpret HTTP ${status} as a safe-to-retry Arm rejection`, () => {
+      const fixture = TestBed.createComponent(PracticeAutomationComponent);
+      fixture.detectChanges();
+      const component = fixture.componentInstance;
+      component.account.update(value => ({ ...value!, execution_enabled: true }));
+      component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+      service.changeAutomationPlan.and.returnValue(throwError(() => ({ status, error: { detail: 'Private upstream error' } })));
+      component.change(plan, 'arm');
+      expect(component.busy()).toBeFalse();
+      expect(component.uncertainOperation()).not.toBe('');
+      expect(component.canArm(plan)).toBeFalse();
+      expect(component.confirmed.size).toBe(0);
+      component.change(plan, 'arm');
+      expect(service.changeAutomationPlan).toHaveBeenCalledTimes(1);
+      if (status >= 500) expect(component.error()).not.toContain('Private upstream error');
+    });
+  }
+
+  it('shows the accepted Arm response immediately even if the following Activity refresh stalls', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.account.update(value => ({ ...value!, execution_enabled: true }));
+    component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+    service.getAutomationActivity.and.returnValue(new Subject<any>());
+    component.change(plan, 'arm');
+    fixture.detectChanges();
+    expect(component.plans()[0].state).toBe('ARMED');
+    expect(fixture.nativeElement.querySelector('.plan-card').textContent).not.toContain('Cannot arm yet:');
+    expect(component.busy()).toBeFalse();
+    expect(component.loading()).toBeTrue();
+  });
+
+  it('clears authorizations when a refreshed plan changes version', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.confirmed.add(plan.plan_id); component.managementConfirmed.add(plan.plan_id);
+    component.accountConfirmations[plan.plan_id] = plan.account_id;
+    service.getAutomationPlans.and.returnValue(of({ plans: [{ ...plan, version: 2 }] }));
+    component.load();
+    expect(component.confirmed.has(plan.plan_id)).toBeFalse();
+    expect(component.managementConfirmed.has(plan.plan_id)).toBeFalse();
+    expect(component.accountConfirmations[plan.plan_id]).toBeUndefined();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Arm rejection and a subsequent status failure visible independently', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.account.update(value => ({ ...value!, execution_enabled: true }));
+    component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+    service.changeAutomationPlan.and.returnValue(throwError(() => ({ status: 422, error: { detail: 'Strategy settings changed' } })));
+    component.change(plan, 'arm');
+    service.getAutomationPlans.and.returnValue(throwError(() => ({ status: 403, error: { detail: 'Owner access denied' } })));
+    component.load();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Strategy settings changed');
+    expect(fixture.nativeElement.textContent).toContain('/automation/plans');
+    expect(fixture.nativeElement.textContent).toContain('Owner access denied');
+    expect(component.canArm(plan)).toBeFalse();
+  });
+
+  it('cancels a pending Arm subscription and never schedules another refresh after destruction', () => {
+    jasmine.clock().install();
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    try {
+      fixture.detectChanges();
+      const component = fixture.componentInstance;
+      component.account.update(value => ({ ...value!, execution_enabled: true }));
+      component.confirmed.add(plan.plan_id); component.accountConfirmations[plan.plan_id] = plan.account_id;
+      const pending = new Subject<AutomationPlan>();
+      service.changeAutomationPlan.and.returnValue(pending);
+      component.change(plan, 'arm');
+      fixture.destroy();
+      expect(pending.observed).toBeFalse();
+      jasmine.clock().tick(90000);
+      expect(service.getPracticeAccount).toHaveBeenCalledTimes(1);
+      expect(service.changeAutomationPlan).toHaveBeenCalledTimes(1);
+    } finally { fixture.destroy(); jasmine.clock().uninstall(); }
+  });
 
   it('shows the signed-in subject without requesting protected plans when owner access is denied', () => {
     service.getPracticeAccount.and.returnValue(of({ connected: false, environment: 'live', execution_enabled: false,
