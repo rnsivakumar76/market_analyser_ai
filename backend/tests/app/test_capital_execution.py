@@ -40,6 +40,8 @@ def demo(monkeypatch):
     state.markets = [{'epic': 'GOLD', 'bid': 2000, 'offer': 2000.5, 'marketStatus': 'TRADEABLE',
                       'updateTimeUTC': now, 'delayTime': 0}]
     state.positions = []
+    state.market_response = None
+    state.summary_markets = None
 
     def request(method, url, **kwargs):
         assert url.startswith(broker.DEMO_ORIGIN + '/')
@@ -66,8 +68,11 @@ def demo(monkeypatch):
             data = {'dealStatus': 'REJECTED' if state.rejected else 'ACCEPTED', 'dealId': 'deal-1',
                     'epic': 'GOLD', 'direction': 'BUY', 'level': 2000.4}
         elif path == '/markets':
-            assert kwargs['params'] == {'epics': state.epic}
-            data = {'markets': state.markets}
+            if kwargs['params'] == {'searchTerm': state.epic}:
+                data = {'markets': state.summary_markets}
+            else:
+                assert kwargs['params'] == {'epics': state.epic}
+                data = state.market_response if state.market_response is not None else {'markets': state.markets}
         elif path == f'/markets/{state.epic}':
             data = state.detail
         elif path == '/workingorders':
@@ -174,6 +179,112 @@ def test_stale_quote_error_and_logs_explain_age_without_account_secrets(demo, ca
 def test_snapshot_rejects_missing_execution_quote(demo, rows):
     demo.markets = rows
     with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+
+
+@pytest.mark.parametrize('symbol,epic', [('XAU', 'GOLD'), ('BTC', 'BTCUSD')])
+@pytest.mark.parametrize('utc_available', [True, False])
+def test_snapshot_accepts_documented_detailed_market_response(demo, symbol, epic, utc_available):
+    demo.epic = epic
+    demo.detail['instrument']['epic'] = epic
+    detail = copy.deepcopy(demo.detail)
+    detail['snapshot']['delayTime'] = 0
+    if not utc_available:
+        detail['snapshot'].pop('updateTimeUTC')
+        detail['snapshot']['updateTime'] = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat().removesuffix('+00:00')
+    demo.market_response = {'marketDetails': [detail]}
+    demo.summary_markets = [{**demo.markets[0], 'epic': epic, 'bid': 2100, 'offer': 2100.5}]
+    snap = exec_broker.snapshot(symbol)
+    assert snap['instrument'] == epic
+    assert snap['quotes']['instrument'] == epic
+    assert snap['quotes']['time'] == demo.markets[0]['updateTimeUTC']
+    assert snap['quotes']['bids'][0]['price'] == ('2000.0' if utc_available else '2100.0')
+    queries = [kwargs['params'] for method, url, kwargs in demo.calls if url.endswith('/markets')]
+    assert queries == ([{'epics': epic}] if utc_available else [{'epics': epic}, {'searchTerm': epic}])
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in demo.calls)
+
+
+@pytest.fixture
+def detailed_demo(demo):
+    detail = copy.deepcopy(demo.detail)
+    detail['snapshot'].pop('updateTimeUTC')
+    detail['snapshot'].update(delayTime=0, updateTime='2026-12-27T09:00:00')
+    demo.market_response = {'marketDetails': [detail]}
+    demo.summary_markets = copy.deepcopy(demo.markets)
+    return demo
+
+
+@pytest.mark.parametrize('part,change', [
+    ('instrument', {'epic': 'SILVER'}),
+    ('instrument', {'currency': 'EUR'}),
+    ('instrument', {'lotSize': 0}),
+    ('snapshot', {'marketStatus': 'CLOSED'}),
+    ('snapshot', {'delayTime': 15}),
+    ('snapshot', {'delayTime': None}),
+    ('snapshot', {'updateTimeUTC': 'invalid'}),
+    ('snapshot', {'updateTimeUTC': (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()}),
+    ('snapshot', {'updateTimeUTC': (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()}),
+    ('snapshot', {'bid': 0}),
+])
+def test_invalid_detailed_quotes_never_use_a_summary_to_hide_failure(detailed_demo, part, change):
+    detailed_demo.market_response['marketDetails'][0]['snapshot']['updateTimeUTC'] = detailed_demo.markets[0]['updateTimeUTC']
+    detailed_demo.market_response['marketDetails'][0][part].update(change)
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+    assert not any((kwargs.get('params') or {}).get('searchTerm') for _, _, kwargs in detailed_demo.calls)
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in detailed_demo.calls)
+
+
+@pytest.mark.parametrize('change', [
+    {'epic': 'SILVER'}, {'updateTimeUTC': None}, {'updateTimeUTC': 'invalid'},
+    {'updateTimeUTC': (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()},
+    {'updateTimeUTC': (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()},
+    {'marketStatus': 'CLOSED'}, {'delayTime': 15}, {'bid': 0}, {'offer': None},
+])
+def test_summary_lookup_requires_its_own_exact_fresh_non_delayed_quote(detailed_demo, change):
+    detailed_demo.summary_markets[0].update(change)
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in detailed_demo.calls)
+
+
+@pytest.mark.parametrize('rows', [None, [], [None], [{}], [{'instrument': None, 'snapshot': {}}],
+                                  [{'instrument': {}, 'snapshot': None}]])
+def test_invalid_detailed_response_fails_closed_without_summary_lookup(detailed_demo, rows):
+    detailed_demo.market_response = {'marketDetails': rows}
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+    assert not any((kwargs.get('params') or {}).get('searchTerm') for _, _, kwargs in detailed_demo.calls)
+
+
+def test_conflicting_flat_and_detailed_responses_fail_closed(detailed_demo):
+    detailed_demo.market_response['markets'] = detailed_demo.markets
+    with pytest.raises(ValueError, match='ambiguous broker response'):
+        exec_broker.snapshot('XAU')
+
+
+def test_duplicate_detailed_markets_fail_closed(detailed_demo):
+    detailed_demo.market_response['marketDetails'] *= 2
+    with pytest.raises(ValueError, match='returned 2 markets; 2 exact EPIC matches'):
+        exec_broker.snapshot('XAU')
+
+
+@pytest.mark.parametrize('rows', [None, [], [None], [{'epic': 'SILVER'}]])
+def test_missing_or_unrelated_summary_never_uses_local_detail_time(detailed_demo, rows):
+    detailed_demo.summary_markets = rows
+    with pytest.raises(ValueError):
+        exec_broker.snapshot('XAU')
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in detailed_demo.calls)
+
+
+def test_summary_parser_refuses_another_detailed_response(detailed_demo):
+    with pytest.raises(ValueError, match='missing market list'):
+        exec_broker._execution_market(detailed_demo.market_response, 'GOLD', allow_details=False)
+
+
+def test_ambiguous_summary_never_selects_one_result(detailed_demo):
+    detailed_demo.summary_markets.append({**detailed_demo.summary_markets[0], 'epic': 'SILVER'})
+    with pytest.raises(ValueError, match='returned 2 markets; 1 exact EPIC matches'):
         exec_broker.snapshot('XAU')
 
 

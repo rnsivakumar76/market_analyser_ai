@@ -157,6 +157,41 @@ def _closed_recently(client, deal_id):
     return False
 
 
+def _execution_market(data, epic, allow_details=True):
+    prefix = f'Capital demo execution quote for {epic}'
+    if 'markets' in data and 'marketDetails' in data:
+        raise ValueError(f'{prefix}: ambiguous broker response contains both market lists')
+    detailed = allow_details and 'marketDetails' in data
+    markets = data.get('marketDetails' if detailed else 'markets')
+    if not isinstance(markets, list):
+        raise ValueError(f'{prefix}: missing market list in broker response')
+    if len(markets) != 1:
+        instruments = [row.get('instrument') if detailed else row for row in markets if isinstance(row, dict)]
+        matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in instruments)
+        raise ValueError(f'{prefix}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
+    market = markets[0]
+    if not isinstance(market, dict):
+        raise ValueError(f'{prefix}: invalid market row in broker response')
+    if detailed:
+        instrument, snap = market.get('instrument'), market.get('snapshot')
+        if not isinstance(instrument, dict) or not isinstance(snap, dict):
+            raise ValueError(f'{prefix}: invalid detailed market row in broker response')
+        _contract_size(market)
+        market = {**snap, 'epic': instrument.get('epic')}
+    returned_epic = market.get('epic')
+    if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
+        raise ValueError(f'{prefix}: missing or invalid EPIC in broker response')
+    if returned_epic != epic:
+        raise ValueError(f'{prefix}: broker returned a different EPIC. Verify the reviewed mapping; no substitute was selected.')
+    if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
+        raise ValueError(f'{epic} does not have a tradeable, non-delayed broker quote')
+    try:
+        bid, offer = (finite_positive(market.get(field)) for field in ('bid', 'offer'))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f'{prefix}: missing or invalid executable bid/offer') from None
+    return {**market, 'bid': bid, 'offer': offer}
+
+
 def snapshot(symbol: str) -> dict:
     client = _client()
     status, positions, token = _state()
@@ -172,24 +207,12 @@ def snapshot(symbol: str) -> dict:
     snap = details[epic].get('snapshot') or {}
     if snap.get('marketStatus') != 'TRADEABLE':
         raise ValueError(f'{epic} is not currently tradeable')
-    markets = client.read('/markets', params={'epics': epic}).get('markets')
-    if not isinstance(markets, list):
-        raise ValueError(f'Capital demo execution quote for {epic}: missing market list in broker response')
-    if len(markets) != 1:
-        matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in markets)
-        raise ValueError(f'Capital demo execution quote for {epic}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
-    market = markets[0]
-    if not isinstance(market, dict):
-        raise ValueError(f'Capital demo execution quote for {epic}: invalid market row in broker response')
-    returned_epic = market.get('epic')
-    if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
-        raise ValueError(f'Capital demo execution quote for {epic}: missing or invalid EPIC in broker response')
-    if returned_epic != epic:
-        raise ValueError(f'Capital demo execution quote for {epic}: broker returned a different EPIC. Verify the reviewed mapping; no substitute was selected.')
-    if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
-        raise ValueError(f'{epic} does not have a tradeable, non-delayed broker quote')
-    quote = {'instrument': epic, 'bids': [{'price': str(finite_positive(market.get('bid')))}],
-             'asks': [{'price': str(finite_positive(market.get('offer')))}],
+    response = client.read('/markets', params={'epics': epic})
+    market = _execution_market(response, epic)
+    if 'marketDetails' in response and market.get('updateTimeUTC') is None:
+        market = _execution_market(client.read('/markets', search=epic), epic, allow_details=False)
+    quote = {'instrument': epic, 'bids': [{'price': str(market['bid'])}],
+             'asks': [{'price': str(market['offer'])}],
              'time': market.get('updateTimeUTC'), 'status': 'tradeable'}
     require_fresh_quote(quote)
     risks, trades = [], []
