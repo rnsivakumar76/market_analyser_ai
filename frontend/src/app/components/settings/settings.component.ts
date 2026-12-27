@@ -9,41 +9,35 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
     imports: [CommonModule, FormsModule],
     template: `
     <div class="page-wrap">
-      <div class="settings-modal">
+      <section class="settings-modal" aria-labelledby="symbols-heading">
         <header class="settings-header">
-          <h2>Manage Symbols</h2>
+          <div>
+            <h2 id="symbols-heading">Manage Symbols</h2>
+            <p>Choose the instruments included in your analysis watchlist.</p>
+          </div>
+          @if (!isLoading()) { <span class="symbol-count">{{ instruments().length }} symbols</span> }
         </header>
 
-        <section class="add-symbol-section">
-          <h3>Add New Symbol</h3>
+        <section class="add-symbol-section" aria-labelledby="add-symbol-heading">
+          <h3 id="add-symbol-heading">Add New Symbol</h3>
           <div class="input-group">
-            <input 
-              type="text" 
-              [(ngModel)]="newSymbol" 
-              placeholder="Ticker (e.g. TSLA)" 
-              [disabled]="isAdding()"
-              (keyup.enter)="addInstrument()"
-            >
-            <input 
-              type="text" 
-              [(ngModel)]="newName" 
-              placeholder="Name (e.g. Tesla Inc)" 
-              [disabled]="isAdding()"
-              (keyup.enter)="addInstrument()"
-            >
-            <button class="add-btn" (click)="addInstrument()" [disabled]="!newSymbol || !newName || isAdding()">
-              {{ isAdding() ? 'Adding...' : 'Add' }}
-            </button>
+            <div class="symbol-field">
+              <label for="settings-symbol">Ticker</label>
+              <input id="settings-symbol" type="text" [(ngModel)]="newSymbol" placeholder="e.g. TSLA" [disabled]="isAdding()" (keyup.enter)="addInstrument()">
+            </div>
+            <div class="symbol-field">
+              <label for="settings-symbol-name">Display name</label>
+              <input id="settings-symbol-name" type="text" [(ngModel)]="newName" placeholder="e.g. Tesla Inc" [disabled]="isAdding()" (keyup.enter)="addInstrument()">
+            </div>
+            <button class="add-btn" (click)="addInstrument()" [disabled]="!newSymbol || !newName || isAdding()">{{ isAdding() ? 'Adding…' : 'Add symbol' }}</button>
           </div>
-          @if (addError()) {
-            <p class="error-text">{{ addError() }}</p>
-          }
+          @if (addError()) { <p class="error-text" role="alert">{{ addError() }}</p> }
         </section>
 
-        <section class="instruments-list-section">
-          <h3>Current Symbols</h3>
+        <section class="instruments-list-section" aria-labelledby="current-symbols-heading">
+          <h3 id="current-symbols-heading">Current Symbols</h3>
           @if (isLoading()) {
-            <div class="loader">Loading symbols...</div>
+            <div class="loader" role="status">Loading symbols…</div>
           } @else {
             <div class="instruments-list">
               @for (inst of instruments(); track inst.symbol) {
@@ -52,165 +46,47 @@ import { MarketAnalyzerService } from '../../services/market-analyzer.service';
                     <span class="inst-symbol">{{ inst.symbol }}</span>
                     <span class="inst-name">{{ inst.name }}</span>
                   </div>
-                  <button class="delete-btn" (click)="deleteInstrument(inst.symbol)" [disabled]="isDeleting() === inst.symbol">
-                    {{ isDeleting() === inst.symbol ? '...' : '&times;' }}
-                  </button>
+                  <button class="delete-btn" (click)="deleteInstrument(inst.symbol)" [disabled]="isDeleting() === inst.symbol" [attr.aria-label]="'Remove ' + inst.symbol">{{ isDeleting() === inst.symbol ? '…' : '×' }}</button>
                 </div>
+              } @empty {
+                <p class="empty-state">No symbols yet. Add an instrument to start your watchlist.</p>
               }
             </div>
           }
         </section>
-      </div>
+      </section>
     </div>
   `,
     styles: [`
-    :host { display: block; color: var(--text-primary); }
-    .page-wrap { padding: clamp(16px, 3vw, 40px); }
-    .settings-modal {
-      width: 100%;
-      min-width: 0;
-      box-sizing: border-box;
-    }
-
-    .settings-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 24px;
-      border-bottom: 1px solid var(--border-color);
-      padding-bottom: 12px;
-    }
-
-    .settings-header h2 {
-      margin: 0;
-      color: var(--text-primary);
-    }
-
-    .close-btn {
-      background: none;
-      border: none;
-      color: var(--text-tertiary);
-      font-size: 2rem;
-      cursor: pointer;
-      line-height: 1;
-    }
-
-    .close-btn:hover { color: var(--danger); }
-
-    h3 {
-      color: var(--accent-secondary);
-      font-size: 1rem;
-      margin-bottom: 12px;
-    }
-
-    .input-group {
-      display: grid;
-      grid-template-columns: 1fr 1.5fr auto;
-      gap: 8px;
-      margin-bottom: 16px;
-    }
-
-    @media (max-width: 600px) {
-      .input-group { grid-template-columns: minmax(0, 1fr); }
-    }
-
-    input {
-      min-width: 0;
-      background: var(--bg-secondary);
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      padding: 8px 12px;
-      color: var(--text-primary);
-    }
-
-    input:focus {
-      outline: none;
-      border-color: var(--accent-secondary);
-    }
-
-    .add-btn {
-      background: var(--accent-secondary);
-      color: var(--card-bg);
-      border: none;
-      border-radius: 6px;
-      padding: 8px 16px;
-      font-weight: 700;
-      cursor: pointer;
-    }
-
-    .add-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .error-text {
-      color: var(--danger);
-      font-size: 0.85rem;
-      margin-top: -8px;
-      margin-bottom: 16px;
-    }
-
-    .instruments-list {
-      height: auto;
-      border: 1px solid var(--border-color);
-      border-radius: 6px;
-      background: var(--bg-secondary);
-    }
-
-    .instrument-item {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding: 12px;
-      border-bottom: 1px solid var(--border-color);
-    }
-
+    :host { display: block; min-width: 0; color: var(--text-primary); }
+    .page-wrap { padding: 0; }
+    .settings-modal { width: 100%; min-width: 0; box-sizing: border-box; }
+    .settings-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 24px; padding-bottom: 20px; border-bottom: 1px solid var(--border-color); }
+    h2 { margin: 0; color: var(--text-primary); font-size: 1.125rem; font-weight: 650; }
+    .settings-header p { margin: 6px 0 0; color: var(--text-secondary); font-size: 0.875rem; line-height: 1.6; }
+    .symbol-count { flex-shrink: 0; padding: 5px 10px; border: 1px solid var(--border-color); border-radius: 6px; color: var(--text-secondary); font-size: 0.75rem; }
+    h3 { margin: 0 0 16px; color: var(--text-primary); font-size: 0.9375rem; font-weight: 650; }
+    .input-group { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; align-items: end; gap: 12px; margin-bottom: 24px; }
+    .symbol-field { min-width: 0; }
+    label { display: block; margin-bottom: 8px; color: var(--text-primary); font-size: 0.8125rem; font-weight: 600; }
+    input { box-sizing: border-box; width: 100%; min-width: 0; min-height: 40px; padding: 9px 12px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-secondary); color: var(--text-primary); font: inherit; font-size: 0.875rem; }
+    input:focus-visible, button:focus-visible { outline: 2px solid var(--accent-secondary); outline-offset: 3px; }
+    .add-btn { min-height: 40px; padding: 10px 18px; border: 0; border-radius: 6px; background: var(--accent-secondary); color: var(--card-bg); font: inherit; font-size: 0.8125rem; font-weight: 650; cursor: pointer; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    .error-text { margin: 0 0 20px; color: var(--danger); font-size: 0.8125rem; }
+    .instruments-list { height: auto; border: 1px solid var(--border-color); border-radius: 8px; background: var(--bg-secondary); }
+    .instrument-item { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--border-color); }
     .instrument-item:last-child { border-bottom: none; }
-
-    .inst-info {
-      display: flex;
-      flex-direction: column;
-    }
-
-    .inst-symbol {
-      font-weight: 700;
-      color: var(--text-primary);
-      font-size: 1rem;
-    }
-
-    .inst-name {
-      font-size: 0.8rem;
-      color: var(--text-tertiary);
-    }
-
-    .delete-btn {
-      background: rgba(243, 139, 168, 0.1);
-      color: var(--danger);
-      border: 1px solid rgba(243, 139, 168, 0.2);
-      border-radius: 4px;
-      width: 32px;
-      height: 32px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.2rem;
-      cursor: pointer;
-    }
-
-    .delete-btn:hover {
-      background: var(--danger);
-      color: var(--card-bg);
-    }
-
-    .delete-btn:disabled {
-      opacity: 0.5;
-      cursor: not-allowed;
-    }
-
-    .loader {
-      text-align: center;
-      color: var(--text-tertiary);
-      padding: 20px;
+    .inst-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .inst-symbol { color: var(--text-primary); font-size: 0.875rem; font-weight: 650; }
+    .inst-name { color: var(--text-secondary); font-size: 0.8125rem; overflow-wrap: anywhere; }
+    .delete-btn { display: flex; align-items: center; justify-content: center; flex-shrink: 0; width: 32px; height: 32px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--card-bg); color: var(--danger); font-size: 1.2rem; cursor: pointer; }
+    .delete-btn:hover { border-color: var(--danger); }
+    .loader, .empty-state { margin: 0; padding: 24px; color: var(--text-secondary); font-size: 0.875rem; text-align: center; }
+    @media (max-width: 600px) {
+      .settings-header { flex-direction: column; }
+      .input-group { grid-template-columns: minmax(0, 1fr); }
+      .add-btn { width: 100%; }
     }
   `]
 })

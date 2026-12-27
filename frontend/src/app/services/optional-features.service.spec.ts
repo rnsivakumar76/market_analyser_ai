@@ -115,7 +115,9 @@ describe('Reversible optional features', () => {
     (fixture.nativeElement.querySelector('.save-btn') as HTMLButtonElement).click();
     http.expectOne('/api/settings').flush({ detail: 'Settings storage unavailable' }, { status: 503, statusText: 'Unavailable' });
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Settings storage unavailable');
+    expect(fixture.nativeElement.textContent).toContain('Cannot save Strategy settings. No recalculation was requested.');
+    expect(fixture.nativeElement.textContent).toContain('HTTP 503');
+    expect(fixture.nativeElement.textContent).not.toContain('Settings storage unavailable');
     expect(fixture.nativeElement.textContent).not.toContain('Strategy settings saved');
     expect(TestBed.inject(MarketDataStore).refreshAnalysis).not.toHaveBeenCalled();
   });
@@ -126,7 +128,9 @@ describe('Reversible optional features', () => {
     http.expectOne('/api/instruments').flush({ instruments: [] });
     http.expectOne('/api/settings').flush({ detail: 'Cannot load saved rules' }, { status: 503, statusText: 'Unavailable' });
     fixture.detectChanges();
-    expect(fixture.nativeElement.textContent).toContain('Cannot load saved rules');
+    expect(fixture.nativeElement.textContent).toContain('Cannot load saved Strategy settings. Reload before editing.');
+    expect(fixture.nativeElement.textContent).toContain('HTTP 503');
+    expect(fixture.nativeElement.textContent).not.toContain('Cannot load saved rules');
     expect((fixture.nativeElement.querySelector('.save-btn') as HTMLButtonElement).disabled).toBeTrue();
     const strategy = fixture.debugElement.query(By.directive(StrategySettingsComponent)).componentInstance as StrategySettingsComponent;
     strategy.save();
