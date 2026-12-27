@@ -129,6 +129,52 @@ def test_readiness_never_changes_authorization_or_plan_state(setup, monkeypatch,
     assert calls == []
 
 
+def test_overview_is_record_only_and_exactly_account_bound(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = draft(client)
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-id')
+    rows[('owner', 'other')] = {**plan, 'plan_id': 'other', 'account_id': 'other-account'}
+    before = copy.deepcopy(rows)
+    def forbidden(*args, **kwargs):
+        pytest.fail('Overview must not refresh broker positions or write records')
+    monkeypatch.setattr(automation.position_tracking, 'refresh_positions', forbidden)
+    monkeypatch.setattr(automation_store, 'put_plan', forbidden)
+    monkeypatch.setattr(practice_broker, 'account_status', forbidden)
+    response = client.get('/api/automation/overview?environment=practice')
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['account_id'] == 'practice-id'
+    assert [p['plan_id'] for p in result['plans']] == [plan['plan_id']]
+    assert result['decisions'] == []
+    assert rows == before and calls == []
+
+
+@pytest.mark.parametrize('broker_name,environment', [('oanda', 'practice'), ('oanda', 'live'), ('capital', 'practice')])
+def test_overview_separates_broker_and_environment_records(setup, monkeypatch, broker_name, environment):
+    client, _, calls = setup
+    for key in ('OANDA_TRADING_ACCOUNT_ID', 'OANDA_ACCOUNT_ID', 'CAPITAL_DEMO_ACCOUNT_ID'):
+        monkeypatch.setenv(key, 'shared-id')
+    row = {'account_id': 'shared-id', 'symbol': 'BTC', 'evaluated_at': '2026-12-27T00:00:00Z',
+           'approved': False, 'order_placed': False, 'status': 'NEEDS_REVIEW'}
+    attempts = [{**row, 'broker': b, 'environment': e} for b, e in [('oanda', 'practice'), ('oanda', 'live'), ('capital', 'practice')]]
+    monkeypatch.setattr(automation_store, 'listing', lambda user, prefix: copy.deepcopy(attempts) if prefix == 'ATTEMPT#' else [])
+    response = client.get(f'/api/automation/overview?broker={broker_name}&environment={environment}')
+    assert response.status_code == 200, response.text
+    decisions = response.json()['decisions']
+    assert len(decisions) == 1
+    assert (decisions[0]['broker'], decisions[0]['environment']) == (broker_name, environment)
+    assert decisions[0]['status'] == 'NEEDS_REVIEW' and calls == []
+
+
+def test_overview_requires_owner_and_configured_account(setup, monkeypatch):
+    client, _, calls = setup
+    monkeypatch.delenv('OANDA_TRADING_ACCOUNT_ID', raising=False)
+    assert client.get('/api/automation/overview?environment=practice').status_code == 422
+    client.app.dependency_overrides.clear()
+    assert client.get('/api/automation/overview?environment=practice').status_code in (401, 403)
+    assert calls == []
+
+
 def test_readiness_requires_authenticated_owner(setup):
     client, _, calls = setup
     plan = draft(client)

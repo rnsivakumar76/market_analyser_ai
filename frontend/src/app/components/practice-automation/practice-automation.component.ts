@@ -88,7 +88,7 @@ import { apiErrorMessage } from '../../services/api-error';
         <label class="inline"><input type="checkbox" [ngModel]="showArchived()" (ngModelChange)="showArchived.set($event)" />Show archived plans</label>
         <p>Archived plans cannot be activated in place. Recreate one as a new draft, review current rules and explicitly authorize it again. Delete from list is only for unused plans and retains an audit record; it never closes positions.</p>
         @for (plan of visiblePlans(); track plan.plan_id) {
-          <article class="plan-card">
+          <article class="plan-card" [id]="'plan-' + plan.plan_id">
             <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }} · {{ (plan.environment || 'practice') | uppercase }}</h4><strong>{{ statusLabel(plan.state) }} · {{ statusLabel(liveStatus(plan)) }}</strong></div>
             <p><strong>Latest plan status:</strong> {{ plan.reason }}</p>
             @if (latestAttempt(plan); as attempt) {
@@ -231,7 +231,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   private readonly operationTimeoutMs = 35000;
   @Input() broker: 'oanda' | 'capital' = 'oanda';
   private get brokerArgs(): [] | ['capital'] { return this.broker === 'capital' ? ['capital'] : []; }
-  environment: 'practice' | 'live' = 'live';
+  @Input() environment: 'practice' | 'live' = 'live';
   @Output() environmentChange = new EventEmitter<'practice' | 'live'>();
   account = signal<PracticeAccount | null>(null);
   plans = signal<AutomationPlan[]>([]);
@@ -269,7 +269,8 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
     minimum_quality: 0, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', weekdays: [0, 1, 2, 3, 4], start_time: '08:00', end_time: '17:00', expires_hours: 0 };
 
   ngOnInit() {
-    if (this.broker === 'capital') { this.environment = 'practice'; this.draft.environment = 'practice'; }
+    if (this.broker === 'capital') this.environment = 'practice';
+    this.draft.environment = this.environment;
     this.store.init(); this.load();
   }
   ngOnDestroy() { this.destroyed = true; this.poll?.unsubscribe(); this.destroyed$.next(); this.destroyed$.complete(); }

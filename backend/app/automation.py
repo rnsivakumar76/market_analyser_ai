@@ -12,7 +12,7 @@ from domain.trading.practice import inside_session
 from .models import (AutomationPlanRequest, AutomationArmRequest, AutomationDeleteRequest, StrategyMode,
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
                      PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse,
-                     AutomationReadinessResponse)
+                     AutomationReadinessResponse, TradingOverviewRecords)
 from .practice_access import get_practice_owner, get_trading_user, trading_environment
 from . import automation_store as storage, broker_dispatch as broker, practice_execution as execution, execution_config, position_tracking
 
@@ -268,6 +268,21 @@ def delete_unused_plan(plan_id: str, body: AutomationDeleteRequest, user_id: str
         if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
             raise
         raise HTTPException(status_code=409, detail='Plan changed before removal; refresh and review its current state') from None
+
+
+@router.get('/overview', response_model=TradingOverviewRecords)
+def overview(user_id: str = Depends(get_practice_owner)):
+    with diagnostics.read_only():
+        account_id = execution_config.account_id()
+        if not account_id:
+            raise HTTPException(status_code=422, detail='The selected broker account is not configured')
+        saved = [plan for plan in storage.scoped_listing(user_id, 'PLAN#')
+                 if plan.get('account_id') == account_id and plan['state'] != 'DELETED']
+        decisions = [row for row in execution.history(user_id, limit=100, include_open=True)
+                     if row.get('account_id') == account_id]
+        return {'broker': execution_config.broker(), 'environment': execution_config.environment(),
+                'account_id': account_id, 'retrieved_at': datetime.now(timezone.utc).isoformat(),
+                'plans': sorted(saved, key=lambda plan: plan['updated_at'], reverse=True), 'decisions': decisions}
 
 
 @router.get('/activity', response_model=PracticeActivityResponse)

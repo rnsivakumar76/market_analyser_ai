@@ -5,6 +5,7 @@ import { InstrumentAnalysis, StrategyMode } from '../../services/market-analyzer
 import { InstrumentCardComponent } from '../../components/instrument-card/instrument-card.component';
 import { OpportunitiesOverviewComponent } from '../../components/opportunities-overview/opportunities-overview.component';
 import { AiCopilotComponent } from '../../components/ai-copilot/ai-copilot.component';
+import { TradingOverviewComponent } from '../../components/trading-overview/trading-overview.component';
 
 /**
  * Dashboard page — the main market intelligence view.
@@ -14,7 +15,7 @@ import { AiCopilotComponent } from '../../components/ai-copilot/ai-copilot.compo
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, InstrumentCardComponent, OpportunitiesOverviewComponent, AiCopilotComponent],
+  imports: [CommonModule, InstrumentCardComponent, OpportunitiesOverviewComponent, AiCopilotComponent, TradingOverviewComponent],
   templateUrl: './dashboard.html',
   styleUrl: './dashboard.scss'
 })

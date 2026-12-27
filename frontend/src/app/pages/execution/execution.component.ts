@@ -1,5 +1,6 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
+import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { MarketAnalyzerService, ExecutionDecision } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
@@ -21,7 +22,7 @@ import { CapitalAccountComponent } from '../../components/capital-account/capita
     <div class="ex-controls"><label>Broker workspace<select [(ngModel)]="broker"><option value="oanda">OANDA · account-bound automation</option><option value="capital">Capital.com · demo</option></select></label></div>
     @if (broker === 'capital') { <app-capital-account></app-capital-account><app-practice-automation broker="capital"></app-practice-automation> }
     <div [hidden]="broker !== 'oanda'">
-    <app-practice-automation (environmentChange)="selectEnvironment($event)"></app-practice-automation>
+    <app-practice-automation [environment]="environment" (environmentChange)="selectEnvironment($event)"></app-practice-automation>
     <details class="evaluation-tools">
     <summary>Read-only diagnostics · evaluate a setup without placing an order</summary>
     <div class="ex-header">
@@ -174,6 +175,7 @@ import { CapitalAccountComponent } from '../../components/capital-account/capita
 export class ExecutionPageComponent implements OnInit {
   store = inject(MarketDataStore);
   private service = inject(MarketAnalyzerService);
+  private route = inject(ActivatedRoute, { optional: true });
 
   broker: 'oanda' | 'capital' = 'oanda';
   environment: 'practice' | 'live' = 'live';
@@ -186,6 +188,9 @@ export class ExecutionPageComponent implements OnInit {
   history = signal<ExecutionDecision[]>([]);
 
   ngOnInit(): void {
+    const query = this.route?.snapshot.queryParamMap;
+    if (query?.get('broker') === 'capital') { this.broker = 'capital'; this.environment = 'practice'; }
+    else if (query?.get('environment') === 'practice') this.environment = 'practice';
     const insts = this.store.instruments();
     if (insts.length && !insts.find(i => i.symbol === this.symbol)) {
       this.symbol = insts[0].symbol;

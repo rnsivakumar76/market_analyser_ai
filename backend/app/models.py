@@ -1065,6 +1065,15 @@ class PracticeActivityResponse(BaseModel):
     decisions: List[PracticeExecutionDecision]
 
 
+class TradingOverviewRecords(BaseModel):
+    broker: Literal['oanda', 'capital']
+    environment: Literal['practice', 'live']
+    account_id: str
+    retrieved_at: str
+    plans: List[AutomationPlanStatus]
+    decisions: List[PracticeExecutionDecision]
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Trading Decision Agent Models
 # ──────────────────────────────────────────────────────────────────────────────

@@ -1,5 +1,6 @@
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { of, Subject, throwError } from 'rxjs';
 import { PracticeAutomationComponent } from './practice-automation.component';
 import { MarketAnalyzerService, AutomationPlan, AutomationReadiness, ExecutionDecision } from '../../services/market-analyzer.service';
@@ -41,6 +42,16 @@ describe('Live account automation controls', () => {
       { provide: MarketDataStore, useValue: { init: jasmine.createSpy('init'), instruments: signal([{ symbol: 'EURUSD', name: 'Euro' }]) } },
     ] });
   });
+
+  for (const broker of ['oanda', 'capital']) {
+    it(`opens the ${broker} practice workspace from overview navigation without enabling plans`, () => {
+      TestBed.configureTestingModule({ providers:[{provide:ActivatedRoute,useValue:{snapshot:{queryParamMap:convertToParamMap({broker,environment:'practice'})}}}] });
+      const fixture = TestBed.createComponent(ExecutionPageComponent); fixture.componentInstance.ngOnInit();
+      expect(fixture.componentInstance.broker).toBe(broker);
+      expect(fixture.componentInstance.environment).toBe('practice');
+      expect(service.changeAutomationPlan).not.toHaveBeenCalled(); expect(service.createAutomationPlan).not.toHaveBeenCalled();
+    });
+  }
 
   it('loads read-only state without creating or arming a plan', () => {
     const fixture = TestBed.createComponent(PracticeAutomationComponent);

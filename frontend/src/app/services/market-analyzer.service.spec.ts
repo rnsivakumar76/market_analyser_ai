@@ -16,6 +16,14 @@ describe('Account-bound automation requests', () => {
 
   afterEach(() => http.verify());
 
+  for (const [broker, environment] of [['oanda','practice'], ['oanda','live'], ['capital','practice']]) {
+    it(`loads ${broker} ${environment} overview without a mutation payload`, () => {
+      service.getTradingOverview(environment, broker).subscribe();
+      const request = http.expectOne(`/api/automation/overview?environment=${environment}${broker === 'capital' ? '&broker=capital' : ''}`);
+      expect(request.request.method).toBe('GET'); expect(request.request.body).toBeNull(); request.flush({});
+    });
+  }
+
   it('keeps Capital readiness on the explicitly selected demo broker', () => {
     service.checkAutomationReadiness('plan123', 'practice', 'capital').subscribe();
     const request = http.expectOne('/api/automation/plans/plan123/readiness?environment=practice&broker=capital');

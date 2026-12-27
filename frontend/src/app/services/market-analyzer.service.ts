@@ -621,7 +621,17 @@ export interface ManagedAction {
   transaction_id?: string;
 }
 
+export interface TradingOverviewRecords {
+  broker: 'oanda' | 'capital';
+  environment: 'practice' | 'live';
+  account_id: string;
+  retrieved_at: string;
+  plans: AutomationPlan[];
+  decisions: ExecutionDecision[];
+}
+
 export interface PracticeAccount {
+  unrealized_pl?: number;
   broker?: 'oanda' | 'capital';
   level_policy_version?: string;
   management_enabled?: boolean;
@@ -1080,6 +1090,10 @@ export class MarketAnalyzerService {
 
   getPracticeAccount(environment?: string, broker?: string): Observable<PracticeAccount> {
     return this.http.get<PracticeAccount>(`${this.apiUrl}/automation/account${this.tradingQuery(environment, broker)}`);
+  }
+
+  getTradingOverview(environment: string, broker: string): Observable<TradingOverviewRecords> {
+    return this.http.get<TradingOverviewRecords>(`${this.apiUrl}/automation/overview${this.tradingQuery(environment, broker)}`);
   }
 
   getAutomationPlans(environment?: string, broker?: string): Observable<{ plans: AutomationPlan[] }> {
