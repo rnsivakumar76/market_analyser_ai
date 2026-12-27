@@ -157,33 +157,44 @@ def _closed_recently(client, deal_id):
     return False
 
 
-def _execution_market(data, epic, allow_details=True):
+def _execution_market(data, epic, allow_details=True, search_results=False):
     prefix = f'Capital demo execution quote for {epic}'
     with diagnostics.stage('quote_format'):
         if 'markets' in data and 'marketDetails' in data:
             raise ValueError(f'{prefix}: ambiguous broker response contains both market lists')
-        detailed = allow_details and 'marketDetails' in data
+        detailed = allow_details and not search_results and 'marketDetails' in data
         markets = data.get('marketDetails' if detailed else 'markets')
         if not isinstance(markets, list):
             raise ValueError(f'{prefix}: missing market list in broker response')
-        if len(markets) != 1:
-            instruments = [row.get('instrument') if detailed else row for row in markets if isinstance(row, dict)]
-            matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in instruments)
-            raise ValueError(f'{prefix}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
-        market = markets[0]
-        if not isinstance(market, dict):
-            raise ValueError(f'{prefix}: invalid market row in broker response')
-        if detailed:
-            instrument, snap = market.get('instrument'), market.get('snapshot')
-            if not isinstance(instrument, dict) or not isinstance(snap, dict):
-                raise ValueError(f'{prefix}: invalid detailed market row in broker response')
-            _contract_size(market)
-            market = {**snap, 'epic': instrument.get('epic')}
+        if search_results:
+            if any(not isinstance(row, dict) for row in markets):
+                raise ValueError(f'{prefix}: invalid market row in broker response')
+        else:
+            if len(markets) != 1:
+                instruments = [row.get('instrument') if detailed else row for row in markets if isinstance(row, dict)]
+                matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in instruments)
+                raise ValueError(f'{prefix}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
+            market = markets[0]
+            if not isinstance(market, dict):
+                raise ValueError(f'{prefix}: invalid market row in broker response')
+            if detailed:
+                instrument, snap = market.get('instrument'), market.get('snapshot')
+                if not isinstance(instrument, dict) or not isinstance(snap, dict):
+                    raise ValueError(f'{prefix}: invalid detailed market row in broker response')
+                _contract_size(market)
+                market = {**snap, 'epic': instrument.get('epic')}
     with diagnostics.stage('quote_identity'):
-        returned_epic = market.get('epic')
-        if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
-            raise ValueError(f'{prefix}: missing or invalid EPIC in broker response')
-        if returned_epic != epic:
+        candidates = markets if search_results else [market]
+        for row in candidates:
+            returned_epic = row.get('epic')
+            if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
+                raise ValueError(f'{prefix}: missing or invalid EPIC in broker response')
+        if search_results:
+            matches = [row for row in markets if row['epic'] == epic]
+            if len(matches) != 1:
+                raise ValueError(f'{prefix}: returned {len(markets)} markets; {len(matches)} exact EPIC matches. Exactly one exact EPIC match is required; no substitute was selected.')
+            market = matches[0]
+        if market['epic'] != epic:
             raise ValueError(f'{prefix}: broker returned a different EPIC. Verify the reviewed mapping; no substitute was selected.')
     with diagnostics.stage('quote_tradeability'):
         if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
@@ -222,7 +233,7 @@ def snapshot(symbol: str) -> dict:
     if 'marketDetails' in response and market.get('updateTimeUTC') is None:
         with diagnostics.stage('quote_lookup'):
             response = client.read('/markets', search=epic)
-        market = _execution_market(response, epic, allow_details=False)
+        market = _execution_market(response, epic, allow_details=False, search_results=True)
     quote = {'instrument': epic, 'bids': [{'price': str(market['bid'])}],
              'asks': [{'price': str(market['offer'])}],
              'time': market.get('updateTimeUTC'), 'status': 'tradeable'}

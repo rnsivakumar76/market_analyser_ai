@@ -242,6 +242,7 @@ def test_invalid_detailed_quotes_never_use_a_summary_to_hide_failure(detailed_de
     {'marketStatus': 'CLOSED'}, {'delayTime': 15}, {'bid': 0}, {'offer': None},
 ])
 def test_summary_lookup_requires_its_own_exact_fresh_non_delayed_quote(detailed_demo, change):
+    detailed_demo.summary_markets.append({**detailed_demo.summary_markets[0], 'epic': 'SILVER'})
     detailed_demo.summary_markets[0].update(change)
     with pytest.raises(ValueError):
         exec_broker.snapshot('XAU')
@@ -282,13 +283,47 @@ def test_summary_parser_refuses_another_detailed_response(detailed_demo):
         exec_broker._execution_market(detailed_demo.market_response, 'GOLD', allow_details=False)
 
 
-def test_ambiguous_summary_never_selects_one_result(detailed_demo):
-    detailed_demo.summary_markets.append({**detailed_demo.summary_markets[0], 'epic': 'SILVER'})
-    with pytest.raises(ValueError, match='returned 2 markets; 1 exact EPIC matches'):
+@pytest.mark.parametrize('match_index', range(4))
+def test_btc_summary_uses_the_only_exact_match_among_four_results(detailed_demo, match_index):
+    detailed_demo.epic = 'BTCUSD'
+    detailed_demo.detail['instrument']['epic'] = 'BTCUSD'
+    detailed_demo.market_response['marketDetails'][0]['instrument']['epic'] = 'BTCUSD'
+    selected = {**detailed_demo.markets[0], 'epic': 'BTCUSD', 'bid': 49140.5, 'offer': 49141.5}
+    rows = [{**selected, 'epic': epic, 'bid': 1, 'offer': 2, 'marketStatus': 'CLOSED', 'delayTime': 15,
+             'updateTimeUTC': '2000-01-01T00:00:00'} for epic in ('BTCEUR', 'BCHUSD', 'ETHBTC')]
+    rows.insert(match_index, selected)
+    detailed_demo.summary_markets = rows
+    snap = exec_broker.snapshot('BTC')
+    assert snap['instrument'] == snap['quotes']['instrument'] == 'BTCUSD'
+    assert snap['quotes']['bids'] == [{'price': '49140.5'}]
+    assert snap['quotes']['asks'] == [{'price': '49141.5'}]
+    assert snap['quotes']['time'] == selected['updateTimeUTC']
+    queries = [kwargs['params'] for _, url, kwargs in detailed_demo.calls if url.endswith('/markets')]
+    assert queries == [{'epics': 'BTCUSD'}, {'searchTerm': 'BTCUSD'}]
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in detailed_demo.calls)
+
+
+@pytest.mark.parametrize('row', [None, {}, {'epic': None}, {'epic': 123}, {'epic': 'invalid epic'}])
+def test_search_summary_rejects_malformed_identity_even_with_an_exact_match(detailed_demo, row):
+    detailed_demo.summary_markets.append(row)
+    with pytest.raises(ValueError):
         exec_broker.snapshot('XAU')
 
 
-@pytest.mark.parametrize('response_shape', ['flat', 'detailed', 'unsupported'])
+def test_search_summary_never_uses_a_similar_epic_without_an_exact_match(detailed_demo):
+    quote = detailed_demo.summary_markets[0]
+    detailed_demo.summary_markets = [{**quote, 'epic': epic} for epic in ('GOLDmini', 'GOLDEUR', 'gold')]
+    with pytest.raises(ValueError, match='0 exact EPIC matches'):
+        exec_broker.snapshot('XAU')
+
+
+def test_ambiguous_summary_never_selects_one_result(detailed_demo):
+    detailed_demo.summary_markets.append({**detailed_demo.summary_markets[0], 'bid': 0})
+    with pytest.raises(ValueError, match='returned 2 markets; 2 exact EPIC matches'):
+        exec_broker.snapshot('XAU')
+
+
+@pytest.mark.parametrize('response_shape', ['flat', 'detailed', 'search_multiple', 'unsupported'])
 def test_readiness_uses_real_capital_adapter_with_mock_transport_only(demo, monkeypatch, response_shape):
     from domain.constants import EXEC_LEVEL_POLICY_VERSION
     monkeypatch.setenv('DYNAMODB_TABLE', 'test-table')
@@ -300,12 +335,14 @@ def test_readiness_uses_real_capital_adapter_with_mock_transport_only(demo, monk
     monkeypatch.setattr(automation, 'strategy', lambda user: copy.deepcopy(RULES))
     writes = []
     monkeypatch.setattr(automation_store, 'put_plan', lambda *args, **kwargs: writes.append(args))
-    if response_shape == 'detailed':
+    if response_shape in ('detailed', 'search_multiple'):
         detail = copy.deepcopy(demo.detail)
         detail['snapshot'].pop('updateTimeUTC')
         detail['snapshot']['delayTime'] = 0
         demo.market_response = {'marketDetails': [detail]}
         demo.summary_markets = copy.deepcopy(demo.markets)
+        if response_shape == 'search_multiple':
+            demo.summary_markets = [{'epic': epic} for epic in ('SILVER', 'GOLDmini', 'GOLDEUR')] + demo.summary_markets
     elif response_shape == 'unsupported':
         demo.market_response = {'unexpected': 'must-not-appear-in-report'}
     app = FastAPI()

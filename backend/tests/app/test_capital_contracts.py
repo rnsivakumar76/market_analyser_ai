@@ -26,8 +26,7 @@ def test_official_epics_shape_is_not_the_search_shape(contracts):
 
 
 def test_official_summary_keeps_utc_and_quote_fields_together(contracts, monkeypatch):
-    row = contracts['searchTerm']['markets'][0]
-    market = capital_exec_broker._execution_market({'markets': [row]}, 'SILVER', allow_details=False)
+    market = capital_exec_broker._execution_market(contracts['searchTerm'], 'SILVER', allow_details=False, search_results=True)
     assert market['bid'] == 24.366
     assert market['offer'] == 24.386
     assert market['updateTimeUTC'] == '2022-04-06T13:17:38.477'
@@ -45,7 +44,7 @@ def test_official_summary_keeps_utc_and_quote_fields_together(contracts, monkeyp
 
 
 @pytest.mark.parametrize('example', ['searchTerm', 'epics'])
-def test_official_multi_market_examples_are_never_auto_selected(contracts, example):
+def test_exact_epic_response_mode_rejects_multiple_markets(contracts, example):
     with pytest.raises(ValueError, match='Exactly one market is required'):
         capital_exec_broker._execution_market(contracts[example], 'SILVER')
 
