@@ -129,6 +129,8 @@ app.include_router(capital_router)
 app.include_router(features_router)
 from .research import router as research_router
 app.include_router(research_router)
+from .system_configuration import router as system_configuration_router
+app.include_router(system_configuration_router)
 app.add_middleware(OptionalFeaturesMiddleware)
 
 # Required for Authlib OAuth state storage

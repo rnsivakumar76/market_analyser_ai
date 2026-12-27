@@ -34,7 +34,7 @@ describe('Routed page presentation', () => {
 
   for (const width of [375, 1280]) {
     for (const color of ['#202830', '#e8edf4']) {
-      it(`aligns both Settings sections without modal styling or overflow at ${width}px with ${color} text`, () => {
+      it(`aligns tabbed Settings panels without modal styling or overflow at ${width}px with ${color} text`, () => {
         const fixture = TestBed.createComponent(SettingsPageComponent);
         fixture.detectChanges();
         const frame = document.createElement('iframe');
@@ -46,14 +46,25 @@ describe('Routed page presentation', () => {
           doc.documentElement.style.setProperty('--text-primary', color);
           doc.documentElement.style.setProperty('--text-secondary', color);
           doc.body.style.margin = '0';
+          doc.documentElement.style.overflowY = 'scroll';
           doc.body.appendChild(fixture.nativeElement.cloneNode(true));
           const panels = Array.from(doc.querySelectorAll('.settings-panel')) as HTMLElement[];
-          expect(panels.length).toBe(2);
-          expect(panels[0].getBoundingClientRect().left).toBe(panels[1].getBoundingClientRect().left);
-          expect(panels[0].getBoundingClientRect().width).toBe(panels[1].getBoundingClientRect().width);
+          expect(panels.length).toBe(3);
+          expect(panels[0].hidden).toBeFalse();
+          expect(panels[1].hidden).toBeTrue();
+          expect(panels[2].hidden).toBeTrue();
+          expect(doc.querySelectorAll('[role=tab]').length).toBe(3);
+          const strategyPanel = panels[0].getBoundingClientRect();
           const strategy = doc.querySelector('.modal-content') as HTMLElement;
           const symbols = doc.querySelector('.settings-modal') as HTMLElement;
-          expect(strategy.getBoundingClientRect().width).toBe(symbols.getBoundingClientRect().width);
+          const strategyWidth = strategy.getBoundingClientRect().width;
+          panels[0].hidden = true; panels[1].hidden = false;
+          expect(strategyPanel.left).toBe(panels[1].getBoundingClientRect().left);
+          expect(strategyPanel.width).toBe(panels[1].getBoundingClientRect().width);
+          expect(strategyWidth).toBe(symbols.getBoundingClientRect().width);
+          expect(symbols.getBoundingClientRect().width).toBeGreaterThan(0);
+          expect(doc.documentElement.scrollWidth).toBeLessThanOrEqual(width);
+          panels[0].hidden = false; panels[1].hidden = true;
           expect(frame.contentWindow!.getComputedStyle(strategy).boxShadow).toBe('none');
           expect(frame.contentWindow!.getComputedStyle(strategy).maxWidth).toBe('none');
           const headings = Array.from(doc.querySelectorAll('h2'));

@@ -916,6 +916,30 @@ class PracticeExecutionLimits(BaseModel):
     live_currency: str = EXEC_LIVE_CURRENCY
 
 
+class SystemConfigurationItem(BaseModel):
+    key: str
+    label: str
+    state: Literal['enabled', 'disabled', 'configured', 'missing', 'not_checked', 'unsupported']
+    detail: str
+    source: Optional[str] = None
+
+
+class SystemTradingConfiguration(BaseModel):
+    broker: Literal['oanda', 'capital']
+    environment: Literal['practice', 'live']
+    supported: bool = True
+    items: List[SystemConfigurationItem]
+
+
+class SystemConfigurationResponse(BaseModel):
+    checked_at: str
+    read_only: Literal[True] = True
+    level_policy_version: str = EXEC_LEVEL_POLICY_VERSION
+    scopes: List[SystemTradingConfiguration]
+    shared: List[SystemConfigurationItem]
+    limits: PracticeExecutionLimits = Field(default_factory=PracticeExecutionLimits)
+
+
 class CapitalContext(BaseModel):
     broker: Literal['capital'] = 'capital'
     environment: Literal['practice'] = 'practice'
