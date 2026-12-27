@@ -200,18 +200,7 @@ export class MarketDataStore implements OnDestroy {
 
     this.analysisSub = this.analyzerService.analyzeAll(this.strategyMode(), refresh).subscribe({
       next: (response: AnalysisResponse) => {
-        let newInstruments = [...response.instruments];
-
-        if (this.strategyMode() === 'intraday') {
-          const withActive = newInstruments.filter(inst =>
-            (inst.intraday_signals || []).some(s => s.status === 'ACTIVE')
-          );
-          if (withActive.length > 0) {
-            newInstruments = withActive;
-          }
-        }
-
-        const sortedInstruments = newInstruments.sort((a, b) => {
+        const sortedInstruments = [...response.instruments].sort((a, b) => {
           return Math.abs(b.trade_signal.score) - Math.abs(a.trade_signal.score);
         });
 
