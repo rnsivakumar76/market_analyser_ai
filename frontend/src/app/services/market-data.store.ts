@@ -31,6 +31,7 @@ export class MarketDataStore implements OnDestroy {
 
   // ── Core analysis state ──────────────────────────────────────────────
   instruments = signal<InstrumentAnalysis[]>([]);
+  analysisFailures = signal<{ symbol: string; reason: string }[]>([]);
   loading = signal(false);
   error = signal<string | null>(null);
   lastUpdated = signal<string | null>(null);
@@ -205,6 +206,7 @@ export class MarketDataStore implements OnDestroy {
         });
 
         this.instruments.set(sortedInstruments);
+        this.analysisFailures.set(response.analysis_failures ?? []);
 
         const currentSelection = this.selectedInstrument();
         if (currentSelection) {

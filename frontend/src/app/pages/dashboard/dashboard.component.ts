@@ -39,6 +39,7 @@ export class DashboardPageComponent implements OnInit {
   readonly servedFromCache = this.store.servedFromCache;
   readonly dataAgeLabel = this.store.dataAgeLabel;
   readonly dataFreshnessClass = this.store.dataFreshnessClass;
+  readonly analysisFailures = this.store.analysisFailures;
   readonly schedulerHealthStatus = this.store.schedulerHealthStatus;
   readonly schedulerHealthMessage = this.store.schedulerHealthMessage;
   readonly showDiagnostics = this.store.showDiagnostics;

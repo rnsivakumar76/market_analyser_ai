@@ -707,7 +707,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
             cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=240)
             if _current_analysis_cache(cached, strategy_settings):
                 logger.info(f"System scheduler: Serving cached results for {user_id}")
-                return cached.get('instruments', []), cached.get('weekly_performance', {}), cached.get('correlation_data', {}), cached.get('psychological_guardrail', {})
+                return cached.get('instruments', []), cached.get('weekly_performance', {}), cached.get('correlation_data', {}), cached.get('psychological_guardrail', {}), cached.get('analysis_failures', [])
         
         logger.info(f"System scheduler: Running fresh analysis for {user_id}...")
     
@@ -716,7 +716,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
         cached = nexus_db.get_latest_analysis_results(user_id, mode.value, max_age_seconds=240) # 4 min cache
         if _current_analysis_cache(cached, strategy_settings):
             logger.info(f"Serving cached results for {user_id} ({mode.value})")
-            from .models import InstrumentAnalysis, PerformanceSummary, CorrelationData, PsychologicalGuardrail
+            from .models import InstrumentAnalysis, PerformanceSummary, CorrelationData, PsychologicalGuardrail, AnalysisFailure
             # Reconstruct models from dict
             try:
                 results = [InstrumentAnalysis(**i) for i in cached.get('instruments', [])]
@@ -725,7 +725,8 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
                 # guardrail might be missing in old cache
                 guard_dict = cached.get('psychological_guardrail')
                 guard = PsychologicalGuardrail(**guard_dict) if guard_dict else None
-                return results, perf, corr, guard
+                failures = [AnalysisFailure(**f) for f in cached.get('analysis_failures', [])]
+                return results, perf, corr, guard, failures
             except Exception as e:
                 logger.warning(f"Failed to reconstruct models from cache: {e}")
                 # Fall back to fresh analysis
@@ -852,6 +853,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
 
     results = []
     data_map = {}
+    failures = []
 
     def process_instrument(inst):
         sym = inst['symbol'].upper()
@@ -899,7 +901,7 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
             return sym, analysis, hist_data
         except Exception as e:
             logger.error(f"[ANALYSIS] {sym} FAILED after {round(time.time()-t_inst,2)}s: {e}")
-            return sym, None, None
+            return sym, None, str(e)
 
     # Parallelize analysis only (data is already fetched)
     try:
@@ -910,15 +912,15 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
                 # construction error) can NEVER abort the whole scan and empty the list.
                 inst_cfg = future_to_inst[future]
                 try:
-                    sym, analysis, hist_data = future.result()
+                    sym, analysis, outcome = future.result()
                 except Exception as inst_exc:
                     sym = (inst_cfg.get('symbol') if isinstance(inst_cfg, dict) else None) or 'UNKNOWN'
                     logger.error(f"Instrument task failed for {sym}: {inst_exc}", exc_info=True)
-                    sym, analysis, hist_data = sym, None, None
+                    sym, analysis, outcome = sym, None, str(inst_exc)
 
                 if analysis:
                     results.append(analysis)
-                    data_map[sym] = hist_data
+                    data_map[sym] = outcome
                     # Alerts — suppressed during weekend commodity/forex close
                     if not is_weekend_market_close():
                         if analysis.trade_signal.trade_worthy:
@@ -938,7 +940,9 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
                                     send_expert_alert(analysis, alert_config)
                                     SENT_ALERTS.add(expert_key)
                 else:
+                    from .models import AnalysisFailure
                     logger.warning(f"Analysis produced no result for {sym}")
+                    failures.append(AnalysisFailure(symbol=sym, reason=str(outcome) if outcome else 'analysis returned no result'))
     except Exception as e:
         logger.error(f"Parallel analysis loop failed: {e}", exc_info=True)
         # Continue with whatever results we have (possibly empty)
@@ -967,8 +971,8 @@ async def run_scheduled_analysis(user_id: str = "global_default", mode: Any = No
     )
 
     total_elapsed = round(time.time() - t_scan_start, 2)
-    logger.info(f"[SCAN_COMPLETE] user={user_id} mode={mode.value} instruments={[a.symbol for a in results]} guardrail={guardrail.status} total_elapsed={total_elapsed}s")
-    return results, perf_summary, correlation_results, guardrail
+    logger.info(f"[SCAN_COMPLETE] user={user_id} mode={mode.value} instruments={[a.symbol for a in results]} failures={[f.symbol for f in failures]} guardrail={guardrail.status} total_elapsed={total_elapsed}s")
+    return results, perf_summary, correlation_results, guardrail, failures
 
 import math
 
@@ -1073,7 +1077,7 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
     
     # 2. Perform Fresh Analysis
     try:
-        results, perf, corr, guardrail = await run_scheduled_analysis(user_id=user_id, mode=mode, refresh=refresh)
+        results, perf, corr, guardrail, failures = await run_scheduled_analysis(user_id=user_id, mode=mode, refresh=refresh)
         
         # Ensure we have results before building response
         if not results and nexus_db.is_dynamo_enabled():
@@ -1096,7 +1100,8 @@ async def analyze_all(mode: Any = None, refresh: bool = False, user_id: str = De
             psychological_guardrail=guardrail,
             is_stale=False,
             served_from_cache=False,
-            data_age_minutes=0
+            data_age_minutes=0,
+            analysis_failures=failures
         )
 
         # Save to Cache

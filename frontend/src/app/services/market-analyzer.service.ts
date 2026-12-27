@@ -937,6 +937,11 @@ export interface PsychologicalGuardrail {
   message: string;
 }
 
+export interface AnalysisFailure {
+  symbol: string;
+  reason: string;
+}
+
 export interface AnalysisResponse {
   analysis_timestamp: string;
   instruments: InstrumentAnalysis[];
@@ -946,6 +951,7 @@ export interface AnalysisResponse {
   is_stale: boolean;
   served_from_cache: boolean;
   data_age_minutes: number | null;
+  analysis_failures?: AnalysisFailure[];
 }
 
 export interface NotificationPrefs {

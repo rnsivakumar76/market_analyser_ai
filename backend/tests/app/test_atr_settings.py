@@ -60,7 +60,7 @@ def test_analysis_cache_requires_the_current_saved_strategy(saved_strategy, fiel
 
 def test_forced_analysis_refresh_is_forwarded_to_the_inner_scan(monkeypatch, saved_strategy):
     monkeypatch.setattr(main.nexus_db, 'is_dynamo_enabled', lambda: False)
-    scan = AsyncMock(return_value=([], None, None, None))
+    scan = AsyncMock(return_value=([], None, None, None, []))
     monkeypatch.setattr(main, 'run_scheduled_analysis', scan)
     asyncio.run(main.analyze_all(mode='short_term', refresh=True, user_id='settings-user'))
     assert scan.call_args.kwargs['refresh'] is True

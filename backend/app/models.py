@@ -762,6 +762,11 @@ class PsychologicalGuardrail(BaseModel):
     message: str
 
 
+class AnalysisFailure(BaseModel):
+    symbol: str
+    reason: str
+
+
 class AnalysisResponse(BaseModel):
     analysis_timestamp: str
     instruments: List[InstrumentAnalysis]
@@ -771,6 +776,7 @@ class AnalysisResponse(BaseModel):
     is_stale: bool = False
     served_from_cache: bool = False
     data_age_minutes: Optional[int] = None
+    analysis_failures: List[AnalysisFailure] = []
 
 
 class InstrumentConfig(BaseModel):

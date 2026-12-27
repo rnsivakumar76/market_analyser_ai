@@ -51,6 +51,26 @@ describe('MarketDataStore instrument visibility', () => {
     });
   }
 
+  it('exposes per-instrument analysis failures from the response', () => {
+    const resp = response([instrument('SPX', 87)]);
+    resp.analysis_failures = [{symbol: 'WTI', reason: 'no candles'}];
+    api.analyzeAll.and.returnValue(of(resp));
+    store.runAnalysis();
+    expect(store.analysisFailures()).toEqual([{symbol: 'WTI', reason: 'no candles'}]);
+    expect(store.instruments().length).toBe(1);
+  });
+
+  it('clears analysis failures on the next healthy response', () => {
+    const resp = response([instrument('SPX', 87)]);
+    resp.analysis_failures = [{symbol: 'WTI', reason: 'no candles'}];
+    api.analyzeAll.and.returnValue(of(resp));
+    store.runAnalysis();
+    api.analyzeAll.and.returnValue(of(response([instrument('SPX', 87), instrument('WTI', 20)])));
+    store.runAnalysis();
+    expect(store.analysisFailures()).toEqual([]);
+    expect(store.instruments().length).toBe(2);
+  });
+
   it('updates the selected instrument across an Intraday mode switch even without an active scanner signal', () => {
     const previous = instrument('BTC', 10);
     const updated = instrument('BTC', 75);

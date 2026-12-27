@@ -494,3 +494,51 @@ def test_single_crypto_refresh_uses_crypto_benchmark_and_selected_horizon(monkey
     assert asyncio.run(main.analyze_single('ETH', mode='intraday', user_id='test')) == 'analysis'
     fetch.assert_called_once_with('BTC', days=30, interval='4h')
     assert analyze.call_args.args[3] == Signal.BULLISH
+
+
+def test_failed_instruments_are_reported_not_silently_dropped(monkeypatch):
+    """An instrument whose analysis raises must appear in analysis_failures
+    with its reason — the response must never silently shrink the watchlist."""
+    import asyncio
+    from types import SimpleNamespace
+    from app import main, config_loader, data_fetcher, analyzers
+    monkeypatch.setattr(main.nexus_db, 'is_dynamo_enabled', lambda: False)
+    monkeypatch.setattr(main, '_BENCHMARK_CACHE', {'timestamp': 0, 'data': None})
+    monkeypatch.setattr(main, '_fetch_via_yfinance', lambda *args: _dxy_df())
+    monkeypatch.setattr(config_loader, 'load_config', lambda **kwargs: {})
+    instruments = [{'symbol': 'SPX', 'name': 'S&P 500'},
+                   {'symbol': 'XAU', 'name': 'Gold'},
+                   {'symbol': 'WTI', 'name': 'Crude Oil'}]
+    for name, value in [('get_instruments', instruments), ('get_analysis_params', {}),
+                        ('get_alert_config', {}), ('get_newsapi_key', ''),
+                        ('get_strategy_config', _default_settings().model_dump())]:
+        monkeypatch.setattr(config_loader, name, lambda config, value=value: value)
+    fetcher = MagicMock()
+    fetcher.fetch_batch_data.side_effect = lambda symbols, **kwargs: {s: _ohlcv() for s in symbols}
+    fetcher.fetch_batch_prices.return_value = {}
+    monkeypatch.setattr(data_fetcher, 'get_market_data_fetcher', lambda: fetcher)
+    monkeypatch.setattr(analyzers, 'calculate_weekly_performance', lambda *args: SimpleNamespace())
+    monkeypatch.setattr(analyzers, 'calculate_correlations', lambda *args: {'labels': [], 'matrix': []})
+    monkeypatch.setattr(analyzers, 'apply_position_sizing', lambda results, *args: results)
+    monkeypatch.setattr(analyzers, 'analyze_psychological_state', lambda *args, **kwargs: SimpleNamespace(status='NORMAL'))
+
+    def fake_analyze(symbol, *args, **kwargs):
+        if symbol == 'WTI':
+            raise ValueError('OANDA returned no candles for WTICO_USD')
+        return SimpleNamespace(symbol=symbol, current_price=100.0,
+                               trade_signal=SimpleNamespace(trade_worthy=False, recommendation='neutral')), _ohlcv()
+    monkeypatch.setattr(main, 'analyze_instrument_lazy', fake_analyze)
+
+    results, _, _, _, failures = asyncio.run(
+        main.run_scheduled_analysis(user_id='fail-test', mode=StrategyMode.INTRADAY))
+    assert sorted(a.symbol for a in results) == ['SPX', 'XAU']
+    assert [(f.symbol, f.reason) for f in failures] == [
+        ('WTI', 'OANDA returned no candles for WTICO_USD')]
+
+    # analyze_all forwards the failures into the API contract
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(main, 'run_scheduled_analysis',
+                        AsyncMock(return_value=([], None, None, None, failures)))
+    resp = asyncio.run(main.analyze_all(mode='intraday', user_id='fail-test'))
+    assert [f['symbol'] for f in resp['analysis_failures']] == ['WTI']
+    assert 'no candles' in resp['analysis_failures'][0]['reason']

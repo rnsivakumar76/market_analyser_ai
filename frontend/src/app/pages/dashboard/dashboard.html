@@ -39,6 +39,20 @@
   </div>
   }
 
+  <!-- Per-instrument analysis failures — instruments that dropped out of the scan -->
+  @if (analysisFailures().length > 0 && !loading()) {
+  <div class="stale-data-banner">
+    <div class="stale-content">
+      <span class="stale-icon">&#9888;</span>
+      <span class="stale-message">
+        <strong>{{ analysisFailures().length }} instrument{{ analysisFailures().length === 1 ? '' : 's' }} failed analysis</strong>:
+        @for (f of analysisFailures(); track f.symbol; let last = $last) {<span title="{{f.reason}}">{{f.symbol}}</span>@if (!last) {, }} &#8212; hover a symbol for the reason.
+      </span>
+      <button class="stale-refresh-btn" (click)="refreshAnalysis()" [disabled]="loading()">&#8635; Refresh Now</button>
+    </div>
+  </div>
+  }
+
   <!-- Stale Data Warning Banner -->
   @if (isDataStale() && !loading() && schedulerHealthStatus() === 'healthy') {
   <div class="stale-data-banner">
