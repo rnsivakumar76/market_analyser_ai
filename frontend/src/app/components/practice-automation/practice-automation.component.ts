@@ -111,6 +111,26 @@ import { ResearchDraftStore } from '../../services/research.service';
           <article class="plan-card" [id]="'plan-' + plan.plan_id">
             <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }} · {{ (plan.environment || 'practice') | uppercase }}</h4><strong>{{ statusLabel(plan.state) }} · {{ statusLabel(liveStatus(plan)) }}</strong></div>
             <p><strong>Latest plan status:</strong> {{ plan.reason }}</p>
+            <section class="notice" aria-label="Why no trade?">
+              <h5>Why no trade?</h5>
+              <p><strong>Plan:</strong> {{ statusLabel(plan.state) }} · {{ broker }} / {{ environment }}</p>
+              <p><strong>Last recorded plan check:</strong> {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'No recorded check — worker evaluation is unverified' }}</p>
+              <p><strong>Latest recorded reason:</strong> {{ plan.reason || 'No reason recorded' }}</p>
+              <p><strong>Permitted session:</strong> {{ dayNames(plan.weekdays) }} · {{ plan.start_time }}–{{ plan.end_time }} {{ plan.timezone }}</p>
+              @if (latestAttempt(plan); as evidence) {
+                <p><strong>Linked execution evaluation:</strong> {{ evidence.evaluated_at | date:'medium' }} · {{ statusLabel(evidence.status) }}</p>
+                <p><strong>Order placement recorded:</strong> {{ evidence.order_placed ? 'Yes — review broker evidence below' : 'No in this evaluation; this does not exclude an unresolved submission' }}</p>
+                @for (blocker of evidence.gateway_reasons || []; track $index) { <p>{{ blocker }}</p> }
+                @if (evidence.execution_blocked) { <p>{{ evidence.execution_blocked }}</p> }
+                <p><strong>Broker trade reference:</strong> {{ evidence.trade_id || 'Not available — a fill is not established by this panel' }}</p>
+                @if (evidence.status_warning) { <p class="error">{{ evidence.status_warning }}</p> }
+              } @else {
+                <p>No linked execution record is loaded. This is not evidence that no qualifying setup occurred or that no order was submitted.</p>
+              }
+              <p class="muted">Scheduler heartbeat, last qualifying setup and historical analysis freshness are not available here. A recorded plan check does not prove the worker is healthy now. This is a latest-evidence summary, not a complete evaluation history.</p>
+              @if (statusError() || uncertainOperation()) { <p class="error">Status may be stale or incomplete. Refresh and review the operation warning before drawing conclusions.</p> }
+              <button (click)="workspaceSection.set('activity')">Review execution Activity</button>
+            </section>
             @if (latestAttempt(plan); as attempt) {
               @if (attempt.execution_blocked || attempt.gateway_reasons?.length) { <p class="notice"><strong>Latest entry check:</strong> {{ attempt.execution_blocked || attempt.gateway_reasons?.join('; ') }}</p> }
               @if (attempt.status_warning) { <p class="error">{{ attempt.status_warning }}</p> }

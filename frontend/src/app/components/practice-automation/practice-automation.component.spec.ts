@@ -44,6 +44,30 @@ describe('Live account automation controls', () => {
     ] });
   });
 
+  it('explains missing execution evidence without claiming no setup or no order', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent); fixture.detectChanges();
+    const panel = fixture.nativeElement.querySelector('[aria-label="Why no trade?"]') as HTMLElement;
+    expect(panel.textContent).toContain('No recorded check');
+    expect(panel.textContent).toContain('No linked execution record');
+    expect(panel.textContent).toContain('Scheduler heartbeat');
+    panel.querySelector('button')!.click(); fixture.detectChanges();
+    expect(fixture.componentInstance.workspaceSection()).toBe('activity');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('shows linked execution blockers without interpreting an uncertain submission as no trade', () => {
+    service.getAutomationPlans.and.returnValue(of({plans: [{...plan, request_id: 'attempt-1', last_checked_at: '2026-12-27T00:00:00Z'}]}));
+    service.getAutomationActivity.and.returnValue(of({decisions: [{symbol: 'EURUSD', request_id: 'attempt-1',
+      evaluated_at: '2026-12-27T00:00:00Z', approved: false, order_placed: false, status: 'NEEDS_REVIEW',
+      gateway_reasons: ['Quote is stale'], execution_blocked: 'Outcome unknown'}]}));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent); fixture.detectChanges();
+    const text = fixture.nativeElement.querySelector('[aria-label="Why no trade?"]').textContent;
+    expect(text).toContain('Quote is stale');
+    expect(text).toContain('Outcome unknown');
+    expect(text).toContain('does not exclude an unresolved submission');
+    expect(text).toContain('a fill is not established');
+  });
+
   it('imports a matching research source only into an unsaved same-account form', () => {
     const handoff=TestBed.inject(ResearchDraftStore);
     handoff.draft.set({plan,parameters:replayParameters(plan.strategy_settings!)});
