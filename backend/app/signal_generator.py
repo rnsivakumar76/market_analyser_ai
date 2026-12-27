@@ -54,6 +54,11 @@ def _apply_aggressiveness_to_threshold(mode: str, threshold: int) -> int:
     return threshold
 
 
+def effective_conviction_threshold(base_threshold: int, adx_value: Optional[float], aggressiveness_mode: Optional[str]) -> int:
+    threshold = _effective_conviction_threshold(base_threshold, adx_value)
+    return _apply_aggressiveness_to_threshold(_normalize_aggressiveness_mode(aggressiveness_mode), threshold)
+
+
 def _normalize_strategy_mode(mode: Optional[str]) -> str:
     normalized = (mode or "long_term").strip().lower()
     if normalized not in {"long_term", "short_term", "intraday"}:
@@ -254,8 +259,7 @@ def generate_trade_signal(
             else:
                 reasons.append("Blow-Off Watch: setup armed; track breakdown trigger for potential larger downside wave")
 
-    effective_threshold = _effective_conviction_threshold(threshold, adx_value)
-    effective_threshold = _apply_aggressiveness_to_threshold(aggressiveness_mode, effective_threshold)
+    effective_threshold = effective_conviction_threshold(threshold, adx_value, aggressiveness_mode)
     if effective_threshold != threshold:
         reasons.append(
             f"Adaptive conviction threshold active: {effective_threshold} (base {threshold}, mode={aggressiveness_mode}, ADX={adx_value:.1f})"
@@ -498,6 +502,7 @@ def generate_trade_signal(
 
     return TradeSignal(
         entry_blockers=entry_blockers,
+        effective_conviction_threshold=effective_threshold,
         recommendation=recommendation,
         score=score,
         reasons=reasons,

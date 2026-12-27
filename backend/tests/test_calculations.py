@@ -1041,7 +1041,8 @@ class TestTradePlanBuilder:
         )
 
         assert plan is not None
-        assert 'Market entry near current price' in plan.entry_basis
+        assert 'Reference entry near current price' in plan.entry_basis
+        assert 'mandatory gates still apply' in plan.entry_basis
 
 
 # ══════════════════════════════════════════════════════════════════════════════

@@ -12,7 +12,8 @@ const replay: ReplayResult = {
   broker:'capital',environment:'practice',baseline:replayParameters(settings),candidate:{...replayParameters(settings),conviction_threshold:60},
   baseline_session:{timezone:'UTC',weekdays:[0,1,2,3,4,5,6],start_time:'08:00',end_time:'17:00',minimum_quality:60,direction:'either'},
   provider:'oanda',dataset_ids:{execution:'abc'},limitations:['Unknown historical broker state'],comparison:['Not profitability evidence'],
-  baseline_points:[{checked_at:'2024-01-01T10:00:00Z',price:100,score:50,adx:20,quality:55,direction:'long',result:'blocked',checks:[{name:'Session',status:'passed',detail:'fixture'},{name:'Context',status:'unknown',detail:'Unknown broker state'}],reasons:['Wait']}],
+  session_coverage:{total_checks:1,inside_session:0,outside_session:1,requested_start_local:'2024-01-01T08:00:00+00:00',requested_end_local:'2024-01-01T11:00:00+00:00',local_dates_with_checks:['2024-01-01'],local_dates_without_checks:[]},
+  baseline_points:[{checked_at:'2024-01-01T10:00:00Z',price:100,score:50,adx:20,quality:55,direction:'long',result:'blocked',effective_conviction_threshold:45,checks:[{name:'Session',status:'passed',detail:'fixture'},{name:'Context',status:'unknown',detail:'Unknown broker state'}],reasons:['Wait']}],
   candidate_points:[{checked_at:'2024-01-01T10:00:00Z',price:100,score:65,adx:20,quality:65,direction:'long',result:'incomplete',checks:[{name:'Context',status:'unknown',detail:'Unknown broker state'}],reasons:[]}]
 };
 
@@ -80,6 +81,8 @@ describe('Strategy Replay workspace',()=>{
     fixture.componentInstance.comparisonMode='intraday';fixture.componentInstance.run(false);fixture.detectChanges();
     expect(research.replay.calls.mostRecent().args[0].comparison_mode).toBe('intraday');
     expect(fixture.nativeElement.textContent).toContain('PARTIAL COVERAGE');
+    expect(fixture.nativeElement.textContent).toContain('0 of 1 checks inside the configured session');
+    expect(fixture.nativeElement.textContent).toContain('Plan-local dates with checks');
     expect(fixture.nativeElement.textContent).toContain('Primary trend and execution momentum disagree');
     expect(fixture.nativeElement.textContent).toContain('Different strategy comparison');
     expect(research.apply).not.toHaveBeenCalled();

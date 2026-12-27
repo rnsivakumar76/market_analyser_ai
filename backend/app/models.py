@@ -255,6 +255,7 @@ class DecisionReading(BaseModel):
 
 class TradeSignal(BaseModel):
     entry_blockers: List[str] = []
+    effective_conviction_threshold: Optional[int] = None
     evidence: List[DecisionReading] = []
     recommendation: Signal
     score: int  # -100 to +100
@@ -864,6 +865,7 @@ class ReplayPoint(BaseModel):
     entry_blockers: List[str] = Field(default_factory=list)
     entry_distance: Optional[float] = None
     entry_tolerance: Optional[float] = None
+    effective_conviction_threshold: Optional[int] = None
     reference_reached_later: Optional[bool] = None
 
 
@@ -874,6 +876,17 @@ class ReplayCoverage(BaseModel):
     completed_warmup_bars: int
     evaluation_bars: int
     largest_opening_gap_seconds: Optional[float] = None
+    gap_assessment: str = 'none observed'
+
+
+class ReplaySessionCoverage(BaseModel):
+    total_checks: int
+    inside_session: int
+    outside_session: int
+    requested_start_local: str
+    requested_end_local: str
+    local_dates_with_checks: List[str] = Field(default_factory=list)
+    local_dates_without_checks: List[str] = Field(default_factory=list)
 
 
 class ReplayResponse(BaseModel):
@@ -891,6 +904,7 @@ class ReplayResponse(BaseModel):
     baseline_session: ReplaySession
     dataset_ids: Dict[str, str]
     coverage: Dict[str, ReplayCoverage] = Field(default_factory=dict)
+    session_coverage: ReplaySessionCoverage
     coverage_warnings: List[str] = Field(default_factory=list)
     research_findings: List[str] = Field(default_factory=list)
     strategy_comparison: Optional['ReplayResponse'] = None

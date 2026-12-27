@@ -93,7 +93,7 @@ def build_trade_plan(
     except ValueError:
         return None
     if entry_ready:
-        entry_basis = f"Market entry near current price (${entry:.2f})"
+        entry_basis = f"Reference entry near current price (${entry:.2f}); other mandatory gates still apply"
     elif direction == "short":
         entry_basis = f"Pending short — reference entry ${entry:.2f}; await confirmation"
     elif direction == "long":

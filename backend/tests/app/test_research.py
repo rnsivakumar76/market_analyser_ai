@@ -158,6 +158,7 @@ def test_candidate_price_signal_runs_without_external_context():
     signal,plan,strength,quality=research.price_signal(windows,{},settings(),'short_term','BTC')
     assert isinstance(signal.score,int)
     assert quality.quality_score >= 0
+    assert signal.effective_conviction_threshold is not None
 
 
 def test_complete_replay_response_is_scoped_and_has_no_writes(client,monkeypatch):
@@ -185,6 +186,12 @@ def test_complete_replay_response_is_scoped_and_has_no_writes(client,monkeypatch
     assert result['coverage']['execution']['completed_warmup_bars'] == 95
     assert result['coverage']['execution']['evaluation_bars'] == 4
     assert result['timeframes']['execution'] == '1h'
+    assert result['session_coverage'] == {'total_checks':4,'inside_session':0,'outside_session':4,
+        'requested_start_local':'2024-01-05T00:00:00+00:00','requested_end_local':'2024-01-05T03:00:00+00:00',
+        'local_dates_with_checks':['2024-01-05'],'local_dates_without_checks':[]}
+    assert result['coverage_warnings'][0].startswith('SESSION COVERAGE: 0 of 4')
+    assert all(point['effective_conviction_threshold'] is not None for point in result['baseline_points'])
+    assert 'effective conviction threshold' in result['baseline_points'][0]['checks'][1]['detail']
 
 
 def test_saved_snapshot_is_owner_scoped_and_rejects_unsupported_policy(client,monkeypatch):
@@ -268,3 +275,7 @@ def test_different_strategy_preserves_saved_snapshot_and_is_not_an_applicable_ca
     assert other['baseline_session']['timezone']=='Asia/Singapore'
     assert other['candidate'] is None and other['strategy_comparison'] is None
     assert 'different-strategy' in other['source']
+    assert result['session_coverage']['inside_session'] == 4
+    assert result['session_coverage']['requested_start_local'].startswith('2024-01-05T08:00:00')
+    assert result['session_coverage']['local_dates_with_checks'] == ['2024-01-05']
+    assert not any(warning.startswith('SESSION COVERAGE') for warning in result['coverage_warnings'])

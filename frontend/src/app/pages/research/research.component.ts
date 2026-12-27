@@ -57,17 +57,24 @@ import { apiErrorMessage } from '../../services/api-error';
       @for (warning of replay.coverage_warnings; track warning) { <p class="notice" role="alert">{{warning}}</p> }
       @if (!replay.source_version) { <p class="notice">Current shared Strategy research—not a saved-plan replay. Session and timezone may differ from your enabled plan.</p> }
       <h3>Actual data coverage · UTC</h3>
-      @for (entry of replay.coverage | keyvalue; track entry.key) { <p>{{entry.key}} · {{entry.value.timeframe}}: {{entry.value.first_candle}} → {{entry.value.last_candle}} · warmup {{entry.value.completed_warmup_bars}} · evaluation {{entry.value.evaluation_bars}} · largest opening gap {{entry.value.largest_opening_gap_seconds}} seconds</p> }
+      @for (entry of replay.coverage | keyvalue; track entry.key) { <p>{{entry.key}} · {{entry.value.timeframe}}: {{entry.value.first_candle}} → {{entry.value.last_candle}} · warmup {{entry.value.completed_warmup_bars}} · evaluation {{entry.value.evaluation_bars}} · largest opening gap {{entry.value.largest_opening_gap_seconds}} seconds · {{entry.value.gap_assessment || 'none observed'}}</p> }
+      @if (replay.session_coverage; as sessionCoverage) {
+        <h3>Session coverage · {{replay.baseline_session.timezone}}</h3>
+        <p><strong>{{sessionCoverage.inside_session}} of {{sessionCoverage.total_checks}} checks inside the configured session</strong> ({{replay.baseline_session.start_time}}–{{replay.baseline_session.end_time}}). Requested local interval: {{sessionCoverage.requested_start_local | date:'MMM d, HH:mm':replay.baseline_session.timezone}} → {{sessionCoverage.requested_end_local | date:'MMM d, HH:mm':replay.baseline_session.timezone}}.</p>
+        <p>Plan-local dates with checks: {{sessionCoverage.local_dates_with_checks.join(', ') || 'None'}}</p>
+        <p>Plan-local dates without checks: {{sessionCoverage.local_dates_without_checks.join(', ') || 'None'}}. Closure versus missing provider data remains unverified.</p>
+      }
       <h2>Decision timeline · {{replay.source}} @if (replay.source_version) { · v{{replay.source_version}} }</h2>
       <p>{{replay.symbol}} · {{replay.mode}} · {{replay.broker}} / {{replay.environment}} · provider {{replay.provider}}</p>
-      <div class="metrics"><div><strong>{{replay.baseline_points.length}}</strong><span>Candle-close checks</span></div><div><strong>{{blockedCount()}}</strong><span>Baseline blocked checks</span></div><div><strong>Not evaluated</strong><span>Fills, costs and profitability</span></div></div>
+      <div class="metrics"><div><strong>{{replay.baseline_points.length}}</strong><span>Candle-close checks</span></div><div><strong>{{replay.session_coverage?.inside_session ?? 'Unknown'}}/{{replay.session_coverage?.total_checks ?? replay.baseline_points.length}}</strong><span>Checks inside session</span></div><div><strong>{{blockedCount()}}</strong><span>Baseline blocked checks</span></div><div><strong>Not evaluated</strong><span>Fills, costs and profitability</span></div></div>
       <svg viewBox="0 0 800 180" role="img" aria-label="Historical execution candle closing prices"><polyline [attr.points]="chartPoints()" fill="none" stroke="currentColor" stroke-width="2"/></svg>
       <p class="muted">Chart shows sampled candle-close prices; not intrabar highs/lows or broker fills. All timeline times below are UTC.</p>
-      <div class="table-wrap"><table><thead><tr><th>UTC check</th><th>Close</th><th>Baseline score / ADX / quality</th><th>Baseline</th><th>Candidate</th><th></th></tr></thead><tbody>
-        @for (point of replay.baseline_points; track point.checked_at; let i = $index) { <tr><td>{{point.checked_at | date:'MMM d HH:mm':'UTC'}}</td><td>{{point.price | number:'1.2-4'}}</td><td>{{point.score}} / {{point.adx | number:'1.0-1'}} / {{point.quality}}</td><td>{{point.result}}</td><td>{{replay.candidate_points[i]?.result || 'Not run'}}</td><td><button (click)="selectedIndex.set(i)">Explain</button></td></tr> }
+      <div class="table-wrap"><table><thead><tr><th>UTC check</th><th>Plan-local check</th><th>Close</th><th>Baseline score / ADX / quality</th><th>Baseline</th><th>Candidate</th><th></th></tr></thead><tbody>
+        @for (point of replay.baseline_points; track point.checked_at; let i = $index) { <tr><td>{{point.checked_at | date:'MMM d HH:mm':'UTC'}}</td><td>{{point.checked_at | date:'MMM d HH:mm':replay.baseline_session.timezone}}</td><td>{{point.price | number:'1.2-4'}}</td><td>{{point.score}} / {{point.adx | number:'1.0-1'}} / {{point.quality}}</td><td>{{point.result}}</td><td>{{replay.candidate_points[i]?.result || 'Not run'}}</td><td><button (click)="selectedIndex.set(i)">Explain</button></td></tr> }
       </tbody></table></div>
       @if (selectedPoint(); as point) {
-        <h3>Baseline · {{point.checked_at | date:'medium':'UTC'}} UTC</h3>
+        <h3>Baseline · {{point.checked_at | date:'medium':'UTC'}} UTC · {{point.checked_at | date:'MMM d, HH:mm':replay.baseline_session.timezone}} {{replay.baseline_session.timezone}}</h3>
+        @if (point.effective_conviction_threshold !== null && point.effective_conviction_threshold !== undefined) { <p><strong>Effective conviction threshold:</strong> {{point.effective_conviction_threshold}}; baseline setting {{replay.baseline.conviction_threshold}}.</p> }
         @for (check of point.checks; track check.name) { <p><strong>{{check.status | uppercase}} · {{check.name}}</strong> — {{check.detail}}</p> }
         <h3>Exact signal blockers</h3>@for (blocker of point.entry_blockers; track $index) { <p>{{blocker}}</p> }
         <p>Entry-reference distance: {{point.entry_distance}} · allowed price distance: {{point.entry_tolerance}}. Later reference touch: {{point.reference_reached_later === null || point.reference_reached_later === undefined ? 'Unknown / no later completed candles' : point.reference_reached_later ? 'Yes' : 'Not observed'}}. Hindsight only—not a fill or an entry signal.</p>
@@ -77,7 +84,7 @@ import { apiErrorMessage } from '../../services/api-error';
       @if (replay.strategy_comparison; as different) {
         <h3>Different strategy comparison · {{different.mode}}</h3><p class="notice">Same baseline parameter snapshot, session and UTC interval; different timeframes and check frequency. This is not a parameter improvement, profitability test or change to your saved plan. No apply action is provided for this strategy.</p>
         @for (warning of different.coverage_warnings; track warning) { <p class="notice">{{warning}}</p> }
-        <p>{{different.baseline_points.length}} completed-candle checks. Compare only overlapping data coverage; check counts are not trade counts.</p>
+        <p>{{different.baseline_points.length}} completed-candle checks; {{different.session_coverage?.inside_session ?? 'unknown'}} inside the configured session. Compare only overlapping data coverage; check counts are not trade counts.</p>
         <div class="table-wrap"><table><thead><tr><th>UTC check</th><th>Direction</th><th>Score / ADX / quality</th><th>Result & blockers</th></tr></thead><tbody>
           @for (other of different.baseline_points; track other.checked_at) { <tr><td>{{other.checked_at | date:'MMM d HH:mm':'UTC'}}</td><td>{{other.direction}}</td><td>{{other.score}} / {{other.adx}} / {{other.quality}}</td><td>{{other.result}}@for (check of other.checks; track check.name) { <p>{{check.name}}: {{check.status}} · {{check.detail}}</p> }</td></tr> }
         </tbody></table></div>

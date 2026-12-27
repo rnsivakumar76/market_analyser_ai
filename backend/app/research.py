@@ -13,7 +13,8 @@ from domain.trading.practice import entry_reference_diagnostics
 from domain.trading.practice import inside_session
 from . import config_loader, execution_config, execution_diagnostics as diagnostics
 from .models import (ReplayRequest, ReplayResponse, ReplayParameters, ReplaySession,
-                     ReplayPoint, ReplayCheck, ReplayApplyRequest, StrategySettings, CandleAnalysis, Signal)
+                     ReplayPoint, ReplayCheck, ReplayApplyRequest, StrategySettings, CandleAnalysis, Signal,
+                     ReplaySessionCoverage)
 from .practice_access import get_practice_owner, trading_environment
 
 router = APIRouter(prefix='/api/research', tags=['Read-only strategy research'],
@@ -97,6 +98,7 @@ def price_signal(windows, params, settings, mode, symbol):
 
 def replay_points(data, frames, request, settings, session, params):
     import pandas as pd
+    from .signal_generator import effective_conviction_threshold
     ends = {key: candle_ends(frame.index, frames[key][0]) for key, frame in data.items()}
     times = ends['execution'][(ends['execution'] >= pd.Timestamp(request.start)) &
                               (ends['execution'] <= pd.Timestamp(request.end))]
@@ -114,6 +116,10 @@ def replay_points(data, frames, request, settings, session, params):
         local = stamp.to_pydatetime().astimezone(ZoneInfo(session.timezone))
         active = inside_session(local, session.weekdays, session.start_time, session.end_time)
         signal, plan, strength, quality = price_signal(windows, params, settings, request.mode, request.symbol)
+        effective_threshold = getattr(signal, 'effective_conviction_threshold', None)
+        if effective_threshold is None:
+            effective_threshold = effective_conviction_threshold(settings.conviction_threshold, strength.adx,
+                                                                 settings.aggressiveness_mode)
         direction = plan.direction if plan else 'neutral'
         blockers = list(getattr(signal, 'entry_blockers', []))
         reasons = list(signal.reasons)
@@ -128,7 +134,7 @@ def replay_points(data, frames, request, settings, session, params):
                             f'Overall actionability {plan.is_actionable}. ' + '; '.join(blockers + plan.validation_errors))
         checks = [
             ReplayCheck(name='Session', status='passed' if active else 'blocked', detail=f'{session.start_time}–{session.end_time} {session.timezone}'),
-            ReplayCheck(name='Price signal', status='passed' if signal.trade_worthy else 'blocked', detail=f'Score {signal.score}; state {signal.execution_state}'),
+            ReplayCheck(name='Price signal', status='passed' if signal.trade_worthy else 'blocked', detail=f'Score {signal.score}; effective conviction threshold {effective_threshold}; state {signal.execution_state}'),
             ReplayCheck(name='Setup quality', status='passed' if quality.quality_score >= session.minimum_quality else 'blocked', detail=f'{quality.quality_score} / minimum {session.minimum_quality}; conditional on missing context'),
             ReplayCheck(name='Direction', status='passed' if session.direction == 'either' or session.direction == direction else 'blocked', detail=f'{direction}; allowed {session.direction}'),
             ReplayCheck(name='Canonical entry', status='passed' if plan and plan.is_actionable else 'blocked', detail=entry_detail),
@@ -138,13 +144,30 @@ def replay_points(data, frames, request, settings, session, params):
                                   score=signal.score, adx=strength.adx, quality=quality.quality_score, direction=direction,
                                   result='blocked' if any(check.status == 'blocked' for check in checks) else 'incomplete',
                                   checks=checks, reasons=reasons, trade_plan=plan, entry_blockers=blockers,
-                                  entry_distance=distance, entry_tolerance=tolerance))
+                                  entry_distance=distance, entry_tolerance=tolerance,
+                                  effective_conviction_threshold=effective_threshold))
     for point in points:
         future = data['execution'].loc[(data['execution'].index >= pd.Timestamp(point.checked_at)) &
                                        (ends['execution'] <= pd.Timestamp(request.end))]
         if point.trade_plan and not future.empty:
             point.reference_reached_later = bool(((future.Low <= point.trade_plan.entry) & (future.High >= point.trade_plan.entry)).any())
     return points
+
+
+def session_coverage(request, points, session):
+    import pandas as pd
+    zone = ZoneInfo(session.timezone)
+    checked = pd.DatetimeIndex([pd.Timestamp(point.checked_at) for point in points])
+    local_dates = sorted(set(checked.tz_convert(zone).strftime('%Y-%m-%d')))
+    requested_dates = pd.date_range(request.start.astimezone(zone).date(), request.end.astimezone(zone).date(), freq='D')
+    missing_dates = sorted(set(requested_dates.strftime('%Y-%m-%d')) - set(local_dates))
+    inside = sum(next(check for check in point.checks if check.name == 'Session').status == 'passed' for point in points)
+    return ReplaySessionCoverage(total_checks=len(points), inside_session=inside,
+                                 outside_session=len(points) - inside,
+                                 requested_start_local=request.start.astimezone(zone).isoformat(),
+                                 requested_end_local=request.end.astimezone(zone).isoformat(),
+                                 local_dates_with_checks=local_dates,
+                                 local_dates_without_checks=missing_dates)
 
 
 def run_replay(body, user_id, snapshot_override=None):
@@ -188,20 +211,29 @@ def run_replay(body, user_id, snapshot_override=None):
         ends = candle_ends(frame.index, interval)
         evaluated = ends[(ends >= pd.Timestamp(body.start)) & (ends <= pd.Timestamp(body.end))]
         gaps = frame.index.to_series().diff().dt.total_seconds()
+        largest_gap = gaps.max()
+        has_gap = pd.notna(largest_gap) and largest_gap > timedelta(days=period_days).total_seconds()
         coverage[key] = dict(timeframe=interval, first_candle=frame.index[0].isoformat(), last_candle=frame.index[-1].isoformat(),
                              completed_warmup_bars=int((ends < pd.Timestamp(body.start)).sum()), evaluation_bars=len(evaluated),
-                             largest_opening_gap_seconds=None if gaps.dropna().empty else float(gaps.max()))
-        if gaps.max() > timedelta(days=period_days).total_seconds():
-            warnings.append(f'{key} ({interval}) has opening gaps; market closures versus missing data are not verified.')
+                             largest_opening_gap_seconds=None if gaps.dropna().empty else float(largest_gap),
+                             gap_assessment=('unverified — provider market calendar unavailable; scheduled closure versus missing candles is unknown'
+                                             if has_gap else 'none observed'))
+        if has_gap:
+            warnings.append(f'{key} ({interval}) has opening gaps. Provider history does not verify whether these are scheduled market closures or missing candles; no closure is assumed.')
         if key == 'execution':
             if len(evaluated) == 0 or evaluated[0] - pd.Timestamp(body.start) > pd.Timedelta(days=period_days) or pd.Timestamp(body.end) - evaluated[-1] > pd.Timedelta(days=period_days):
                 warnings.append('PARTIAL COVERAGE: execution checks do not span the requested interval. Do not infer decisions in missing periods.')
             missing_days = sorted(set(pd.date_range(body.start.date(), body.end.date(), freq='D').strftime('%Y-%m-%d')) - set(evaluated.strftime('%Y-%m-%d')))
             if missing_days:
-                warnings.append('UTC dates without evaluated checks (not proof of a defect or closed market): ' + ', '.join(missing_days))
+                warnings.append('UTC dates without evaluated checks; market closure versus missing provider data is unverified: ' + ', '.join(missing_days))
     params = snapshot_override[4] if snapshot_override is not None else config_loader.get_analysis_params(cfg)
     baseline = ReplayParameters(**{key: getattr(settings, key) for key in ReplayParameters.model_fields})
     baseline_points = replay_points(data, frames, body, settings, session, params)
+    session_summary = session_coverage(body, baseline_points, session)
+    if session_summary.outside_session:
+        warnings.insert(0, f'SESSION COVERAGE: {session_summary.inside_session} of {session_summary.total_checks} evaluated checks were inside {session.start_time}–{session.end_time} {session.timezone}. Do not infer in-session behavior from blocked checks.')
+    if session_summary.local_dates_without_checks:
+        warnings.append('Plan-local dates without evaluated checks; market closure versus missing provider data is unverified: ' + ', '.join(session_summary.local_dates_without_checks))
     candidate_points = []
     if body.candidate:
         candidate_settings = settings.model_copy(update=body.candidate.model_dump())
@@ -222,7 +254,8 @@ def run_replay(body, user_id, snapshot_override=None):
                           provider=os.environ.get('DATA_PROVIDER', 'oanda'), limitations=LIMITATIONS,
                           baseline_points=baseline_points, candidate_points=candidate_points, comparison=comparison,
                           strategy_comparison=strategy_comparison,
-                          coverage=coverage, coverage_warnings=warnings, timeframes={key:value[0] for key,value in frames.items()},
+                          coverage=coverage, session_coverage=session_summary,
+                          coverage_warnings=warnings, timeframes={key:value[0] for key,value in frames.items()},
                           research_findings=[
                               f'{sum(not point.trade_plan.entry_ready for point in baseline_points if point.trade_plan)} checks have distant canonical entry references. No distance safeguard was relaxed.',
                               f'{sum(point.reference_reached_later is True for point in baseline_points)} fixed references were subsequently touched by a completed candle within this run. This is hindsight-only, not fills or permission to enter.',
