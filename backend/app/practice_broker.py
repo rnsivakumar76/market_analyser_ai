@@ -9,7 +9,7 @@ from domain.constants import EXEC_MAX_QUOTE_AGE_SECONDS
 from domain.trading.practice import finite_positive, open_risk_amount, account_risk_pct, transaction_losses
 from .oanda_fetcher import OandaFetcher
 from .models import BrokerTradeStatus
-from . import execution_config
+from . import execution_config, execution_diagnostics as diagnostics
 
 
 BASE = 'https://api-fxpractice.oanda.com'
@@ -51,6 +51,7 @@ def configuration() -> tuple:
 
 
 def request(method: str, suffix: str, management=False, **kwargs) -> dict:
+    diagnostics.require_broker_operation(method, suffix)
     account, token = configuration()
     if management:
         parts = suffix.split('/')
@@ -59,7 +60,7 @@ def request(method: str, suffix: str, management=False, **kwargs) -> dict:
     elif method != 'GET' and not execution_config.enabled():
         raise ValueError('Broker order execution is disabled on the server')
     response = requests.request(method, f'{base_url()}/v3/accounts/{account}{suffix}',
-                                headers={'Authorization': f'Bearer {token}'}, timeout=15,
+                                headers={'Authorization': f'Bearer {token}'}, timeout=diagnostics.request_timeout(15),
                                 allow_redirects=False, **kwargs)
     if not 200 <= response.status_code < 300:
         raise BrokerResponseError(response.status_code)
@@ -90,67 +91,80 @@ def require_fresh_quote(quote):
 
 
 def snapshot(symbol: str) -> dict:
-    status = account_status()
-    trades = request('GET', '/openTrades')['trades']
-    pending = request('GET', '/pendingOrders')['orders']
-    if len(trades) != status['open_trade_count'] or len(pending) != status['pending_order_count']:
-        raise ValueError('Open trade/order snapshot is incomplete or changed during evaluation')
-    if any(order.get('type') not in ('STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP_LOSS', 'GUARANTEED_STOP_LOSS') for order in pending):
-        raise ValueError('Unmanaged pending entry orders exist on the selected broker account')
-    instrument = instrument_name(symbol)
-    instruments = request('GET', '/instruments')['instruments']
-    metadata = next((item for item in instruments if item['name'] == instrument), None)
-    if metadata is None:
-        raise ValueError('Instrument is not available on the selected broker account')
+    with diagnostics.stage('broker_account'):
+        status = account_status()
+    with diagnostics.stage('pending_orders'):
+        trades = request('GET', '/openTrades')['trades']
+        pending = request('GET', '/pendingOrders')['orders']
+        if len(trades) != status['open_trade_count'] or len(pending) != status['pending_order_count']:
+            raise ValueError('Open trade/order snapshot is incomplete or changed during evaluation')
+        if any(order.get('type') not in ('STOP_LOSS', 'TAKE_PROFIT', 'TRAILING_STOP_LOSS', 'GUARANTEED_STOP_LOSS') for order in pending):
+            raise ValueError('Unmanaged pending entry orders exist on the selected broker account')
+    with diagnostics.stage('instrument_mapping'):
+        instrument = instrument_name(symbol)
+    with diagnostics.stage('contract_rules'):
+        instruments = request('GET', '/instruments')['instruments']
+        metadata = next((item for item in instruments if item['name'] == instrument), None)
+        if metadata is None:
+            raise ValueError('Instrument is not available on the selected broker account')
     names = sorted({instrument, *(trade['instrument'] for trade in trades)})
-    prices = request('GET', '/pricing', params={'instruments': ','.join(names), 'includeHomeConversions': 'true'})
-    quotes = {price['instrument']: price for price in prices['prices']}
-    conversions = {item['currency']: finite_positive(item['accountLoss']) for item in prices.get('homeConversions', [])}
-    conversions[status['currency']] = 1.0
+    with diagnostics.stage('quote_lookup'):
+        prices = request('GET', '/pricing', params={'instruments': ','.join(names), 'includeHomeConversions': 'true'})
+    with diagnostics.stage('quote_format'):
+        quotes = {price['instrument']: price for price in prices['prices']}
+        conversions = {item['currency']: finite_positive(item['accountLoss']) for item in prices.get('homeConversions', [])}
+        conversions[status['currency']] = 1.0
     now = datetime.now(timezone.utc)
     for name in names:
-        quote = quotes.get(name)
-        if quote is None or quote.get('status') != 'tradeable':
-            raise ValueError(f'{name} is not currently tradeable')
-        require_fresh_quote(quote)
-        finite_positive(quote['bids'][0]['price'])
-        finite_positive(quote['asks'][0]['price'])
-    risks = []
-    for trade in trades:
-        stop = trade.get('stopLossOrder') or trade.get('guaranteedStopLossOrder')
-        if not stop or stop.get('state') != 'PENDING':
-            raise ValueError('An open trade has no active protective stop')
-        name = trade['instrument']
-        conversion = conversions.get(name.rsplit('_', 1)[-1])
+        with diagnostics.stage('quote_identity'):
+            quote = quotes.get(name)
+            if quote is None:
+                raise ValueError(f'{name} is not currently tradeable')
+        with diagnostics.stage('quote_tradeability'):
+            if quote.get('status') != 'tradeable':
+                raise ValueError(f'{name} is not currently tradeable')
+        with diagnostics.stage('quote_freshness'):
+            require_fresh_quote(quote)
+        with diagnostics.stage('quote_prices'):
+            finite_positive(quote['bids'][0]['price'])
+            finite_positive(quote['asks'][0]['price'])
+    with diagnostics.stage('account_risk_snapshot'):
+        risks = []
+        for trade in trades:
+            stop = trade.get('stopLossOrder') or trade.get('guaranteedStopLossOrder')
+            if not stop or stop.get('state') != 'PENDING':
+                raise ValueError('An open trade has no active protective stop')
+            name = trade['instrument']
+            conversion = conversions.get(name.rsplit('_', 1)[-1])
+            if conversion is None:
+                raise ValueError('Home-currency conversion unavailable for an open trade')
+            units = float(trade['currentUnits'])
+            mark = quotes[name]['bids' if units > 0 else 'asks'][0]['price']
+            risks.append(open_risk_amount(mark, stop['price'], units, conversion))
+        since = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        listing = request('GET', '/transactions', params={'from': since, 'to': now.isoformat(), 'pageSize': 1000})
+        pages = listing.get('pages')
+        if pages is None or len(pages) > 20:
+            raise ValueError('Complete daily transaction history is unavailable')
+        transactions = []
+        account, _ = configuration()
+        for page in pages:
+            parsed = urlsplit(page)
+            if parsed.scheme != 'https' or parsed.netloc != urlsplit(base_url()).netloc or parsed.path != f'/v3/accounts/{account}/transactions/idrange':
+                raise ValueError('Unexpected broker transaction page')
+            transactions.extend(request('GET', '/transactions/idrange?' + parsed.query)['transactions'])
+        losses = []
+        for tx in transactions:
+            if tx.get('type') == 'ORDER_FILL':
+                losses.extend(transaction_losses(*(float(tx.get(key, 0)) for key in ('pl', 'financing', 'commission', 'guaranteedExecutionFee'))))
+            elif tx.get('type') == 'DAILY_FINANCING':
+                losses.append(float(tx['financing']))
+        current = account_status()
+        if current['last_transaction_id'] != status['last_transaction_id']:
+            raise ValueError('Account changed during risk evaluation; retry with a fresh snapshot')
+        conversion = conversions.get(instrument.rsplit('_', 1)[-1])
         if conversion is None:
-            raise ValueError('Home-currency conversion unavailable for an open trade')
-        units = float(trade['currentUnits'])
-        mark = quotes[name]['bids' if units > 0 else 'asks'][0]['price']
-        risks.append(open_risk_amount(mark, stop['price'], units, conversion))
-    since = now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
-    listing = request('GET', '/transactions', params={'from': since, 'to': now.isoformat(), 'pageSize': 1000})
-    pages = listing.get('pages')
-    if pages is None or len(pages) > 20:
-        raise ValueError('Complete daily transaction history is unavailable')
-    transactions = []
-    account, _ = configuration()
-    for page in pages:
-        parsed = urlsplit(page)
-        if parsed.scheme != 'https' or parsed.netloc != urlsplit(base_url()).netloc or parsed.path != f'/v3/accounts/{account}/transactions/idrange':
-            raise ValueError('Unexpected broker transaction page')
-        transactions.extend(request('GET', '/transactions/idrange?' + parsed.query)['transactions'])
-    losses = []
-    for tx in transactions:
-        if tx.get('type') == 'ORDER_FILL':
-            losses.extend(transaction_losses(*(float(tx.get(key, 0)) for key in ('pl', 'financing', 'commission', 'guaranteedExecutionFee'))))
-        elif tx.get('type') == 'DAILY_FINANCING':
-            losses.append(float(tx['financing']))
-    current = account_status()
-    if current['last_transaction_id'] != status['last_transaction_id']:
-        raise ValueError('Account changed during risk evaluation; retry with a fresh snapshot')
-    conversion = conversions.get(instrument.rsplit('_', 1)[-1])
-    if conversion is None:
-        raise ValueError('Home-currency conversion unavailable for the selected instrument')
+            raise ValueError('Home-currency conversion unavailable for the selected instrument')
     return {**status, 'instrument': instrument, 'metadata': metadata, 'quotes': quotes[instrument],
             'conversion': conversion, 'open_symbols': tuple(trade['instrument'] for trade in trades),
             'open_trades': trades, 'open_risk_amounts': risks, 'aggregate_risk_pct': account_risk_pct(risks, status['equity']), 'daily_losses': losses}

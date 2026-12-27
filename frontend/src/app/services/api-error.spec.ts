@@ -25,6 +25,19 @@ describe('API error messages', () => {
     expect(apiErrorMessage({ status: 0 }, 'Report generation failed')).toContain('could not be reached');
   });
 
+  it('shows a validated diagnostic reference and stable failure code', () => {
+    const reference = 'b'.repeat(32);
+    const message = apiErrorMessage({ status: 422, error: { detail: 'Quote identity rejected', diagnostic_id: reference, error_code: 'QUOTE_IDENTITY_FAILED' } }, 'Cannot enable plan');
+    expect(message).toContain('Quote identity rejected');
+    expect(message).toContain(reference);
+    expect(message).toContain('QUOTE_IDENTITY_FAILED');
+  });
+
+  it('does not echo arbitrary diagnostic metadata or malformed references', () => {
+    const message = apiErrorMessage({ status: 500, error: { diagnostic_id: 'private-payload', error_code: 'private-payload' } }, 'Cannot enable plan');
+    expect(message).not.toContain('private-payload');
+  });
+
   it('does not display raw server tracebacks', () => {
     expect(apiErrorMessage({ status: 500, error: { detail: 'Traceback: private internal data' } }, 'Report generation failed')).not.toContain('private internal');
   });

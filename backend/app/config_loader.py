@@ -4,6 +4,7 @@ import boto3
 from pathlib import Path
 from typing import Dict, Any, List
 from botocore.exceptions import ClientError
+from . import execution_diagnostics as diagnostics
 
 
 S3_BUCKET = os.environ.get("CONFIG_S3_BUCKET")
@@ -35,6 +36,8 @@ def load_config(user_id: str = DEFAULT_USER_ID, config_path: str = None) -> Dict
             return config
         except ClientError as e:
             if e.response['Error']['Code'] == 'NoSuchKey':
+                if diagnostics.is_read_only():
+                    raise ValueError('Saved settings are unavailable; readiness checks never create defaults') from None
                 # If file doesn't exist for this user in S3 yet, load global default and save it to S3
                 config = _load_local_config(user_id, config_path)
                 _save_to_storage(config, user_id, config_path)
@@ -203,6 +206,7 @@ def save_instruments(instruments: List[Dict[str, str]], user_id: str = DEFAULT_U
 
 def _save_to_storage(config: Dict[str, Any], user_id: str = DEFAULT_USER_ID, config_path: str = None) -> None:
     """Internal helper to write config to S3 or Local, now user-aware."""
+    diagnostics.require_writable()
     if S3_BUCKET:
         key = _get_config_key(user_id)
         content = yaml.dump(config, default_flow_style=False, sort_keys=False)

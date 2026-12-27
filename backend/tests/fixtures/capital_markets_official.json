@@ -1,0 +1,24 @@
+{
+  "source": "https://raw.githubusercontent.com/capital-com-sv/capital-api-postman/main/capital.collection.json",
+  "source_examples": ["Markets details / Successful response: searchTerm", "Markets details / Successful response: epics"],
+  "scope": "Public 2022 quote-response examples, not captured account data or proof of current broker integration. Unchanged quote rows; unrelated detailed opening-hours/dealing-rule fields omitted.",
+  "searchTerm": {
+    "markets": [
+      {"delayTime": 0, "epic": "SILVER", "netChange": -0.219, "lotSize": 1, "expiry": "-", "instrumentType": "COMMODITIES", "instrumentName": "Silver", "high": 24.405, "low": 24.119, "percentageChange": -0.8929, "updateTime": "2022-04-06T15:17:38.477", "updateTimeUTC": "2022-04-06T13:17:38.477", "bid": 24.366, "offer": 24.386, "streamingPricesAvailable": true, "marketStatus": "TRADEABLE", "scalingFactor": 1},
+      {"delayTime": 0, "epic": "5CPSG", "netChange": 0.005, "lotSize": 1, "expiry": "-", "instrumentType": "SHARES", "instrumentName": "Silverlake Axis", "high": 0.318, "low": 0.313, "percentageChange": 1.5974, "updateTime": "2022-04-06T11:00:00.440", "updateTimeUTC": "2022-04-06T09:00:00.440", "bid": 0.318, "offer": 0.327, "streamingPricesAvailable": true, "marketStatus": "CLOSED", "scalingFactor": 1},
+      {"delayTime": 0, "epic": "SI", "lotSize": 1, "expiry": "-", "instrumentType": "SHARES", "instrumentName": "Silvergate Capital Corporation", "updateTime": "2022-04-05T21:59:59.446", "updateTimeUTC": "2022-04-05T19:59:59.446", "bid": 142.7, "offer": 143.67, "streamingPricesAvailable": true, "marketStatus": "CLOSED", "scalingFactor": 1}
+    ]
+  },
+  "epics": {
+    "marketDetails": [
+      {
+        "instrument": {"epic": "SILVER", "expiry": "-", "name": "Silver", "lotSize": 1, "type": "COMMODITIES", "controlledRiskAllowed": true, "streamingPricesAvailable": true, "currency": "USD", "marginFactor": 10, "marginFactorUnit": "PERCENTAGE", "country": ""},
+        "snapshot": {"marketStatus": "TRADEABLE", "netChange": -0.335, "percentageChange": -1.3659, "updateTime": "2022-04-06T13:27:10.153", "delayTime": 0, "bid": 24.181, "offer": 24.201, "high": 24.405, "low": 24.159, "decimalPlacesFactor": 3, "scalingFactor": 1}
+      },
+      {
+        "instrument": {"epic": "NATURALGAS", "expiry": "-", "name": "Natural Gas", "lotSize": 1, "type": "COMMODITIES", "controlledRiskAllowed": true, "streamingPricesAvailable": true, "currency": "USD", "marginFactor": 10, "marginFactorUnit": "PERCENTAGE", "country": ""},
+        "snapshot": {"marketStatus": "TRADEABLE", "netChange": 0.423, "percentageChange": 7.2918, "updateTime": "2022-04-06T13:27:11.890", "delayTime": 0, "bid": 6.294, "offer": 6.3, "high": 6.308, "low": 6.073, "decimalPlacesFactor": 3, "scalingFactor": 1}
+      }
+    ]
+  }
+}

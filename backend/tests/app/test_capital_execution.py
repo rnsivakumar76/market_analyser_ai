@@ -288,6 +288,43 @@ def test_ambiguous_summary_never_selects_one_result(detailed_demo):
         exec_broker.snapshot('XAU')
 
 
+@pytest.mark.parametrize('response_shape', ['flat', 'detailed', 'unsupported'])
+def test_readiness_uses_real_capital_adapter_with_mock_transport_only(demo, monkeypatch, response_shape):
+    from domain.constants import EXEC_LEVEL_POLICY_VERSION
+    monkeypatch.setenv('DYNAMODB_TABLE', 'test-table')
+    monkeypatch.setenv('AUTOMATION_RULE_ARN', 'test-rule')
+    plan = {'plan_id': 'readinessplan', 'version': 1, 'state': 'DRAFT', 'symbol': 'XAU', 'broker': 'capital',
+            'environment': 'practice', 'account_id': 'demo-account', 'currency': 'USD', 'allocation': 1000,
+            'level_policy_version': EXEC_LEVEL_POLICY_VERSION, 'strategy_settings': copy.deepcopy(RULES)}
+    monkeypatch.setattr(automation_store, 'scoped_get', lambda user, key: copy.deepcopy(plan) if user == 'owner' else None)
+    monkeypatch.setattr(automation, 'strategy', lambda user: copy.deepcopy(RULES))
+    writes = []
+    monkeypatch.setattr(automation_store, 'put_plan', lambda *args, **kwargs: writes.append(args))
+    if response_shape == 'detailed':
+        detail = copy.deepcopy(demo.detail)
+        detail['snapshot'].pop('updateTimeUTC')
+        detail['snapshot']['delayTime'] = 0
+        demo.market_response = {'marketDetails': [detail]}
+        demo.summary_markets = copy.deepcopy(demo.markets)
+    elif response_shape == 'unsupported':
+        demo.market_response = {'unexpected': 'must-not-appear-in-report'}
+    app = FastAPI()
+    app.include_router(automation.router)
+    app.dependency_overrides[get_practice_owner] = lambda: 'owner'
+    response = ApiClient(app).get('/api/automation/plans/readinessplan/readiness?broker=capital&environment=practice')
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['prerequisites_passed'] is (response_shape != 'unsupported')
+    assert result['activation_authorized'] is False and result['order_submitted'] is False
+    assert result['broker'] == 'capital' and result['environment'] == 'practice'
+    if response_shape == 'unsupported':
+        assert any(check['error_code'] == 'QUOTE_FORMAT_FAILED' for check in result['checks'])
+    assert 'must-not-appear-in-report' not in response.text
+    assert 'demo-account' not in response.text and 'test-capital-key' not in response.text
+    assert writes == [] and plan['state'] == 'DRAFT' and plan['version'] == 1
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in demo.calls)
+
+
 def test_btc_snapshot_requests_only_the_reviewed_epic(demo):
     demo.epic = 'BTCUSD'
     demo.detail['instrument']['epic'] = 'BTCUSD'

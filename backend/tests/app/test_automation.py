@@ -101,6 +101,160 @@ def arm(client, plan):
     return response.json()
 
 
+@pytest.mark.parametrize('environment,currency', [('practice', 'USD'), ('live', 'SGD')])
+def test_readiness_never_changes_authorization_or_plan_state(setup, monkeypatch, environment, currency):
+    client, rows, calls = setup
+    monkeypatch.setenv('OANDA_TRADING_ENVIRONMENT', environment)
+    monkeypatch.setenv('LIVE_TRADING_ENABLED', 'true')
+    monkeypatch.setenv('OANDA_ACCOUNT_ID', 'practice-id')
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID', 'practice-id')
+    monkeypatch.setenv('DYNAMODB_TABLE', 'test-table')
+    monkeypatch.setattr(practice_broker, 'account_status', lambda: {'account_id': 'practice-id', 'currency': currency, 'equity': 10000})
+    monkeypatch.setattr(practice_broker, 'snapshot', lambda symbol: {'account_id': 'practice-id', 'currency': currency, 'equity': 10000,
+        'quotes': {'time': datetime.now(timezone.utc).isoformat()}})
+    plan = draft(client, environment=environment, allocation_currency=currency)
+    before = copy.deepcopy(rows)
+    response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness?environment={environment}")
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result['prerequisites_passed'] is True
+    assert result['read_only'] is True
+    assert result['activation_authorized'] is False
+    assert result['order_submitted'] is False
+    assert result['plan_version'] == plan['version']
+    assert response.headers['x-diagnostic-id'] == result['diagnostic_id']
+    assert response.headers['cache-control'] == 'no-store'
+    assert {check['stage'] for check in result['checks'] if check['status'] == 'not_checked'} == {'authorization', 'signal_and_order'}
+    assert rows == before
+    assert calls == []
+
+
+def test_readiness_requires_authenticated_owner(setup):
+    client, _, calls = setup
+    plan = draft(client)
+    client.app.dependency_overrides.clear()
+    response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness")
+    assert response.status_code in (401, 403)
+    assert len(response.json()['diagnostic_id']) == 32
+    assert calls == []
+
+
+@pytest.mark.parametrize('query', ['broker=capital', 'environment=live'])
+def test_readiness_cannot_cross_plan_scope(setup, query):
+    client, _, calls = setup
+    plan = draft(client)
+    response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness?{query}")
+    assert response.status_code == 404
+    assert calls == []
+
+
+def test_request_validation_preserves_422_and_uses_a_server_generated_reference(setup):
+    client, _, calls = setup
+    plan = draft(client)
+    supplied = 'c' * 32
+    response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': 'not-a-boolean'},
+                           headers={'X-Diagnostic-ID': supplied})
+    assert response.status_code == 422
+    result = response.json()
+    assert result['error_code'] == 'INVALID_REQUEST' and isinstance(result['detail'], list)
+    assert len(result['diagnostic_id']) == 32 and result['diagnostic_id'] != supplied
+    assert result['diagnostic_id'] == response.headers['x-diagnostic-id']
+    assert calls == []
+
+
+def test_unexpected_readiness_failure_is_safe_and_traceable(setup, monkeypatch, caplog):
+    client, _, calls = setup
+    plan = draft(client)
+
+    def broken_storage(*args):
+        raise RuntimeError('private-storage-payload')
+
+    monkeypatch.setattr(automation_store, 'scoped_get', broken_storage)
+    response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness")
+    assert response.status_code == 500
+    result = response.json()
+    assert result['stage'] == 'plan_lookup'
+    assert result['diagnostic_id'] in caplog.text
+    assert 'private-storage-payload' not in response.text + caplog.text
+    assert calls == []
+
+
+def test_readiness_reports_disabled_switch_without_changing_it(setup, monkeypatch):
+    client, rows, calls = setup
+    plan = draft(client)
+    monkeypatch.setenv('AUTO_PRACTICE_ENABLED', 'false')
+    before = copy.deepcopy(rows)
+    response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness")
+    assert response.status_code == 200
+    result = response.json()
+    assert result['prerequisites_passed'] is False
+    assert any(check['error_code'] == 'EXECUTION_SWITCH_FAILED' for check in result['checks'])
+    assert rows == before and calls == []
+    assert not execution_config.enabled()
+
+
+def test_readiness_hides_exception_payloads_and_keeps_plan_unchanged(setup, monkeypatch, caplog):
+    import logging
+    client, rows, calls = setup
+    plan = draft(client)
+    before = copy.deepcopy(rows)
+
+    def failed_snapshot(symbol):
+        raise RuntimeError('private-api-token-and-account-payload')
+
+    monkeypatch.setattr(practice_broker, 'snapshot', failed_snapshot)
+    with caplog.at_level(logging.INFO, logger='app.execution_diagnostics'):
+        response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness")
+    result = response.json()
+    assert result['prerequisites_passed'] is False
+    assert any(check['error_code'] == 'BROKER_SNAPSHOT_FAILED' for check in result['checks'])
+    assert any(check['stage'] == 'snapshot_binding' and check['status'] == 'not_checked' for check in result['checks'])
+    assert 'private-api-token-and-account-payload' not in response.text + caplog.text
+    assert 'practice-id' not in response.text + caplog.text
+    assert result['diagnostic_id'] in caplog.text
+    assert rows == before and calls == []
+
+
+def test_readiness_rejects_changed_plan_version(setup, monkeypatch):
+    client, rows, _ = setup
+    plan = draft(client)
+    monkeypatch.setenv('DYNAMODB_TABLE', 'test-table')
+
+    def changed_snapshot(symbol):
+        rows[('owner', plan['plan_id'])]['version'] += 1
+        return {'account_id': 'practice-id', 'currency': 'USD', 'equity': 10000,
+                'quotes': {'time': datetime.now(timezone.utc).isoformat()}}
+
+    monkeypatch.setattr(practice_broker, 'snapshot', changed_snapshot)
+    response = client.get(f"/api/automation/plans/{plan['plan_id']}/readiness")
+    result = response.json()
+    assert result['prerequisites_passed'] is False
+    assert any(check['error_code'] == 'PLAN_VERSION_FAILED' for check in result['checks'])
+    assert result['plan_version'] == plan['version']
+
+
+def test_activation_rejection_has_matching_stage_and_log_reference(setup, monkeypatch, caplog):
+    import logging
+    from app import execution_diagnostics as diagnostics
+    client, rows, calls = setup
+    plan = draft(client)
+
+    def bad_quote(symbol):
+        with diagnostics.stage('quote_identity'):
+            raise ValueError('The returned quote does not match the reviewed instrument')
+
+    monkeypatch.setattr(practice_broker, 'snapshot', bad_quote)
+    with caplog.at_level(logging.INFO, logger='app.execution_diagnostics'):
+        response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': True})
+    assert response.status_code == 422
+    result = response.json()
+    assert result['stage'] == 'quote_identity'
+    assert result['error_code'] == 'QUOTE_IDENTITY_FAILED'
+    assert result['diagnostic_id'] == response.headers['x-diagnostic-id']
+    assert result['diagnostic_id'] in caplog.text
+    assert rows[('owner', plan['plan_id'])]['state'] == 'DRAFT' and calls == []
+
+
 @pytest.mark.parametrize('state', ['DRAFT', 'PAUSED', 'ARCHIVED'])
 def test_soft_delete_retains_unused_plan_audit_record_but_hides_it(setup, state):
     client, rows, calls = setup

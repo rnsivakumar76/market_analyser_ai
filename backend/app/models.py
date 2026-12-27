@@ -936,6 +936,36 @@ class AutomationPlansResponse(BaseModel):
     plans: List[AutomationPlanStatus]
 
 
+class AutomationDiagnosticError(BaseModel):
+    detail: Any
+    diagnostic_id: str
+    stage: str
+    error_code: str
+
+
+class AutomationReadinessCheck(BaseModel):
+    stage: str
+    label: str
+    status: Literal['passed', 'failed', 'not_checked']
+    duration_ms: float = Field(default=0, ge=0)
+    error_code: Optional[str] = None
+    message: str
+
+
+class AutomationReadinessResponse(BaseModel):
+    diagnostic_id: str
+    checked_at: str
+    broker: Literal['oanda', 'capital']
+    environment: Literal['practice', 'live']
+    plan_id: str
+    plan_version: int
+    prerequisites_passed: bool
+    read_only: Literal[True] = True
+    activation_authorized: Literal[False] = False
+    order_submitted: Literal[False] = False
+    checks: List[AutomationReadinessCheck]
+
+
 class PracticeExecutionIntent(BaseModel):
     symbol: str
     direction: Literal['long', 'short']

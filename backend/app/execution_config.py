@@ -90,13 +90,21 @@ def validate_allocation(allocation, currency):
     return live_allocation(allocation, currency)
 
 
-def require_plan_context(plan):
+def require_plan_binding(plan):
     if plan.get('broker', 'oanda') != broker():
         raise ValueError('Plan belongs to a different broker account. Create a new plan for the selected broker.')
     if plan.get('environment', 'practice') != environment():
         raise ValueError('Plan belongs to a different broker environment. Create a new plan for the current account.')
     validate_allocation(plan['allocation'], plan['currency'])
-    if environment() == 'live' and plan.get('live_authorized') is not True:
-        raise ValueError('This plan has not been explicitly authorised for live-money execution')
+
+
+def require_level_policy(plan):
     if plan.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
         raise ValueError('Trade-level rules were corrected. Review the saved ATR settings and create a new plan before arming.')
+
+
+def require_plan_context(plan):
+    require_plan_binding(plan)
+    if environment() == 'live' and plan.get('live_authorized') is not True:
+        raise ValueError('This plan has not been explicitly authorised for live-money execution')
+    require_level_policy(plan)

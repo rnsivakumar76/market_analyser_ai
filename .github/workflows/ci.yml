@@ -6,9 +6,9 @@ name: CI — Validate & Lint
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   push:
-    branches: [main]
+    branches: [main, develop]
 
 jobs:
   lint-python:
@@ -51,10 +51,13 @@ jobs:
           pip install pytest pytest-cov --quiet
           pip install -r backend/requirements.txt --quiet
 
-      - name: Run calculation tests
+      - name: Run calculations and broker-readiness regressions
         run: |
           cd backend
           python -m pytest tests/test_calculations.py tests/test_analyzers.py \
+            tests/app/test_capital_contracts.py tests/app/test_execution_diagnostics.py \
+            tests/app/test_capital.py tests/app/test_capital_execution.py \
+            tests/app/test_automation.py tests/app/test_practice_broker.py \
             -v --tb=short \
             --cov=app/analyzers \
             --cov-report=term-missing \

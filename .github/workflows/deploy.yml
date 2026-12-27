@@ -33,7 +33,7 @@ env:
 jobs:
   # ─── Test Gate — must pass before any build or deploy ───────────────────────
   test-gate:
-    name: Test Gate (Calculations)
+    name: Test Gate (Calculations, Broker Contracts and Readiness)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,10 +49,13 @@ jobs:
           pip install pytest --quiet
           pip install -r backend/requirements.txt --quiet
 
-      - name: Run calculation tests
+      - name: Run calculations and broker-readiness regressions
         run: |
           cd backend
           python -m pytest tests/test_calculations.py tests/test_analyzers.py \
+            tests/app/test_capital_contracts.py tests/app/test_execution_diagnostics.py \
+            tests/app/test_capital.py tests/app/test_capital_execution.py \
+            tests/app/test_automation.py tests/app/test_practice_broker.py \
             -v --tb=short
         env:
           PYTHONPATH: .
@@ -137,6 +140,7 @@ jobs:
               sleep 5
             fi
           done
+          npm test -- --watch=false --browsers=ChromeHeadless
           if [ "${{ needs.setup.outputs.environment }}" = "production" ]; then
             npm run build -- --configuration production
           else

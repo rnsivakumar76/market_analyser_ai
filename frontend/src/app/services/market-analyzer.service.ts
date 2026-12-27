@@ -683,6 +683,20 @@ export interface AutomationPlan extends AutomationPlanInput {
   updated_at: string;
 }
 
+export interface AutomationReadiness {
+  diagnostic_id: string;
+  checked_at: string;
+  broker: 'oanda' | 'capital';
+  environment: 'practice' | 'live';
+  plan_id: string;
+  plan_version: number;
+  prerequisites_passed: boolean;
+  read_only: true;
+  activation_authorized: false;
+  order_submitted: false;
+  checks: { stage: string; label: string; status: 'passed' | 'failed' | 'not_checked'; duration_ms: number; error_code?: string | null; message: string }[];
+}
+
 export interface OptionalFeatures {
   scanner: boolean;
   policies: boolean;
@@ -1088,6 +1102,10 @@ export class MarketAnalyzerService {
       confirm_practice: action === 'arm' && !live, confirm_live: action === 'arm' && live, account_id: context?.account_id,
       confirm_management: action === 'arm' && context?.confirm_management === true,
     });
+  }
+
+  checkAutomationReadiness(id: string, environment?: string, broker?: string): Observable<AutomationReadiness> {
+    return this.http.get<AutomationReadiness>(`${this.apiUrl}/automation/plans/${encodeURIComponent(id)}/readiness${this.tradingQuery(environment, broker)}`);
   }
 
   getManagedActions(environment?: string, broker?: string): Observable<{ actions: ManagedAction[] }> {

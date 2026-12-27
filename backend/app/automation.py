@@ -7,16 +7,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from botocore.exceptions import ClientError
 
 from domain.constants import EXEC_MAX_AUTOMATION_PLANS, EXEC_LEVEL_POLICY_VERSION, MANAGEMENT_POLICY_VERSION, MANAGEMENT_STAGE_WEIGHTS
-from . import campaigns, position_manager
+from . import campaigns, position_manager, execution_diagnostics as diagnostics
 from domain.trading.practice import inside_session
 from .models import (AutomationPlanRequest, AutomationArmRequest, AutomationDeleteRequest, StrategyMode,
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
-                     PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse)
+                     PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse,
+                     AutomationReadinessResponse)
 from .practice_access import get_practice_owner, get_trading_user, trading_environment
 from . import automation_store as storage, broker_dispatch as broker, practice_execution as execution, execution_config, position_tracking
 
 
-router = APIRouter(prefix='/api/automation', tags=['Account-bound trading automation'], dependencies=[Depends(trading_environment)])
+router = APIRouter(prefix='/api/automation', tags=['Account-bound trading automation'], dependencies=[Depends(trading_environment)],
+                   route_class=diagnostics.DiagnosticRoute)
 
 
 def strategy(user_id):
@@ -36,7 +38,9 @@ def load_plan(user_id, plan_id):
 
 
 def save(user_id, plan):
-    return storage.put_plan(user_id, plan, expected_version=plan['version'])
+    with diagnostics.stage('plan_persistence'):
+        diagnostics.require_writable()
+        return storage.put_plan(user_id, plan, expected_version=plan['version'])
 
 
 @router.get('/account', response_model=PracticeAccountStatus)
@@ -109,35 +113,117 @@ def create_plan(body: AutomationPlanRequest, user_id: str = Depends(get_practice
         raise HTTPException(status_code=422, detail=str(exc))
 
 
+def _require_worker():
+    if not os.environ.get('AUTOMATION_RULE_ARN'):
+        raise ValueError('The scheduled automation worker has not been deployed')
+
+
+def _require_activation_state(plan):
+    if plan['state'] not in ('DRAFT', 'PAUSED'):
+        raise ValueError('Only draft or paused plans may be armed; completed plans are one-shot')
+
+
+def _require_strategy_match(plan, user_id):
+    if strategy(user_id) != plan['strategy_settings']:
+        raise ValueError('Strategy settings changed. Create a new plan to review the new rules.')
+
+
+def _require_snapshot_binding(plan, snapshot):
+    if snapshot['account_id'] != plan['account_id'] or snapshot['currency'] != plan['currency']:
+        raise ValueError('The broker account changed. Recreate the plan.')
+    if plan['allocation'] > snapshot['equity']:
+        raise ValueError('Allocation exceeds current broker equity')
+
+
+def _require_rearm_history(plan, user_id):
+    if (plan.get('management') or {}).get('enabled') and any(row.get('plan_id') == plan['plan_id'] for row in storage.scoped_listing(user_id, 'ATTEMPT#')):
+        raise ValueError('A plan with an entry attempt cannot be rearmed; create a new plan after review')
+
+
+def _readiness_rules(plan):
+    execution_config.require_plan_binding(plan)
+    execution_config.require_level_policy(plan)
+    campaigns.require_policy(plan)
+
+
+def _require_execution_switch():
+    if not execution.enabled():
+        raise ValueError('Explicit confirmation and the matching server execution switch are required')
+
+
+def _require_storage():
+    if not os.environ.get('DYNAMODB_TABLE'):
+        raise ValueError('Durable automation storage is not configured')
+
+
+def _require_current_plan(user_id, plan):
+    if load_plan(user_id, plan['plan_id'])['version'] != plan['version']:
+        raise ValueError('The plan changed during readiness verification')
+
+
+@router.get('/plans/{plan_id}/readiness', response_model=AutomationReadinessResponse)
+def plan_readiness(plan_id: str, user_id: str = Depends(get_practice_owner)):
+    trace = diagnostics.current_trace() or diagnostics.DiagnosticTrace()
+    with trace.scope(), diagnostics.read_only():
+        with diagnostics.stage('plan_lookup'):
+            plan = load_plan(user_id, plan_id)
+        for key, operation in (
+            ('storage', _require_storage), ('execution_switch', _require_execution_switch), ('worker', _require_worker),
+            ('plan_state', lambda: _require_activation_state(plan)), ('plan_rules', lambda: _readiness_rules(plan)),
+            ('strategy', lambda: _require_strategy_match(plan, user_id)),
+            ('rearm_history', lambda: _require_rearm_history(plan, user_id)),
+        ):
+            trace.check(key, operation)
+        complete, snapshot = trace.check('broker_snapshot', lambda: broker.snapshot(plan['symbol']))
+        if complete:
+            trace.check('snapshot_binding', lambda: _require_snapshot_binding(plan, snapshot))
+            trace.check('quote_freshness', lambda: broker.require_fresh_quote(snapshot['quotes']))
+        else:
+            for key in ('broker_account', 'pending_orders', 'instrument_mapping', 'contract_rules', 'quote_lookup',
+                        'quote_format', 'quote_identity', 'quote_tradeability', 'quote_prices', 'quote_freshness',
+                        'account_risk_snapshot', 'snapshot_binding'):
+                if not any(check.stage == key for check in trace.checks):
+                    trace.skip(key)
+        trace.check('plan_version', lambda: _require_current_plan(user_id, plan))
+        trace.skip('authorization', 'Not checked or granted: this request never enables a plan or submits an order.')
+        trace.skip('signal_and_order', diagnostics.STAGES['signal_and_order'][1])
+        return {'diagnostic_id': trace.diagnostic_id, 'checked_at': datetime.now(timezone.utc).isoformat(),
+                'broker': execution_config.broker(), 'environment': execution_config.environment(),
+                'plan_id': plan['plan_id'], 'plan_version': plan['version'],
+                'prerequisites_passed': not any(check.status == 'failed' for check in trace.checks), 'checks': trace.checks}
+
+
 @router.post('/plans/{plan_id}/arm', response_model=AutomationPlanStatus)
 def arm_plan(plan_id: str, body: AutomationArmRequest, user_id: str = Depends(get_practice_owner)):
-    plan = load_plan(user_id, plan_id)
+    with diagnostics.stage('plan_lookup'):
+        plan = load_plan(user_id, plan_id)
     try:
-        live = execution_config.environment() == 'live'
-        if live and (not body.confirm_live or body.account_id != plan['account_id']):
-            raise ValueError('Explicit live-money confirmation for this exact account is required')
-        if not execution.enabled() or (not live and not body.confirm_practice):
-            raise ValueError('Explicit confirmation and the matching server execution switch are required')
-        candidate = {**plan, 'live_authorized': body.confirm_live if live else False}
-        if (plan.get('management') or {}).get('enabled'):
-            if not body.confirm_management:
-                raise ValueError('Explicit review and authorization of management and campaign rules is required')
-            campaigns.require_policy(plan)
-            candidate['management_authorized'] = True
-        execution_config.require_plan_context(candidate)
-        if not os.environ.get('AUTOMATION_RULE_ARN'):
-            raise ValueError('The scheduled automation worker has not been deployed')
-        if plan['state'] not in ('DRAFT', 'PAUSED'):
-            raise ValueError('Only draft or paused plans may be armed; completed plans are one-shot')
-        if strategy(user_id) != plan['strategy_settings']:
-            raise ValueError('Strategy settings changed. Create a new plan to review the new rules.')
-        snapshot = broker.snapshot(plan['symbol'])
-        if snapshot['account_id'] != plan['account_id'] or snapshot['currency'] != plan['currency']:
-            raise ValueError('The broker account changed. Recreate the plan.')
-        if plan['allocation'] > snapshot['equity']:
-            raise ValueError('Allocation exceeds current broker equity')
-        if (plan.get('management') or {}).get('enabled') and any(row.get('plan_id') == plan_id for row in storage.scoped_listing(user_id, 'ATTEMPT#')):
-            raise ValueError('A plan with an entry attempt cannot be rearmed; create a new plan after review')
+        with diagnostics.stage('authorization'):
+            live = execution_config.environment() == 'live'
+            if live and (not body.confirm_live or body.account_id != plan['account_id']):
+                raise ValueError('Explicit live-money confirmation for this exact account is required')
+            if not execution.enabled() or (not live and not body.confirm_practice):
+                raise ValueError('Explicit confirmation and the matching server execution switch are required')
+            candidate = {**plan, 'live_authorized': body.confirm_live if live else False}
+            if (plan.get('management') or {}).get('enabled'):
+                if not body.confirm_management:
+                    raise ValueError('Explicit review and authorization of management and campaign rules is required')
+                campaigns.require_policy(plan)
+                candidate['management_authorized'] = True
+        with diagnostics.stage('plan_rules'):
+            execution_config.require_plan_context(candidate)
+        with diagnostics.stage('worker'):
+            _require_worker()
+        with diagnostics.stage('plan_state'):
+            _require_activation_state(plan)
+        with diagnostics.stage('strategy'):
+            _require_strategy_match(plan, user_id)
+        with diagnostics.stage('broker_snapshot'):
+            snapshot = broker.snapshot(plan['symbol'])
+        with diagnostics.stage('snapshot_binding'):
+            _require_snapshot_binding(plan, snapshot)
+        with diagnostics.stage('rearm_history'):
+            _require_rearm_history(plan, user_id)
         plan['management_authorized'] = candidate.get('management_authorized', False)
         plan.update(live_authorized=live, live_authorized_at=datetime.now(timezone.utc).isoformat() if live else None,
                     state='ARMED', run_status='WAITING', reason=f'Armed for one {execution_config.environment()} entry when all rules pass.',

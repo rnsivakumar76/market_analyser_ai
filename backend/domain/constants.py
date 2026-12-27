@@ -233,6 +233,7 @@ EXEC_MAX_DAILY_LOSS_PCT: float = 2.0       # daily loss limit (% of equity)
 EXEC_MAX_OPEN_POSITIONS: int = 3           # concurrent open positions
 EXEC_MAX_ANALYSIS_AGE_SECONDS: int = 600
 EXEC_MAX_QUOTE_AGE_SECONDS: int = 30
+EXEC_READINESS_TIMEOUT_SECONDS: int = 20
 EXEC_MAX_ENTRY_DEVIATION_PCT: float = 0.10
 EXEC_ACCOUNT_LOCK_SECONDS: int = 180
 MANAGEMENT_POLICY_VERSION = 'managed-campaign-v1'

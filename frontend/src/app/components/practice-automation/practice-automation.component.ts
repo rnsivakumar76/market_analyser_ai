@@ -2,7 +2,7 @@ import { Component, computed, EventEmitter, inject, Input, OnDestroy, OnInit, Ou
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { catchError, finalize, forkJoin, Observable, of, Subject, Subscription, switchMap, takeUntil, tap, throwError, throwIfEmpty, timeout, TimeoutError, timer } from 'rxjs';
-import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
+import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, AutomationReadiness, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { apiErrorMessage } from '../../services/api-error';
 
@@ -12,7 +12,7 @@ import { apiErrorMessage } from '../../services/api-error';
   imports: [CommonModule, FormsModule],
   template: `
     <section class="automation-page">
-      <div class="section-top"><h2>{{ broker === 'capital' ? 'Capital.com demo automated trading' : 'OANDA automated trading' }}</h2>@if (broker === 'oanda') {<label>Trading account<select [ngModel]="environment" (ngModelChange)="switchEnvironment($event)" [disabled]="loading() || busy() || !!uncertainOperation()"><option value="practice">Demo / practice</option><option value="live">Live · real money</option></select></label>}<button (click)="load()" [disabled]="loading() || busy()">Refresh status</button></div>
+      <div class="section-top"><h2>{{ broker === 'capital' ? 'Capital.com demo automated trading' : 'OANDA automated trading' }}</h2>@if (broker === 'oanda') {<label>Trading account<select [ngModel]="environment" (ngModelChange)="switchEnvironment($event)" [disabled]="loading() || busy() || !!checkingReadiness() || !!uncertainOperation()"><option value="practice">Demo / practice</option><option value="live">Live · real money</option></select></label>}<button (click)="load()" [disabled]="loading() || busy() || !!checkingReadiness()">Refresh status</button></div>
       <p class="notice">Viewing {{ environment === 'live' ? 'LIVE · REAL MONEY' : 'DEMO · VIRTUAL FUNDS' }}. Switching this view does not pause plans, move positions, or enable trading. Enabled plans on the other account may continue independently. To stop entries, select that account and pause its plans.</p>
       <p>Verify your account, save a draft, then explicitly authorise the reviewed plan. Monitor broker outcomes in Activity.</p>
       <p class="muted">The next status refresh starts 30 seconds after the previous refresh or operation completes. Broker details show their own checked-at time; failed refreshes must be treated as stale.</p>
@@ -79,7 +79,7 @@ import { apiErrorMessage } from '../../services/api-error';
             <p>Management and pyramiding require separate non-live broker validation and explicit server activation. Existing positions do not inherit these policies. Saving or recreating a draft never enables a server switch.</p>
           }
           <p>Overnight sessions belong to the day they start. Entry expiry/session end only stops new entries and additions; it does not close positions. All entries require fresh strategy confirmation and account risk checks. Strategy settings and the selected management policy are captured with this draft.</p>
-          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || account()?.environment !== environment || !account()?.allocation_eligible || loading() || busy() || !!uncertainOperation()">Save draft — no trading yet</button>
+          <button type="submit" [disabled]="!planForm.valid || !draft.weekdays.length || !account()?.connected || !account()?.storage_ready || account()?.environment !== environment || !account()?.allocation_eligible || loading() || busy() || !!checkingReadiness() || !!uncertainOperation()">Save draft — no trading yet</button>
         </form>
       </section>
       <section class="panel">
@@ -104,6 +104,20 @@ import { apiErrorMessage } from '../../services/api-error';
             @if (!hasCurrentRules(plan)) { <p class="error">Legacy or outdated analysis rules: refresh the account, review Strategy/ATR settings and create a new draft before enabling automated trading. Existing broker positions are unchanged.</p> }
             <p>Last checked: {{ plan.last_checked_at ? (plan.last_checked_at | date:'medium') : 'Not checked yet' }} · Expires: {{ plan.expires_at ? (plan.expires_at | date:'medium') : 'Set when enabled' }}</p>
             @if (plan.state === 'DRAFT' || plan.state === 'PAUSED') {
+              <button (click)="checkReadiness(plan)" [disabled]="!canCheckReadiness(plan)">{{ checkingReadiness() === plan.plan_id ? 'Checking readiness — read only…' : 'Check trading readiness — no orders' }}</button>
+              @if (readinessErrors()[plan.plan_id]; as reason) { <p class="error" role="alert">{{ reason }}</p> }
+              @if (readinessFor(plan); as report) {
+                <section class="notice readiness-report" aria-label="Read-only readiness results">
+                  <h5>{{ report.prerequisites_passed ? 'Checked prerequisites passed' : 'Readiness check found blockers' }}</h5>
+                  <p>Checked {{ report.checked_at | date:'medium' }} · plan version {{ report.plan_version }}. Historical result only: it does not enable trading, authorize this plan, guarantee an entry or replace execution-time checks.</p>
+                  <p>Diagnostic reference: <code>{{ report.diagnostic_id }}</code></p>
+                  <button (click)="copyReadiness(report)">Copy diagnostic summary</button>
+                  @if (copyFeedback()?.id === report.diagnostic_id) { <p role="status">{{ copyFeedback()?.message }}</p> }
+                  <ol>@for (check of report.checks; track $index) {
+                    <li [class.error]="check.status === 'failed'"><strong>{{ check.label }} — {{ check.status.replace('_', ' ') }}</strong> · {{ check.duration_ms | number:'1.0-0' }} ms<p>{{ check.message }} @if (check.error_code) { <code>{{ check.error_code }}</code> }</p></li>
+                  }</ol>
+                </section>
+              }
               @if (plan.environment === environment) {
                 <label class="inline"><input type="checkbox" [checked]="confirmed.has(plan.plan_id)" (change)="toggleConfirmation(plan.plan_id)" />I authorize the reviewed {{ plan.environment === 'live' ? 'REAL MONEY' : 'DEMO / virtual funds' }} entry plan on account {{ plan.account_id }} under these limits.</label>
                 @if (plan.management?.enabled) { <label class="inline"><input type="checkbox" [checked]="managementConfirmed.has(plan.plan_id)" (change)="toggleManagementConfirmation(plan.plan_id)" />I authorize +1R break-even, +2R / 1.5 ATR trailing, 50/25/25 exits{{ plan.management?.pyramiding ? ' and up to three campaign entries within the total risk cap' : '' }}. These rules remain active for the resulting trades even if I pause entries.</label> }
@@ -113,8 +127,8 @@ import { apiErrorMessage } from '../../services/api-error';
                 <button (click)="change(plan, 'arm')" [disabled]="!canArm(plan)">{{ plan.environment === 'live' ? 'Authorize live automated trading' : 'Enable this demo trading plan' }}</button>
               } @else { <p>This plan cannot execute on the selected account. Select its original environment; it cannot be transferred.</p> }
             }
-            @if (plan.state === 'ARMED' || plan.state === 'ACTIVE') { <button (click)="change(plan, 'pause')" [disabled]="busy() || !!uncertainOperation()">Pause new entries</button> }
-            @if (plan.state !== 'ARMED' && plan.state !== 'ACTIVE' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy() || !!uncertainOperation()">Archive</button> }
+            @if (plan.state === 'ARMED' || plan.state === 'ACTIVE') { <button (click)="change(plan, 'pause')" [disabled]="busy() || !!checkingReadiness() || !!uncertainOperation()">Pause new entries</button> }
+            @if (plan.state !== 'ARMED' && plan.state !== 'ACTIVE' && plan.state !== 'FIRING' && plan.state !== 'ARCHIVED') { <button (click)="change(plan, 'archive')" [disabled]="busy() || !!checkingReadiness() || !!uncertainOperation()">Archive</button> }
             @if (plan.state === 'ARCHIVED') { <button (click)="recreateDraft(plan)" [disabled]="!canRecreate(plan)">Recreate as new draft — review above</button> }
             @if (['DRAFT', 'PAUSED', 'ARCHIVED'].includes(plan.state)) {
               <button (click)="beginDelete(plan)" [disabled]="!canDelete(plan)">Delete from list…</button>
@@ -123,7 +137,7 @@ import { apiErrorMessage } from '../../services/api-error';
                 <p class="notice">Remove this unused plan from the list? The audit record is retained. No orders, positions or broker protection will be changed.</p>
                 @if (deleteVersion() !== plan.version) { <p class="error">This plan changed after you opened confirmation. Cancel, refresh and review it again.</p> }
                 <label>Type plan name exactly: {{ plan.name }}<input [name]="'delete-' + plan.plan_id" [(ngModel)]="deleteConfirmations[plan.plan_id]" autocomplete="off" /></label>
-                <button (click)="deletePlan(plan)" [disabled]="!canDelete(plan) || deleteVersion() !== plan.version || deleteConfirmations[plan.plan_id] !== plan.name">Confirm delete from list</button><button (click)="cancelDelete()" [disabled]="busy() || !!uncertainOperation()">Cancel</button>
+                <button (click)="deletePlan(plan)" [disabled]="!canDelete(plan) || deleteVersion() !== plan.version || deleteConfirmations[plan.plan_id] !== plan.name">Confirm delete from list</button><button (click)="cancelDelete()" [disabled]="busy() || !!checkingReadiness() || !!uncertainOperation()">Cancel</button>
               }
             }
             @if (plan.state === 'FIRING' || plan.state === 'NEEDS_REVIEW') { <p class="error">Do not re-submit. Check Activity and the {{ broker === 'capital' ? 'Capital demo' : 'OANDA' }} account. Submission can be in flight or unresolved.</p> }
@@ -166,15 +180,15 @@ import { apiErrorMessage } from '../../services/api-error';
               <button (click)="closePosition(item)" [disabled]="busy() || !account()?.management_enabled || closeConfirmations[item.request_id!] !== item.trade_id">Close remaining position · {{ item.environment === 'live' ? 'REAL MONEY' : 'practice' }}</button>
             }
             @if (item.client_order_id) { <p>Broker client ID: {{ item.client_order_id }}</p> }
-            @if (item.broker !== 'capital' && (item.status === 'NEEDS_REVIEW' || item.status === 'SUBMITTING' || item.trade_id)) { <button (click)="reconcile(item)" [disabled]="busy() || !!uncertainOperation()">Reconcile with OANDA — no new order</button> }
+            @if (item.broker !== 'capital' && (item.status === 'NEEDS_REVIEW' || item.status === 'SUBMITTING' || item.trade_id)) { <button (click)="reconcile(item)" [disabled]="busy() || !!checkingReadiness() || !!uncertainOperation()">Reconcile with OANDA — no new order</button> }
             @if (item.broker === 'capital' && (item.status === 'NEEDS_REVIEW' || item.status === 'SUBMITTING')) { <p class="error">Capital demo orders carry no client reference; inspect the Capital demo account to resolve this attempt.</p> }
           </article>
         } @empty { <p>No execution attempts recorded.</p> }
         <h4>Position-management action ledger</h4>
-        <button (click)="loadActions()" [disabled]="busy() || !!uncertainOperation()">Refresh management actions — no orders</button>
+        <button (click)="loadActions()" [disabled]="busy() || !!checkingReadiness() || !!uncertainOperation()">Refresh management actions — no orders</button>
         @for (action of managedActions(); track action.action_id) {
           <article class="activity-row"><strong>{{ action.kind }} · {{ action.state }} · trade {{ action.trade_id }}</strong><p>{{ action.created_at | date:'medium' }} · {{ action.reason }}</p>
-            @if (action.state === 'NEEDS_REVIEW' || action.state === 'SUBMITTING') { <button (click)="reconcileAction(action)" [disabled]="busy() || !!uncertainOperation()">Reconcile action — never resubmit</button> }
+            @if (action.state === 'NEEDS_REVIEW' || action.state === 'SUBMITTING') { <button (click)="reconcileAction(action)" [disabled]="busy() || !!checkingReadiness() || !!uncertainOperation()">Reconcile action — never resubmit</button> }
           </article>
         }
       </section>
@@ -189,6 +203,9 @@ import { apiErrorMessage } from '../../services/api-error';
     .panel { border: 1px solid var(--border-color); border-radius: 10px; padding: 20px; margin: 18px 0; background: var(--card-bg); }
     .notice { border-left: 3px solid var(--warning); padding: 12px; background: var(--bg-tertiary); }
     .error { color: var(--danger); font-weight: 600; }
+    .readiness-report code { overflow-wrap: anywhere; }
+    .readiness-report li { margin-block: 12px; }
+    .readiness-report li p { font-weight: 400; margin-block: 4px; }
     .form-grid, .account-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
     label { display: flex; flex-direction: column; gap: 6px; font-size: 0.8rem; color: var(--text-secondary); }
     input, select { min-width: 0; padding: 9px; border: 1px solid var(--border-color); border-radius: 6px; background: var(--bg-primary); color: var(--text-primary); }
@@ -226,6 +243,10 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   activity = signal<ExecutionDecision[]>([]);
   loading = signal(false);
   busy = signal(false);
+  checkingReadiness = signal<string | null>(null);
+  readinessResults = signal<Record<string, AutomationReadiness>>({});
+  readinessErrors = signal<Record<string, string>>({});
+  copyFeedback = signal<{ id: string; message: string } | null>(null);
   operationError = signal('');
   statusError = signal('');
   actionsError = signal('');
@@ -265,20 +286,21 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   }
 
   switchEnvironment(value: 'practice' | 'live') {
-    if (this.loading() || this.busy() || this.uncertainOperation() || value === this.environment || !['practice', 'live'].includes(value)) return;
+    if (this.loading() || this.busy() || this.checkingReadiness() || this.uncertainOperation() || value === this.environment || !['practice', 'live'].includes(value)) return;
     this.environment = value;
     this.cancelDelete(); this.draftSource.set('');
     this.account.set(null); this.plans.set([]); this.activity.set([]); this.managedActions.set([]);
     this.confirmed.clear(); this.managementConfirmed.clear(); this.accountConfirmations = {}; this.closeConfirmations = {}; this.closeActionIds = {};
     this.defaultsApplied = false; this.managementPreset = 'none'; this.refreshedAt.set(null);
     this.operationError.set(''); this.statusError.set(''); this.actionsError.set(''); this.planErrors.set({});
+    this.readinessResults.set({}); this.readinessErrors.set({});
     this.draft = { ...this.draft, environment: value, allocation_currency: '', name: '', allocation: 0, risk_pct: 0 };
     this.environmentChange.emit(value);
     this.load();
   }
 
   load() {
-    if (this.destroyed || this.loading() || this.busy()) return;
+    if (this.destroyed || this.loading() || this.busy() || this.checkingReadiness()) return;
     this.poll?.unsubscribe();
     const environment = this.environment;
     this.loading.set(true);
@@ -291,6 +313,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
       next: data => {
         if (environment !== this.environment) return;
         if (this.account()?.account_id !== data.account.account_id || this.account()?.environment !== data.account.environment) {
+          this.readinessResults.set({}); this.readinessErrors.set({});
           this.cancelDelete(); this.draftSource.set('');
           this.confirmed.clear(); this.managementConfirmed.clear(); this.accountConfirmations = {}; this.closeConfirmations = {}; this.closeActionIds = {}; this.managedActions.set([]);
         }
@@ -335,14 +358,14 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
 
   closePosition(item: ExecutionDecision) {
     const account = this.account();
-    if (this.busy() || this.loading() || this.uncertainOperation() || account?.environment !== this.environment || !account?.management_enabled || !account.account_id || !item.request_id || !item.trade_id || item.account_id !== account.account_id || item.environment !== account.environment || this.closeConfirmations[item.request_id] !== item.trade_id) return;
+    if (this.busy() || this.loading() || this.checkingReadiness() || this.uncertainOperation() || account?.environment !== this.environment || !account?.management_enabled || !account.account_id || !item.request_id || !item.trade_id || item.account_id !== account.account_id || item.environment !== account.environment || this.closeConfirmations[item.request_id] !== item.trade_id) return;
     const key = this.closeActionIds[item.request_id] ??= crypto.randomUUID().replaceAll('-', '');
     this.runOperation('Closing the confirmed position', this.service.closeManagedTrade(item.request_id, key, account.account_id, item.environment === 'live', ...this.brokerArgs),
       () => { this.closeConfirmations = {}; this.load(); this.loadActions(); });
   }
 
   reconcileAction(action: ManagedAction) {
-    if (this.busy() || this.loading() || this.uncertainOperation() || action.environment !== this.environment || action.account_id !== this.account()?.account_id) return;
+    if (this.busy() || this.loading() || this.checkingReadiness() || this.uncertainOperation() || action.environment !== this.environment || action.account_id !== this.account()?.account_id) return;
     this.runOperation('Reconciling the management action', this.service.reconcileManagedAction(action.action_id, this.environment, ...this.brokerArgs),
       () => { this.load(); this.loadActions(); });
   }
@@ -370,6 +393,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
     const account = this.account();
     const reasons: string[] = [];
     if (this.busy()) reasons.push(`${this.operationLabel() || 'A plan-changing request'} is still pending. Do not re-submit while its outcome is unknown.`);
+    if (this.checkingReadiness()) reasons.push('A read-only readiness check is pending; no authorization or order request is being sent.');
     if (this.loading()) reasons.push(`Waiting for status verification: ${this.pendingStatus().join(', ') || 'account, plans and Activity'}. This refresh is limited to ${this.statusTimeoutMs / 1000}s.`);
     if (this.uncertainOperation()) reasons.push('A previous request has an unknown outcome. Refresh status, review plans and Activity, then acknowledge that review before making another change.');
     if (!['DRAFT', 'PAUSED'].includes(plan.state)) reasons.push('Only draft or paused plans can be enabled for automated trading. Recreate archived plans as new drafts.');
@@ -389,6 +413,63 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
     return reasons;
   }
 
+  canCheckReadiness(plan: AutomationPlan) {
+    return !this.destroyed && !this.busy() && !this.loading() && !this.checkingReadiness()
+      && ['DRAFT', 'PAUSED'].includes(plan.state) && !!plan.version
+      && plan.environment === this.environment && (plan.broker || 'oanda') === this.broker;
+  }
+
+  readinessFor(plan: AutomationPlan) {
+    const report = this.readinessResults()[plan.plan_id];
+    return report && report.plan_version === plan.version && report.environment === this.environment && report.broker === this.broker ? report : undefined;
+  }
+
+  async copyReadiness(report: AutomationReadiness) {
+    const summary = JSON.stringify({ diagnostic_id: report.diagnostic_id, checked_at: report.checked_at,
+      broker: report.broker, environment: report.environment, plan_version: report.plan_version,
+      prerequisites_passed: report.prerequisites_passed, read_only: report.read_only,
+      activation_authorized: report.activation_authorized, order_submitted: report.order_submitted,
+      failed_checks: report.checks.filter(check => check.status === 'failed').map(({ stage, error_code, message }) => ({ stage, error_code, message })),
+      not_checked: report.checks.filter(check => check.status === 'not_checked').map(check => check.stage) }, null, 2);
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard is unavailable');
+      await navigator.clipboard.writeText(summary);
+      this.copyFeedback.set({ id: report.diagnostic_id, message: 'Copied a concise diagnostic summary without credentials, account IDs or broker payloads.' });
+    } catch {
+      this.copyFeedback.set({ id: report.diagnostic_id, message: 'Clipboard unavailable. Select and copy the diagnostic reference and failed stage codes above.' });
+    }
+  }
+
+  checkReadiness(plan: AutomationPlan) {
+    if (!this.canCheckReadiness(plan)) return;
+    const environment = this.environment, broker = this.broker;
+    this.poll?.unsubscribe(); this.checkingReadiness.set(plan.plan_id);
+    this.readinessErrors.update(errors => ({ ...errors, [plan.plan_id]: '' }));
+    this.readinessResults.update(results => Object.fromEntries(Object.entries(results).filter(([id]) => id !== plan.plan_id)));
+    this.service.checkAutomationReadiness(plan.plan_id, environment, ...this.brokerArgs).pipe(
+      timeout(this.statusTimeoutMs), throwIfEmpty(() => new Error('Readiness response was empty')), takeUntil(this.destroyed$),
+      finalize(() => { this.checkingReadiness.set(null); this.scheduleRefresh(); })).subscribe({
+      next: report => {
+        if (environment !== this.environment || broker !== this.broker) return;
+        const current = this.plans().find(item => item.plan_id === plan.plan_id);
+        if (report.plan_id !== plan.plan_id || report.plan_version !== current?.version || report.environment !== environment || report.broker !== broker
+          || report.read_only !== true || report.activation_authorized !== false || report.order_submitted !== false) {
+          const message = apiErrorMessage({ status: 409, error: { detail: 'Readiness response did not match this plan version and account view. Refresh status and check again; it does not grant trading authorization.',
+            diagnostic_id: report.diagnostic_id, error_code: 'READINESS_CONTEXT_MISMATCH' } }, 'Cannot use readiness result');
+          this.readinessErrors.update(errors => ({ ...errors, [plan.plan_id]: message }));
+          return;
+        }
+        this.readinessResults.update(results => ({ ...results, [plan.plan_id]: report }));
+      },
+      error: err => {
+        if (environment !== this.environment || broker !== this.broker) return;
+        const message = err instanceof TimeoutError ? `Read-only readiness check timed out after ${this.statusTimeoutMs / 1000}s. It sent no request to enable this plan or place an order. No automatic retry will run.`
+          : apiErrorMessage(err, 'Read-only readiness check failed');
+        this.readinessErrors.update(errors => ({ ...errors, [plan.plan_id]: message }));
+      },
+    });
+  }
+
   hasCurrentRules(plan: AutomationPlan) { return !!this.account()?.level_policy_version && plan.level_policy_version === this.account()?.level_policy_version; }
   canArm(plan: AutomationPlan) { return this.armingBlockers(plan).length === 0; }
   visiblePlans() { return this.plans().filter(plan => plan.state !== 'DELETED' && (this.showArchived() || plan.state !== 'ARCHIVED')); }
@@ -396,7 +477,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
 
   private matchesAccount(plan: AutomationPlan) {
     const account = this.account();
-    return !this.busy() && !this.loading() && !this.uncertainOperation() && account?.connected && account.owner_authorized !== false && account.storage_ready
+    return !this.busy() && !this.loading() && !this.checkingReadiness() && !this.uncertainOperation() && account?.connected && account.owner_authorized !== false && account.storage_ready
       && account.environment === this.environment && plan.environment === this.environment && plan.account_id === account.account_id && plan.currency === account.currency;
   }
 
@@ -432,7 +513,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   }
 
   create() {
-    if (this.busy() || this.loading() || this.uncertainOperation() || !this.account()?.connected || !this.account()?.allocation_eligible || this.account()?.environment !== this.environment) return;
+    if (this.busy() || this.loading() || this.checkingReadiness() || this.uncertainOperation() || !this.account()?.connected || !this.account()?.allocation_eligible || this.account()?.environment !== this.environment) return;
     const managed = this.broker === 'oanda' && this.managementPreset !== 'none';
     const management = { enabled: managed, break_even: managed, trailing: managed, partial_exits: managed, pyramiding: this.managementPreset === 'campaign' };
     this.runOperation('Saving the draft plan', this.service.createAutomationPlan({ ...this.draft, ...(this.broker === 'capital' ? { broker: 'capital' as const } : {}), environment: this.environment, allocation_currency: this.account()?.currency, management }),
@@ -440,18 +521,18 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   }
 
   change(plan: AutomationPlan, action: 'arm' | 'pause' | 'archive') {
-    if (this.busy() || this.loading() || this.uncertainOperation() || plan.environment !== this.environment || plan.account_id !== this.account()?.account_id || (action === 'arm' && !this.canArm(plan))) return;
+    if (this.busy() || this.loading() || this.checkingReadiness() || this.uncertainOperation() || plan.environment !== this.environment || plan.account_id !== this.account()?.account_id || (action === 'arm' && !this.canArm(plan))) return;
     this.runOperation(`${action === 'arm' ? 'Enabling automated trading for' : action === 'pause' ? 'Pausing' : 'Archiving'} plan ${plan.name}`, this.service.changeAutomationPlan(plan.plan_id, action, { environment: plan.environment, ...(plan.broker && plan.broker !== 'oanda' ? { broker: plan.broker } : {}), account_id: plan.account_id, ...(plan.management?.enabled ? { confirm_management: this.managementConfirmed.has(plan.plan_id) } : {}) }),
       saved => { this.updatePlan(saved); this.confirmed.delete(plan.plan_id); this.load(); }, plan.plan_id);
   }
 
   reconcile(item: ExecutionDecision) {
-    if (this.busy() || this.loading() || this.uncertainOperation() || !item.request_id || item.environment !== this.environment || item.account_id !== this.account()?.account_id) return;
+    if (this.busy() || this.loading() || this.checkingReadiness() || this.uncertainOperation() || !item.request_id || item.environment !== this.environment || item.account_id !== this.account()?.account_id) return;
     this.runOperation('Reconciling the entry attempt', this.service.reconcileAutomationAttempt(item.request_id, this.environment, ...this.brokerArgs), () => this.load());
   }
 
   private runOperation<T>(label: string, request: Observable<T>, success: (result: T) => void, planId?: string) {
-    if (this.destroyed || this.busy() || this.loading() || this.uncertainOperation()) return;
+    if (this.destroyed || this.busy() || this.loading() || this.checkingReadiness() || this.uncertainOperation()) return;
     this.poll?.unsubscribe();
     this.busy.set(true); this.operationLabel.set(label); this.operationError.set('');
     if (planId) this.planErrors.update(errors => ({ ...errors, [planId]: '' }));

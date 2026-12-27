@@ -27,7 +27,7 @@ from decimal import Decimal
 
 from domain.constants import EXEC_MAX_QUOTE_AGE_SECONDS, CAPITAL_DEMO_EPIC_MAP
 from domain.trading.practice import finite_positive, open_risk_amount, account_risk_pct
-from . import capital_broker as capital
+from . import capital_broker as capital, execution_diagnostics as diagnostics
 from .models import BrokerTradeStatus
 
 
@@ -159,77 +159,91 @@ def _closed_recently(client, deal_id):
 
 def _execution_market(data, epic, allow_details=True):
     prefix = f'Capital demo execution quote for {epic}'
-    if 'markets' in data and 'marketDetails' in data:
-        raise ValueError(f'{prefix}: ambiguous broker response contains both market lists')
-    detailed = allow_details and 'marketDetails' in data
-    markets = data.get('marketDetails' if detailed else 'markets')
-    if not isinstance(markets, list):
-        raise ValueError(f'{prefix}: missing market list in broker response')
-    if len(markets) != 1:
-        instruments = [row.get('instrument') if detailed else row for row in markets if isinstance(row, dict)]
-        matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in instruments)
-        raise ValueError(f'{prefix}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
-    market = markets[0]
-    if not isinstance(market, dict):
-        raise ValueError(f'{prefix}: invalid market row in broker response')
-    if detailed:
-        instrument, snap = market.get('instrument'), market.get('snapshot')
-        if not isinstance(instrument, dict) or not isinstance(snap, dict):
-            raise ValueError(f'{prefix}: invalid detailed market row in broker response')
-        _contract_size(market)
-        market = {**snap, 'epic': instrument.get('epic')}
-    returned_epic = market.get('epic')
-    if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
-        raise ValueError(f'{prefix}: missing or invalid EPIC in broker response')
-    if returned_epic != epic:
-        raise ValueError(f'{prefix}: broker returned a different EPIC. Verify the reviewed mapping; no substitute was selected.')
-    if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
-        raise ValueError(f'{epic} does not have a tradeable, non-delayed broker quote')
-    try:
-        bid, offer = (finite_positive(market.get(field)) for field in ('bid', 'offer'))
-    except (TypeError, ValueError, OverflowError):
-        raise ValueError(f'{prefix}: missing or invalid executable bid/offer') from None
+    with diagnostics.stage('quote_format'):
+        if 'markets' in data and 'marketDetails' in data:
+            raise ValueError(f'{prefix}: ambiguous broker response contains both market lists')
+        detailed = allow_details and 'marketDetails' in data
+        markets = data.get('marketDetails' if detailed else 'markets')
+        if not isinstance(markets, list):
+            raise ValueError(f'{prefix}: missing market list in broker response')
+        if len(markets) != 1:
+            instruments = [row.get('instrument') if detailed else row for row in markets if isinstance(row, dict)]
+            matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in instruments)
+            raise ValueError(f'{prefix}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
+        market = markets[0]
+        if not isinstance(market, dict):
+            raise ValueError(f'{prefix}: invalid market row in broker response')
+        if detailed:
+            instrument, snap = market.get('instrument'), market.get('snapshot')
+            if not isinstance(instrument, dict) or not isinstance(snap, dict):
+                raise ValueError(f'{prefix}: invalid detailed market row in broker response')
+            _contract_size(market)
+            market = {**snap, 'epic': instrument.get('epic')}
+    with diagnostics.stage('quote_identity'):
+        returned_epic = market.get('epic')
+        if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
+            raise ValueError(f'{prefix}: missing or invalid EPIC in broker response')
+        if returned_epic != epic:
+            raise ValueError(f'{prefix}: broker returned a different EPIC. Verify the reviewed mapping; no substitute was selected.')
+    with diagnostics.stage('quote_tradeability'):
+        if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
+            raise ValueError(f'{epic} does not have a tradeable, non-delayed broker quote')
+    with diagnostics.stage('quote_prices'):
+        try:
+            bid, offer = (finite_positive(market.get(field)) for field in ('bid', 'offer'))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f'{prefix}: missing or invalid executable bid/offer') from None
     return {**market, 'bid': bid, 'offer': offer}
 
 
 def snapshot(symbol: str) -> dict:
-    client = _client()
-    status, positions, token = _state()
-    pending = client.read('/workingorders').get('workingOrders')
-    if not isinstance(pending, list):
-        raise ValueError('Pending-order snapshot is unavailable on the selected Capital demo account')
-    if pending:
-        raise ValueError('Unmanaged pending entry orders exist on the selected broker account')
-    epic = instrument_name(symbol)
-    epics = sorted({epic, *(row['market']['epic'] for row in positions)})
-    details = {name: client.read(f'/markets/{name}') for name in epics}
-    conversions = {name: _contract_size(detail) for name, detail in details.items()}
-    snap = details[epic].get('snapshot') or {}
-    if snap.get('marketStatus') != 'TRADEABLE':
-        raise ValueError(f'{epic} is not currently tradeable')
-    response = client.read('/markets', params={'epics': epic})
+    with diagnostics.stage('broker_account'):
+        client = _client()
+        status, positions, token = _state()
+    with diagnostics.stage('pending_orders'):
+        pending = client.read('/workingorders').get('workingOrders')
+        if not isinstance(pending, list):
+            raise ValueError('Pending-order snapshot is unavailable on the selected Capital demo account')
+        if pending:
+            raise ValueError('Unmanaged pending entry orders exist on the selected broker account')
+    with diagnostics.stage('instrument_mapping'):
+        epic = instrument_name(symbol)
+    with diagnostics.stage('contract_rules'):
+        epics = sorted({epic, *(row['market']['epic'] for row in positions)})
+        details = {name: client.read(f'/markets/{name}') for name in epics}
+        conversions = {name: _contract_size(detail) for name, detail in details.items()}
+        snap = details[epic].get('snapshot') or {}
+        if snap.get('marketStatus') != 'TRADEABLE':
+            raise ValueError(f'{epic} is not currently tradeable')
+        metadata = _metadata(details[epic])
+    with diagnostics.stage('quote_lookup'):
+        response = client.read('/markets', params={'epics': epic})
     market = _execution_market(response, epic)
     if 'marketDetails' in response and market.get('updateTimeUTC') is None:
-        market = _execution_market(client.read('/markets', search=epic), epic, allow_details=False)
+        with diagnostics.stage('quote_lookup'):
+            response = client.read('/markets', search=epic)
+        market = _execution_market(response, epic, allow_details=False)
     quote = {'instrument': epic, 'bids': [{'price': str(market['bid'])}],
              'asks': [{'price': str(market['offer'])}],
              'time': market.get('updateTimeUTC'), 'status': 'tradeable'}
-    require_fresh_quote(quote)
-    risks, trades = [], []
-    for row in positions:
-        pos, market = row['position'], row['market']
-        size = finite_positive(pos['size']) * (1 if pos.get('direction') == 'BUY' else -1)
-        stop = pos.get('stopLevel')
-        if stop is None:
-            raise ValueError('An open trade has no active protective stop')
-        risks.append(open_risk_amount(finite_positive(market['bid'] if size > 0 else market['offer']),
-                                      stop, size, conversions[market['epic']]))
-        trades.append(pos)
-    losses = _daily_losses(client)
-    current, refreshed, _ = _state()
-    if _state_token(current, refreshed) != token:
-        raise ValueError('Account changed during risk evaluation; retry with a fresh snapshot')
-    return {**status, 'instrument': epic, 'metadata': _metadata(details[epic]), 'quotes': quote,
+    with diagnostics.stage('quote_freshness'):
+        require_fresh_quote(quote)
+    with diagnostics.stage('account_risk_snapshot'):
+        risks, trades = [], []
+        for row in positions:
+            pos, market = row['position'], row['market']
+            size = finite_positive(pos['size']) * (1 if pos.get('direction') == 'BUY' else -1)
+            stop = pos.get('stopLevel')
+            if stop is None:
+                raise ValueError('An open trade has no active protective stop')
+            risks.append(open_risk_amount(finite_positive(market['bid'] if size > 0 else market['offer']),
+                                          stop, size, conversions[market['epic']]))
+            trades.append(pos)
+        losses = _daily_losses(client)
+        current, refreshed, _ = _state()
+        if _state_token(current, refreshed) != token:
+            raise ValueError('Account changed during risk evaluation; retry with a fresh snapshot')
+    return {**status, 'instrument': epic, 'metadata': metadata, 'quotes': quote,
             'conversion': conversions[epic], 'open_symbols': tuple(row['market']['epic'] for row in positions),
             'open_trades': trades, 'open_risk_amounts': risks,
             'aggregate_risk_pct': account_risk_pct(risks, status['equity']), 'daily_losses': losses,

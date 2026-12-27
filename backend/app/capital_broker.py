@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 
 import requests
 
+from . import execution_diagnostics as diagnostics
+
 from domain.constants import (CAPITAL_HTTP_TIMEOUT_SECONDS, CAPITAL_SESSION_IDLE_SECONDS,
                               CAPITAL_LOGIN_RETRY_SECONDS, CAPITAL_MARKET_RESULTS_MAX)
 
@@ -100,6 +102,7 @@ class CapitalDemoClient:
             path in ('/session', '/accounts', '/positions', '/markets') or re.fullmatch(r'/markets/[A-Za-z0-9_-]{1,80}', path)))
 
     def _send(self, method, path, body=None, params=None):
+        diagnostics.require_broker_operation(method, path, capital=True)
         if not self._permitted(method, path):
             raise CapitalError('Capital integration is read-only; this endpoint is not permitted.')
         headers = {'X-CAP-API-KEY': self._config[0], 'Accept': 'application/json'}
@@ -107,7 +110,7 @@ class CapitalDemoClient:
             headers.update({'CST': self._tokens[0], 'X-SECURITY-TOKEN': self._tokens[1]})
         try:
             response = requests.request(method, DEMO_ORIGIN + path, headers=headers, json=body, params=params,
-                                        timeout=CAPITAL_HTTP_TIMEOUT_SECONDS, allow_redirects=False)
+                                        timeout=diagnostics.request_timeout(CAPITAL_HTTP_TIMEOUT_SECONDS), allow_redirects=False)
         except requests.RequestException:
             raise CapitalError('Capital demo request failed; no broker response is confirmed.') from None
         if response.status_code == 401:

@@ -16,6 +16,14 @@ describe('Account-bound automation requests', () => {
 
   afterEach(() => http.verify());
 
+  it('keeps Capital readiness on the explicitly selected demo broker', () => {
+    service.checkAutomationReadiness('plan123', 'practice', 'capital').subscribe();
+    const request = http.expectOne('/api/automation/plans/plan123/readiness?environment=practice&broker=capital');
+    expect(request.request.method).toBe('GET');
+    expect(request.request.body).toBeNull();
+    request.flush({});
+  });
+
   for (const environment of ['practice', 'live'] as const) {
     it(`scopes all ${environment} account reads to the selected environment`, () => {
       service.getPracticeAccount(environment).subscribe();
@@ -27,6 +35,14 @@ describe('Account-bound automation requests', () => {
         expect(request.request.method).toBe('GET');
         request.flush({});
       }
+    });
+
+    it(`checks ${environment} plan readiness with GET and no authorization payload`, () => {
+      service.checkAutomationReadiness('plan123', environment).subscribe();
+      const request = http.expectOne(`/api/automation/plans/plan123/readiness?environment=${environment}`);
+      expect(request.request.method).toBe('GET');
+      expect(request.request.body).toBeNull();
+      request.flush({});
     });
 
     it(`binds ${environment} arming and reconciliation to their original environment`, () => {

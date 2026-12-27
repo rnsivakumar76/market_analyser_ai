@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of, Subject, throwError } from 'rxjs';
 import { PracticeAutomationComponent } from './practice-automation.component';
-import { MarketAnalyzerService, AutomationPlan, ExecutionDecision } from '../../services/market-analyzer.service';
+import { MarketAnalyzerService, AutomationPlan, AutomationReadiness, ExecutionDecision } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { ExecutionPageComponent } from '../../pages/execution/execution.component';
 
@@ -15,12 +15,19 @@ const plan: AutomationPlan = {
     portfolio_value: 10000, risk_per_trade_percent: 1, aggressiveness_mode: 'balanced' },
 };
 
+const readiness: AutomationReadiness = {
+  diagnostic_id: 'a'.repeat(32), checked_at: '2026-12-27T01:00:00Z', broker: 'oanda', environment: 'live',
+  plan_id: plan.plan_id, plan_version: 1, prerequisites_passed: true, read_only: true,
+  activation_authorized: false, order_submitted: false,
+  checks: [{ stage: 'quote_identity', label: 'Exact quote instrument', status: 'passed', duration_ms: 4, message: 'Passed at the time of this check.' }],
+};
+
 describe('Live account automation controls', () => {
   let service: jasmine.SpyObj<MarketAnalyzerService>;
 
   beforeEach(() => {
     service = jasmine.createSpyObj('MarketAnalyzerService', ['getPracticeAccount', 'getAutomationPlans', 'getAutomationActivity',
-      'createAutomationPlan', 'deleteUnusedAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
+      'checkAutomationReadiness', 'createAutomationPlan', 'deleteUnusedAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
     service.getExecutionDecisions.and.returnValue(of({ decisions: [] }));
     service.getManagedActions.and.returnValue(of({ actions: [] }));
     service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true, execution_enabled: false,
@@ -40,6 +47,136 @@ describe('Live account automation controls', () => {
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain('10,000.00');
     expect(service.createAutomationPlan).not.toHaveBeenCalled();
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('checks readiness only on request, without granting authorization or changing a plan', () => {
+    service.checkAutomationReadiness.and.returnValue(of(readiness));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    expect(service.checkAutomationReadiness).not.toHaveBeenCalled();
+    const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+      .find(item => item.textContent?.includes('Check trading readiness'))!;
+    expect(button.disabled).toBeFalse();
+    button.click(); fixture.detectChanges();
+    expect(service.checkAutomationReadiness).toHaveBeenCalledOnceWith(plan.plan_id, 'live');
+    expect(fixture.nativeElement.textContent).toContain(readiness.diagnostic_id);
+    expect(fixture.nativeElement.textContent).toContain('Historical result only');
+    expect(fixture.componentInstance.confirmed.has(plan.plan_id)).toBeFalse();
+    expect(fixture.componentInstance.account()?.execution_enabled).toBeFalse();
+    expect(fixture.componentInstance.plans()[0].state).toBe('DRAFT');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+    expect(service.createAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('shows failed readiness stages without erasing a previous plan rejection', () => {
+    service.checkAutomationReadiness.and.returnValue(of({ ...readiness, prerequisites_passed: false,
+      checks: [{ stage: 'quote_format', label: 'Quote response structure', status: 'failed', duration_ms: 8,
+        error_code: 'QUOTE_FORMAT_FAILED', message: 'Expected one supported market row.' }] }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.planErrors.set({ [plan.plan_id]: 'Previous server rejection' });
+    fixture.componentInstance.checkReadiness(plan); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('QUOTE_FORMAT_FAILED');
+    expect(fixture.nativeElement.textContent).toContain('Previous server rejection');
+    expect(fixture.nativeElement.textContent).toContain('Readiness check found blockers');
+  });
+
+  it('keeps readiness single-flight and prevents plan changes while it runs', () => {
+    const pending = new Subject<AutomationReadiness>();
+    service.checkAutomationReadiness.and.returnValue(pending);
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.checkReadiness(plan); component.checkReadiness(plan);
+    component.change(plan, 'archive'); component.switchEnvironment('practice'); component.load();
+    expect(service.checkAutomationReadiness).toHaveBeenCalledTimes(1);
+    expect(service.getPracticeAccount).toHaveBeenCalledTimes(1);
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+    expect(component.environment).toBe('live');
+    pending.next(readiness); pending.complete();
+    expect(component.checkingReadiness()).toBeNull();
+    expect(component.busy()).toBeFalse();
+  });
+
+  it('bounds a stalled readiness request without marking a mutation outcome unknown', () => {
+    jasmine.clock().install();
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    try {
+      service.checkAutomationReadiness.and.returnValue(new Subject<AutomationReadiness>());
+      fixture.detectChanges();
+      const component = fixture.componentInstance;
+      component.checkReadiness(plan);
+      jasmine.clock().tick(25001);
+      expect(component.checkingReadiness()).toBeNull();
+      expect(component.readinessErrors()[plan.plan_id]).toContain('timed out');
+      expect(component.uncertainOperation()).toBe('');
+      expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+      expect(service.checkAutomationReadiness).toHaveBeenCalledTimes(1);
+    } finally { fixture.destroy(); jasmine.clock().uninstall(); }
+  });
+
+  it('does not treat readiness as reconciliation of an uncertain mutation', () => {
+    service.checkAutomationReadiness.and.returnValue(of(readiness));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.uncertainOperation.set('Previous mutation outcome unknown'); component.reviewReady.set(false);
+    component.checkReadiness(plan);
+    expect(component.uncertainOperation()).toBe('Previous mutation outcome unknown');
+    expect(component.reviewReady()).toBeFalse();
+    expect(component.canArm(plan)).toBeFalse();
+  });
+
+  it('rejects a late readiness report for a changed plan version', () => {
+    const pending = new Subject<AutomationReadiness>();
+    service.checkAutomationReadiness.and.returnValue(pending);
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const component = fixture.componentInstance;
+    component.checkReadiness(plan);
+    const updated = { ...plan, version: 2 };
+    component.plans.set([updated]); pending.next(readiness); pending.complete();
+    expect(component.readinessFor(updated)).toBeUndefined();
+    expect(component.readinessErrors()[plan.plan_id]).toContain('plan version');
+    expect(component.readinessErrors()[plan.plan_id]).toContain(readiness.diagnostic_id);
+  });
+
+  it('displays a diagnostic reference for readiness failures without clearing other errors', () => {
+    service.checkAutomationReadiness.and.returnValue(throwError(() => ({ status: 500,
+      error: { diagnostic_id: readiness.diagnostic_id, error_code: 'QUOTE_LOOKUP_FAILED' } })));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    fixture.componentInstance.operationError.set('Previous rejection');
+    fixture.componentInstance.checkReadiness(plan);
+    expect(fixture.componentInstance.readinessErrors()[plan.plan_id]).toContain(readiness.diagnostic_id);
+    expect(fixture.componentInstance.readinessErrors()[plan.plan_id]).toContain('QUOTE_LOOKUP_FAILED');
+    expect(fixture.componentInstance.operationError()).toBe('Previous rejection');
+    expect(fixture.componentInstance.uncertainOperation()).toBe('');
+  });
+
+  it('copies only concise safe diagnostics, not account identifiers or full broker state', async () => {
+    const write = spyOn(navigator.clipboard, 'writeText').and.resolveTo();
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    await fixture.componentInstance.copyReadiness({ ...readiness, prerequisites_passed: false,
+      checks: [...readiness.checks, { stage: 'quote_format', label: 'Quote structure', status: 'failed', duration_ms: 1,
+        error_code: 'QUOTE_FORMAT_FAILED', message: 'Unsupported quote response structure.' }] });
+    const text = write.calls.mostRecent().args[0];
+    const summary = JSON.parse(text);
+    expect(summary.diagnostic_id).toBe(readiness.diagnostic_id);
+    expect(summary.failed_checks.length).toBe(1);
+    expect(summary.failed_checks[0].error_code).toBe('QUOTE_FORMAT_FAILED');
+    expect(summary.activation_authorized).toBeFalse();
+    expect(text).not.toContain(plan.account_id);
+    expect(text).not.toContain('quote_identity');
+    expect(fixture.componentInstance.copyFeedback()?.message).toContain('Copied');
+  });
+
+  it('provides a manual-copy fallback when clipboard access is denied', async () => {
+    spyOn(navigator.clipboard, 'writeText').and.rejectWith(new Error('Permission denied'));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    await fixture.componentInstance.copyReadiness(readiness);
+    expect(fixture.componentInstance.copyFeedback()?.message).toContain('Select and copy');
     expect(service.changeAutomationPlan).not.toHaveBeenCalled();
   });
 
