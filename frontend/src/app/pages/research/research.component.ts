@@ -26,9 +26,16 @@ import { apiErrorMessage } from '../../services/api-error';
         <label>Strategy mode<select [(ngModel)]="mode" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()">
           <option value="long_term">Long-term · monthly / weekly / daily</option><option value="short_term">Short-term · daily / 4h / hourly</option><option value="intraday">Intraday · 4h / hourly / 15m</option></select></label>
         <label>Compare a different strategy (research only)<select [(ngModel)]="comparisonMode" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"><option value="">Not run</option><option value="short_term">Short-term</option><option value="intraday">Intraday</option><option value="long_term">Long-term</option></select></label>
-        <label>From · UTC<input type="datetime-local" [(ngModel)]="start" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"></label>
-        <label>To · UTC<input type="datetime-local" [(ngModel)]="end" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"></label>
+        <label>Period<select aria-label="Replay period" [(ngModel)]="period" (ngModelChange)="selectPeriod()" [disabled]="busy() || applying()">
+          @for (preset of periods; track preset.hours) { <option [value]="preset.hours" [disabled]="preset.hours > maxPeriodHours()">{{preset.label}}{{preset.hours > maxPeriodHours() ? ' — exceeds current replay limit' : ''}}</option> }
+          <option value="custom">Custom dates</option></select></label>
+        @if (period === 'custom') {
+          <label>From · UTC<input type="datetime-local" [(ngModel)]="start" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"></label>
+          <label>To · UTC<input type="datetime-local" [(ngModel)]="end" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"></label>
+        }
       </div>
+      <p class="muted">Selected interval · UTC: {{start}} → {{end}}. Presets refresh when you run and end within the last two minutes to avoid double-counting candle boundaries. Missing history is never replaced with older dates.</p>
+
       <p class="muted">Up to 64 execution-candle closes per run; choose a shorter interval for Intraday. Data availability depends on the configured analysis provider, not the selected execution broker.</p>
       <div class="grid">
         <label>Session timezone<input [(ngModel)]="session.timezone" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()"></label>
@@ -123,8 +130,19 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
   private destroyed$ = new Subject<void>();
   private workspaceChanged$ = new Subject<void>();
   workspace = 'capital:practice'; planId = ''; symbol = 'BTC'; mode = 'short_term'; comparisonMode = '';
-  end = new Date(Date.now() - 3600000).toISOString().slice(0,16);
-  start = new Date(Date.now() - 25 * 3600000).toISOString().slice(0,16);
+  period = '16';
+  periods = [{hours:16,label:'Last 16 hours'}, {hours:24,label:'Last 24 hours'}, {hours:48,label:'Last 2 days'}, {hours:168,label:'Last week'}];
+  end = new Date().toISOString().slice(0,16);
+  start = new Date(Date.now() - 16 * 3600000).toISOString().slice(0,16);
+  maxPeriodHours() { return [this.mode, this.comparisonMode].includes('intraday') ? 16 : [this.mode, this.comparisonMode].includes('short_term') ? 63 : 336; }
+  selectPeriod() {
+    this.invalidate();
+    if (this.period === 'custom') return;
+    const minute = Math.floor(Date.now() / 60000);
+    const end = (minute % 15 === 0 ? minute - 1 : minute) * 60000;
+    this.end = new Date(end).toISOString().slice(0,16);
+    this.start = new Date(end - Number(this.period) * 3600000).toISOString().slice(0,16);
+  }
   session: ReplaySession = {timezone: 'UTC', weekdays: [0,1,2,3,4,5,6], start_time: '08:00', end_time: '17:00', minimum_quality: 60, direction: 'either'};
   plans = signal<AutomationPlan[]>([]); loading = signal(false); loaded = signal(false); busy = signal(false); applying = signal(false);
   error = signal(''); feedback = signal(''); result = signal<ReplayResult | null>(null); review = signal(false); acknowledged = false;
@@ -162,8 +180,10 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
   resetCandidate() { this.candidate={...this.baseline()}; this.invalidate(); }
   run(compare:boolean) {
     if (!this.loaded() || this.busy() || this.applying()) return;
-    this.invalidate(); this.error.set('');
+    this.selectPeriod(); this.error.set('');
+    if (this.comparisonMode === this.mode) this.comparisonMode = '';
     const start=new Date(`${this.start}Z`),end=new Date(`${this.end}Z`);
+    if (end.getTime() - start.getTime() > this.maxPeriodHours() * 3600000) {this.error.set('This period exceeds the current replay limit for the selected modes. Choose a shorter period.');return;}
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start>=end) {this.error.set('Select a valid UTC interval.');return;}
     const {broker,environmentName}=this.scope(); this.busy.set(true);
     this.research.replay({symbol:this.symbol.toUpperCase(),mode:this.mode,start:start.toISOString(),end:end.toISOString(),plan_id:this.planId || undefined,session:{...this.session},comparison_mode:this.comparisonMode || undefined,candidate:compare ? {...this.candidate} : undefined},broker,environmentName).pipe(timeout(30000),takeUntil(this.workspaceChanged$),takeUntil(this.destroyed$),finalize(() => this.busy.set(false))).subscribe({next:result=>{this.result.set(result);this.selectedIndex.set(0);},error:err=>this.error.set(apiErrorMessage(err,'Replay failed; no settings or plan changed.'))});

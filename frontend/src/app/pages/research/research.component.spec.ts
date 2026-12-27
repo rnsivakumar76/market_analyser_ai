@@ -26,6 +26,19 @@ describe('Strategy Replay workspace',()=>{
     research=jasmine.createSpyObj('ResearchService',['replay','apply']);research.replay.and.returnValue(of(replay));research.apply.and.returnValue(of({}));
     TestBed.configureTestingModule({imports:[ResearchPageComponent],providers:[provideZonelessChangeDetection(),provideRouter([]),{provide:MarketAnalyzerService,useValue:api},{provide:ResearchService,useValue:research}]});
   });
+  it('defaults to a rolling 16-hour preset and hides calendars until Custom',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    expect(fixture.nativeElement.querySelector('input[type="datetime-local"]')).toBeNull();
+    component.selectPeriod();
+    expect(new Date(component.end+'Z').getTime()-new Date(component.start+'Z').getTime()).toBe(16*3600000);
+    component.period='custom';fixture.changeDetectorRef.markForCheck();fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('input[type="datetime-local"]').length).toBe(2);
+  });
+  it('prevents unsupported long intraday periods without submitting a request',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.mode='intraday';component.period='168';component.run(false);
+    expect(research.replay).not.toHaveBeenCalled();expect(component.error()).toContain('replay limit');
+  });
   it('loads explicitly scoped read-only data without saving or authorizing',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();
     expect(api.getAutomationPlans).toHaveBeenCalledWith('practice','capital');
