@@ -1,4 +1,5 @@
 import { Routes } from '@angular/router';
+import { ResearchPageComponent } from './pages/research/research.component';
 import { optionalFeatureGuard } from './services/optional-features.service';
 import { TradingOverviewComponent } from './components/trading-overview/trading-overview.component';
 import { AiIntelligencePageComponent } from './pages/ai-intelligence/ai-intelligence.component';
@@ -19,6 +20,7 @@ export const routes: Routes = [
   { path: 'ai', component: AiIntelligencePageComponent },
   { path: 'analyst', component: AnalystPageComponent },
   { path: 'execution', component: ExecutionPageComponent },
+  { path: 'research', component: ResearchPageComponent },
   { path: 'journal', component: JournalPageComponent, canMatch: [optionalFeatureGuard], data: { optionalFeature: 'journal' } },
   { path: 'alerts', component: AlertsPageComponent, canMatch: [optionalFeatureGuard], data: { optionalFeature: 'alerts' } },
   { path: 'scanner', component: ScannerPageComponent, canMatch: [optionalFeatureGuard], data: { optionalFeature: 'scanner' } },

@@ -1,7 +1,22 @@
 from .practice import finite_positive
 from ..constants import (VOLATILITY_ATR_SL_MULTIPLIER, VOLATILITY_ATR_TP1_MULTIPLIER,
                          VOLATILITY_ATR_TP2_MULTIPLIER, VOLATILITY_ATR_TP3_MULTIPLIER,
-                         VOLATILITY_REGIME_ATR_MULTIPLIERS)
+                         VOLATILITY_REGIME_ATR_MULTIPLIERS, ENTRY_ANCHOR_MAX_DEVIATION_PCT)
+
+
+def bounded_entry(ideal_entry, current_price, max_dev_pct=ENTRY_ANCHOR_MAX_DEVIATION_PCT):
+    if ideal_entry is None or current_price is None or current_price <= 0:
+        return None
+    return None if abs(ideal_entry - current_price) / current_price > max_dev_pct else ideal_entry
+
+
+def structural_entry_reference(direction, current_price, support, resistance, fib_382, fib_618):
+    ideal = None
+    if direction == 'bearish' and resistance and fib_618:
+        ideal = max(resistance, fib_618)
+    elif support and fib_382:
+        ideal = min(support, fib_382)
+    return bounded_entry(ideal, current_price)
 
 
 def atr_multipliers(regime, stop_multiplier, target_multiplier, adaptive=True):

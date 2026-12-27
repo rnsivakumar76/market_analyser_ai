@@ -15,6 +15,17 @@ Grouping convention:
   WARNING_*     — pullback warning scoring
 """
 
+ENTRY_ANCHOR_MAX_DEVIATION_PCT: float = 0.05
+REPLAY_MAX_CHECKS: int = 64
+REPLAY_MAX_DAYS: int = 14
+REPLAY_MIN_CONTEXT_BARS: int = 50
+REPLAY_VERSION: str = 'price-signal-replay-v1'
+REPLAY_CONVICTION_MIN: int = 20
+REPLAY_CONVICTION_MAX: int = 95
+REPLAY_ADX_MIN: int = 10
+REPLAY_ADX_MAX: int = 50
+REPLAY_ATR_MULTIPLIER_MAX: float = 10.0
+
 BACKTEST_MODEL_VERSION: str = 'historical-proxy-v2'
 BACKTEST_MIN_BARS: int = 150
 BACKTEST_WARMUP_BARS: int = 100

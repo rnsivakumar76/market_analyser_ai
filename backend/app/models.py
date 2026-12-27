@@ -1,10 +1,12 @@
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, AwareDatetime, field_validator, model_validator
 from typing import Optional, List, Dict, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from domain.constants import (EXEC_MAX_RISK_PCT_TRADE, EXEC_DEFAULT_MIN_QUALITY, EXEC_MAX_AUTOMATION_DAYS,
                               EXEC_DEFAULT_AUTOMATION_HOURS, EXEC_MAX_RISK_PCT_AGGREGATE,
                               EXEC_MAX_DAILY_LOSS_PCT, EXEC_MAX_OPEN_POSITIONS, EXEC_MAX_ENTRY_DEVIATION_PCT,
                               EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY, EXEC_LEVEL_POLICY_VERSION)
+from domain.constants import (REPLAY_CONVICTION_MIN, REPLAY_CONVICTION_MAX, REPLAY_ADX_MIN,
+                              REPLAY_ADX_MAX, REPLAY_ATR_MULTIPLIER_MAX)
 from enum import Enum
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -783,6 +785,115 @@ class StrategySettings(BaseModel):
     portfolio_value: float
     risk_per_trade_percent: float
     aggressiveness_mode: str = "balanced"  # "conservative" | "balanced" | "aggressive"
+
+
+class ReplayParameters(BaseModel):
+    conviction_threshold: int = Field(ge=REPLAY_CONVICTION_MIN, le=REPLAY_CONVICTION_MAX)
+    adx_threshold: int = Field(ge=REPLAY_ADX_MIN, le=REPLAY_ADX_MAX)
+    atr_multiplier_tp: float = Field(gt=0, le=REPLAY_ATR_MULTIPLIER_MAX, allow_inf_nan=False)
+    atr_multiplier_sl: float = Field(gt=0, le=REPLAY_ATR_MULTIPLIER_MAX, allow_inf_nan=False)
+    aggressiveness_mode: Literal['conservative', 'balanced', 'aggressive']
+
+    model_config = {'extra': 'forbid'}
+
+
+class ReplaySession(BaseModel):
+    timezone: str = 'UTC'
+    weekdays: List[int] = Field(default_factory=lambda: list(range(7)), min_length=1, max_length=7)
+    start_time: str = '08:00'
+    end_time: str = '17:00'
+    direction: Literal['long', 'short', 'either'] = 'either'
+    minimum_quality: int = Field(default=60, ge=0, le=100)
+
+    @field_validator('timezone')
+    @classmethod
+    def valid_replay_timezone(cls, value):
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ValueError('Unknown timezone')
+        return value
+
+    @field_validator('weekdays')
+    @classmethod
+    def valid_replay_days(cls, value):
+        if any(day not in range(7) for day in value) or len(set(value)) != len(value):
+            raise ValueError('Use unique weekdays from 0 to 6')
+        return value
+
+    @field_validator('start_time', 'end_time')
+    @classmethod
+    def valid_replay_time(cls, value):
+        from datetime import datetime
+        if len(value) != 5:
+            raise ValueError('Use HH:MM')
+        datetime.strptime(value, '%H:%M')
+        return value
+
+
+class ReplayRequest(BaseModel):
+    symbol: str = Field(pattern=r'^[A-Z0-9]{2,12}$')
+    mode: Literal['long_term', 'short_term', 'intraday'] = 'short_term'
+    start: AwareDatetime
+    end: AwareDatetime
+    plan_id: Optional[str] = Field(default=None, pattern=r'^[a-zA-Z0-9]+$')
+    session: ReplaySession = Field(default_factory=ReplaySession)
+    candidate: Optional[ReplayParameters] = None
+
+    model_config = {'extra': 'forbid'}
+
+
+class ReplayCheck(BaseModel):
+    name: str
+    status: Literal['passed', 'blocked', 'unknown']
+    detail: str
+
+
+class ReplayPoint(BaseModel):
+    checked_at: str
+    price: float
+    score: Optional[int] = None
+    adx: Optional[float] = None
+    quality: Optional[int] = None
+    direction: str = 'neutral'
+    result: Literal['blocked', 'incomplete']
+    checks: List[ReplayCheck]
+    reasons: List[str] = Field(default_factory=list)
+    trade_plan: Optional[TradePlan] = None
+
+
+class ReplayResponse(BaseModel):
+    level_policy_version: str = EXEC_LEVEL_POLICY_VERSION
+    run_id: str
+    methodology: str
+    source: str
+    source_version: Optional[int] = None
+    symbol: str
+    mode: str
+    broker: str
+    environment: str
+    baseline: ReplayParameters
+    candidate: Optional[ReplayParameters] = None
+    baseline_session: ReplaySession
+    dataset_ids: Dict[str, str]
+    requested_start: AwareDatetime
+    requested_end: AwareDatetime
+    analysis_params: Dict[str, Any]
+    provider: str
+    limitations: List[str]
+    baseline_points: List[ReplayPoint]
+    candidate_points: List[ReplayPoint] = Field(default_factory=list)
+    comparison: List[str] = Field(default_factory=list)
+    read_only: Literal[True] = True
+    order_submitted: Literal[False] = False
+
+
+class ReplayApplyRequest(BaseModel):
+    expected: ReplayParameters
+    candidate: ReplayParameters
+    confirm: Literal[True]
+
+    model_config = {'extra': 'forbid'}
 
 
 class OptionalFeatures(BaseModel):

@@ -1,0 +1,205 @@
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+import pandas as pd
+import pytest
+from fastapi import FastAPI
+import asyncio
+from httpx import ASGITransport, AsyncClient
+
+
+class TestClient:
+    __test__ = False
+
+    def __init__(self, app):
+        self.app = app
+
+    def post(self, url, **kwargs):
+        async def send():
+            async with AsyncClient(transport=ASGITransport(app=self.app), base_url='http://test') as client:
+                return await client.post(url, **kwargs)
+        return asyncio.run(send())
+
+from app import research
+from app.models import ReplayRequest, ReplaySession, StrategySettings
+from app.practice_access import get_practice_owner
+
+
+def settings():
+    return StrategySettings(conviction_threshold=70, adx_threshold=25, atr_multiplier_tp=3,
+                            atr_multiplier_sl=1.5, portfolio_value=10000, risk_per_trade_percent=1)
+
+
+def candles(n=180, freq='h'):
+    return pd.DataFrame({'Open':100.,'High':102.,'Low':98.,'Close':101.,'Volume':1000.},
+                        index=pd.date_range('2024-01-01', periods=n, freq=freq, tz='UTC'))
+
+
+def request():
+    return ReplayRequest(symbol='BTC', start='2024-01-05T00:00:00Z', end='2024-01-05T03:00:00Z')
+
+
+@pytest.fixture
+def client(monkeypatch):
+    app = FastAPI()
+    app.include_router(research.router)
+    app.dependency_overrides[get_practice_owner] = lambda: 'owner'
+    return TestClient(app)
+
+
+def test_replay_requires_owner():
+    app = FastAPI()
+    app.include_router(research.router)
+    response = TestClient(app).post('/api/research/replay', json=request().model_dump(mode='json'))
+    assert response.status_code in (401, 403, 503)
+
+
+def test_completed_candles_only_and_unknown_gates_never_approve(monkeypatch):
+    data = {key:candles() for key in ('macro','pullback','execution')}
+    frames = {key:('1h',30) for key in data}
+    seen = []
+    def evaluate(windows, *args):
+        seen.append({key:frame.index[-1] for key,frame in windows.items()})
+        from app.models import TradePlan
+        plan=TradePlan(direction='long',entry=101,stop_loss=99,take_profit_1=103,take_profit_2=104,
+                       take_profit_3=105,risk_reward=1,is_actionable=True,entry_basis='fixture')
+        return (SimpleNamespace(trade_worthy=True,score=85,execution_state='ready',reasons=['fixture']),
+                plan, SimpleNamespace(adx=35.),SimpleNamespace(quality_score=85))
+    monkeypatch.setattr(research, 'price_signal', evaluate)
+    points = research.replay_points(data,frames,request(),settings(),ReplaySession(start_time='00:00',end_time='23:59'),{})
+    assert len(points) == 4
+    for point, windows in zip(points,seen):
+        assert all(stamp + pd.Timedelta(hours=1) <= pd.Timestamp(point.checked_at) for stamp in windows.values())
+        assert point.result == 'incomplete'
+        assert any(check.status == 'unknown' for check in point.checks)
+    data['execution'].loc[data['execution'].index > pd.Timestamp(request().end),'Close'] = 999
+    repeated = research.replay_points(data,frames,request(),settings(),ReplaySession(),{})
+    assert [point.price for point in repeated] == [point.price for point in points]
+
+
+def test_session_block_does_not_hide_other_checks(monkeypatch):
+    monkeypatch.setattr(research,'price_signal',lambda *args:(
+        SimpleNamespace(trade_worthy=False,score=30,execution_state='wait',reasons=['Not aligned']),
+        None, SimpleNamespace(adx=15),SimpleNamespace(quality_score=25)))
+    data={key:candles() for key in ('macro','pullback','execution')}
+    points=research.replay_points(data,{key:('1h',30) for key in data},request(),settings(),ReplaySession(),{})
+    assert len(points[0].checks) == 6
+    assert sum(check.status=='blocked' for check in points[0].checks) >= 3
+
+
+def test_completion_uses_provider_boundaries_not_fixed_calendar_offsets():
+    index=pd.DatetimeIndex(['2024-11-01T21:00:00Z','2024-12-01T22:00:00Z','2025-01-01T22:00:00Z'])
+    ends=research.candle_ends(index,'1month')
+    assert ends[0]==index[1]
+    assert ends[1]==index[2]
+    assert pd.isna(ends[-1])
+
+
+def test_invalid_candles_and_duplicate_times_rejected():
+    frame=candles()
+    with pytest.raises(ValueError): research.prepare_data(pd.concat([frame,frame.iloc[-1:]]))
+    frame.iloc[0,frame.columns.get_loc('High')]=90
+    with pytest.raises(ValueError,match='OHLC'): research.prepare_data(frame)
+
+
+def test_request_rejects_risk_override_and_naive_dates(client):
+    body=request().model_dump(mode='json')
+    body['candidate']={'**':'invalid','risk_per_trade_percent':100}
+    assert client.post('/api/research/replay',json=body).status_code == 422
+    body=request().model_dump(mode='json'); body['start']='2024-01-05T00:00:00'
+    assert client.post('/api/research/replay',json=body).status_code == 422
+
+
+def test_http_replay_uses_readonly_guard(client, monkeypatch):
+    def run(body,user):
+        assert research.diagnostics.is_read_only()
+        with pytest.raises(ValueError): research.diagnostics.require_writable()
+        raise ValueError('No historical coverage')
+    monkeypatch.setattr(research,'run_replay',run)
+    response=client.post('/api/research/replay?broker=capital&environment=practice',json=request().model_dump(mode='json'))
+    assert response.status_code == 422
+    assert response.json()['detail']=='No historical coverage'
+    assert not research.diagnostics.is_read_only()
+
+
+def test_apply_preserves_risk_and_requires_current_expected(client,monkeypatch):
+    base=settings().model_dump()
+    monkeypatch.setattr(research.config_loader,'load_config',lambda **kwargs:{'strategy':base})
+    monkeypatch.setattr(research.config_loader,'get_strategy_config',lambda cfg:cfg['strategy'])
+    from app import main
+    writes=[]
+    async def update(value,user_id):
+        writes.append((value,user_id));return {'message':'saved'}
+    monkeypatch.setattr(main,'update_settings',update)
+    expected={key:base[key] for key in research.ReplayParameters.model_fields}
+    candidate={**expected,'conviction_threshold':60}
+    body={'expected':expected,'candidate':candidate,'confirm':True}
+    assert client.post('/api/research/apply',json=body).status_code==200
+    assert writes[0][0]['risk_per_trade_percent']==base['risk_per_trade_percent']
+    assert writes[0][0]['portfolio_value']==base['portfolio_value']
+    assert writes[0][0]['conviction_threshold']==60
+    body['expected']['adx_threshold']=20
+    assert client.post('/api/research/apply',json=body).status_code==409
+    assert len(writes)==1
+
+
+@pytest.mark.parametrize('direction,support,resistance,fib382,fib618,expected',[
+    ('bullish',98,101,99,102,98),('bearish',98,101,99,102,102),
+    ('neutral',90,110,91,109,None),('bearish',98,101,99,None,98)])
+def test_replay_and_live_share_canonical_reference_entry(direction,support,resistance,fib382,fib618,expected):
+    from app.analyzers.trade_plan_builder import reference_entry
+    technical=SimpleNamespace(pivot_points=SimpleNamespace(s1=support,r1=resistance),
+                              fibonacci=SimpleNamespace(ret_382=fib382,ret_618=fib618))
+    assert reference_entry(direction,100,technical)==expected
+
+
+def test_candidate_price_signal_runs_without_external_context():
+    windows={'macro':candles(90,'D'),'pullback':candles(90,'4h'),'execution':candles(90,'h')}
+    signal,plan,strength,quality=research.price_signal(windows,{},settings(),'short_term','BTC')
+    assert isinstance(signal.score,int)
+    assert quality.quality_score >= 0
+
+
+def test_complete_replay_response_is_scoped_and_has_no_writes(client,monkeypatch):
+    cfg={'strategy':settings().model_dump(),'instruments':[{'symbol':'BTC'}]}
+    monkeypatch.setattr(research.config_loader,'load_config',lambda **kwargs:cfg)
+    monkeypatch.setattr(research.config_loader,'get_analysis_params',lambda cfg:{})
+    monkeypatch.setattr(research,'ANALYSIS_TIMEFRAMES',{'short_term':{key:('1h',30) for key in ('macro','pullback','execution')}})
+    monkeypatch.setattr('app.data_fetcher.fetch_historical_data',lambda *args,**kwargs:candles())
+    def forbidden(*args,**kwargs):
+        raise AssertionError('Replay must not write or access a broker account')
+    monkeypatch.setattr('app.automation_store.put_plan',forbidden)
+    monkeypatch.setattr('app.practice_broker.snapshot',forbidden)
+    monkeypatch.setattr('app.capital_exec_broker.snapshot',forbidden)
+    body=request().model_dump(mode='json')
+    body['candidate']={key:getattr(settings(),key) for key in research.ReplayParameters.model_fields}
+    body['candidate']['conviction_threshold']=60
+    response=client.post('/api/research/replay?broker=capital&environment=practice',json=body)
+    assert response.status_code==200,response.text
+    result=response.json()
+    assert result['broker']=='capital' and result['environment']=='practice'
+    assert len(result['baseline_points'])==len(result['candidate_points'])==4
+    assert result['read_only'] and not result['order_submitted']
+    assert all(len(value)==64 for value in result['dataset_ids'].values())
+    assert all(point['result'] in ('blocked','incomplete') for point in result['candidate_points'])
+
+
+def test_saved_snapshot_is_owner_scoped_and_rejects_unsupported_policy(client,monkeypatch):
+    monkeypatch.setattr(research.config_loader,'load_config',lambda **kwargs:{'instruments':[{'symbol':'BTC'}]})
+    monkeypatch.setattr(research.config_loader,'get_strategy_config',lambda cfg:settings().model_dump())
+    lookups=[]
+    def lookup(user,plan_id):
+        lookups.append((user,plan_id,research.execution_config.broker(),research.execution_config.environment()))
+        return {'symbol':'BTC','mode':'short_term','level_policy_version':'unsupported'}
+    monkeypatch.setattr('app.automation.load_plan',lookup)
+    body=request().model_dump(mode='json');body['plan_id']='source123'
+    response=client.post('/api/research/replay?broker=capital&environment=practice',json=body)
+    assert response.status_code==422
+    assert 'policy' in response.json()['detail']
+    assert lookups==[('owner','source123','capital','practice')]
+
+
+def test_replay_refuses_future_or_oversized_interval(monkeypatch):
+    body=request().model_copy(update={'end':datetime(2100,1,1,tzinfo=timezone.utc)})
+    with pytest.raises(ValueError,match='past interval'):
+        research.run_replay(body,'owner')

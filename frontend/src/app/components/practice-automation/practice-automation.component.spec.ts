@@ -6,6 +6,7 @@ import { PracticeAutomationComponent } from './practice-automation.component';
 import { MarketAnalyzerService, AutomationPlan, AutomationReadiness, ExecutionDecision } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { ExecutionPageComponent } from '../../pages/execution/execution.component';
+import { ResearchDraftStore, replayParameters } from '../../services/research.service';
 
 const plan: AutomationPlan = {
   environment: 'live', allocation_currency: 'SGD', name: 'Euro plan', symbol: 'EURUSD', mode: 'long_term', direction: 'either', allocation: 1000, risk_pct: 0.25,
@@ -41,6 +42,26 @@ describe('Live account automation controls', () => {
       { provide: MarketAnalyzerService, useValue: service },
       { provide: MarketDataStore, useValue: { init: jasmine.createSpy('init'), instruments: signal([{ symbol: 'EURUSD', name: 'Euro' }]) } },
     ] });
+  });
+
+  it('imports a matching research source only into an unsaved same-account form', () => {
+    const handoff=TestBed.inject(ResearchDraftStore);
+    handoff.draft.set({plan,parameters:replayParameters(plan.strategy_settings!)});
+    const fixture=TestBed.createComponent(PracticeAutomationComponent);fixture.detectChanges();
+    expect(fixture.componentInstance.workspaceSection()).toBe('draft');
+    expect(fixture.componentInstance.draft.name).toBe(`${plan.name} research`);
+    expect(fixture.componentInstance.draft.allocation).toBe(plan.allocation);
+    expect(fixture.componentInstance.confirmed.size).toBe(0);
+    expect(handoff.draft()).toBeNull();
+    expect(service.createAutomationPlan).not.toHaveBeenCalled();expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('rejects a stale research-source version without importing or mutating a plan', () => {
+    TestBed.inject(ResearchDraftStore).draft.set({plan:{...plan,version:99},parameters:replayParameters(plan.strategy_settings!)});
+    const fixture=TestBed.createComponent(PracticeAutomationComponent);fixture.detectChanges();
+    expect(fixture.componentInstance.workspaceSection()).toBe('plans');
+    expect(fixture.componentInstance.operationError()).toContain('Research source changed');
+    expect(service.createAutomationPlan).not.toHaveBeenCalled();expect(service.changeAutomationPlan).not.toHaveBeenCalled();
   });
 
   it('opens Plans first and switches sections without account requests or trading actions', () => {

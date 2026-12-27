@@ -7,7 +7,8 @@ import logging
 import os
 import traceback
 from concurrent.futures import ThreadPoolExecutor
-from domain.constants import EXEC_LEVEL_POLICY_VERSION, ANALYSIS_TIMEFRAMES
+from domain.constants import EXEC_LEVEL_POLICY_VERSION, ANALYSIS_TIMEFRAMES, ENTRY_ANCHOR_MAX_DEVIATION_PCT
+from domain.trading.levels import bounded_entry
 from domain.signals.scoring_engine import benchmark_symbol, commodity_benchmark_direction
 
 # Import auth dependencies - these are light
@@ -55,7 +56,7 @@ def _current_analysis_cache(cached, strategy_settings=None):
         for item in cached['instruments'])
 
 
-def _sane_entry(ideal_entry, current_price, max_dev_pct: float = 0.05):
+def _sane_entry(ideal_entry, current_price, max_dev_pct: float = ENTRY_ANCHOR_MAX_DEVIATION_PCT):
     """Reject entry anchors that sit unrealistically far from the current price.
 
     Fibonacci swing levels computed over a long lookback (FIB_LOOKBACK_BARS) can
@@ -64,15 +65,13 @@ def _sane_entry(ideal_entry, current_price, max_dev_pct: float = 0.05):
     candidate entry deviates more than ``max_dev_pct`` from current price, return
     None so the volatility analyzer falls back to anchoring on current price.
     """
-    if ideal_entry is None or current_price is None or current_price <= 0:
-        return None
-    if abs(ideal_entry - current_price) / current_price > max_dev_pct:
+    result = bounded_entry(ideal_entry, current_price, max_dev_pct)
+    if result is None and ideal_entry is not None and current_price is not None and current_price > 0:
         logger.info(
             f"[ENTRY] Rejecting ideal_entry={ideal_entry} (>{max_dev_pct:.0%} from "
             f"current_price={current_price}); anchoring to current price instead."
         )
-        return None
-    return ideal_entry
+    return result
 
 
 def _fetch_via_yfinance(ticker: str, days: int = 30):
@@ -128,6 +127,8 @@ app.include_router(chat_router)
 app.include_router(automation_router)
 app.include_router(capital_router)
 app.include_router(features_router)
+from .research import router as research_router
+app.include_router(research_router)
 app.add_middleware(OptionalFeaturesMiddleware)
 
 # Required for Authlib OAuth state storage
@@ -221,6 +222,7 @@ def analyze_instrument_lazy(
         analyze_market_regime, analyze_trade_quality, analyze_strategy_selection,
     )
     from .signal_generator import generate_trade_signal, finalize_trade_decision, build_decision_evidence
+    from .analyzers.trade_plan_builder import reference_entry
     from .models import InstrumentAnalysis, Signal, CandleAnalysis, PullbackWarningAnalysis, StrategyMode, IntermarketContext, InstrumentProfile, StrategySelectionResult
     from .profile_store import get_profile, record_snapshot
     
@@ -364,16 +366,8 @@ def analyze_instrument_lazy(
     # Derive ideal entry price for pending setups so stop/target anchor to entry zone.
     # Frontend shows S1/Fib entry zone for any non-bearish signal (isBullish = rec != 'bearish'),
     # so neutral must also anchor to S1/Fib — not to current price.
-    ideal_entry = None
-    if tech_indicators and tech_indicators.pivot_points and tech_indicators.fibonacci:
-        pp = tech_indicators.pivot_points
-        fib = tech_indicators.fibonacci
-        if trend.direction.value == "bearish" and pp.r1 and fib.ret_618:
-            ideal_entry = max(pp.r1, fib.ret_618)
-        elif pp.s1 and fib.ret_382:
-            ideal_entry = min(pp.s1, fib.ret_382)
-        # Guard against far-away swing levels producing unreachable entries.
-        ideal_entry = _sane_entry(ideal_entry, current_price)
+    # Guard against far-away swing levels producing unreachable entries.
+    ideal_entry = reference_entry(trend.direction.value, current_price, tech_indicators)
 
     # Initial volatility calculation using trend direction (may be updated after trade signal)
     level_settings = {'atr_multiplier_sl': strategy_settings.atr_multiplier_sl,
@@ -440,16 +434,8 @@ def analyze_instrument_lazy(
 
     # Recalculate volatility using the actual trade signal recommendation
     # to ensure stop/target values match the trade direction
-    ideal_entry_for_signal = None
-    if tech_indicators and tech_indicators.pivot_points and tech_indicators.fibonacci:
-        pp = tech_indicators.pivot_points
-        fib = tech_indicators.fibonacci
-        if trade_signal.recommendation.value == "bearish" and pp.r1 and fib.ret_618:
-            ideal_entry_for_signal = max(pp.r1, fib.ret_618)
-        elif pp.s1 and fib.ret_382:
-            ideal_entry_for_signal = min(pp.s1, fib.ret_382)
-        # Guard against far-away swing levels producing unreachable entries.
-        ideal_entry_for_signal = _sane_entry(ideal_entry_for_signal, current_price)
+    # Guard against far-away swing levels producing unreachable entries.
+    ideal_entry_for_signal = reference_entry(trade_signal.recommendation.value, current_price, tech_indicators)
     
     logger.info(f"[{symbol}] Volatility recalc: recommendation={trade_signal.recommendation.value}, ideal_entry={ideal_entry_for_signal}, current_price={current_price}")
     volatility = analyze_volatility_and_risk(

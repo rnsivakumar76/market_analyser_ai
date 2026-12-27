@@ -1,0 +1,198 @@
+import uuid
+import os
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from domain.constants import (ANALYSIS_TIMEFRAMES, REPLAY_MAX_CHECKS, REPLAY_MAX_DAYS,
+                              REPLAY_MIN_CONTEXT_BARS, REPLAY_VERSION, EXEC_LEVEL_POLICY_VERSION)
+from domain.trading.practice import inside_session
+from . import config_loader, execution_config, execution_diagnostics as diagnostics
+from .models import (ReplayRequest, ReplayResponse, ReplayParameters, ReplaySession,
+                     ReplayPoint, ReplayCheck, ReplayApplyRequest, StrategySettings, CandleAnalysis, Signal)
+from .practice_access import get_practice_owner, trading_environment
+
+router = APIRouter(prefix='/api/research', tags=['Read-only strategy research'],
+                   dependencies=[Depends(trading_environment)])
+
+LIMITATIONS = [
+    'Price-signal reconstruction only, not the recorded worker decision or an executable backtest.',
+    'Historical news, economic events, benchmark context, profile/drift, psychological guardrails and broker/account state are unknown.',
+    'Missing context is omitted from conditional signal scoring, not verified absent. Scores can differ from historical live analysis.',
+    'Completed candles only; one check at the next recorded candle opening, not every worker minute or intrabar price.',
+    'The next provider opening proves candle completion; final unconfirmed bars are excluded. Data/session gaps conservatively delay availability until the next recorded opening.',
+    'Provider candles are not historical Capital executable bid/offer quotes. No fills, costs, expectancy or profitability are estimated.',
+    'No holdout validation. More permissive parameters may create additional losing trades.',
+    'Plan authorization, creation/expiry and policy history are not reconstructed; this is a hypothetical rule snapshot replay.',
+]
+
+
+def candle_ends(index, interval):
+    import pandas as pd
+    return index[1:].append(pd.DatetimeIndex([pd.NaT], tz=index.tz))
+
+
+def prepare_data(data):
+    import pandas as pd
+    from .analyzers.backtest_engine import dataset_identity
+    frame = data.copy()
+    if not isinstance(frame.index, pd.DatetimeIndex):
+        raise ValueError('Provider did not return timestamped candles')
+    frame.index = frame.index.tz_localize('UTC') if frame.index.tz is None else frame.index.tz_convert('UTC')
+    identity = dataset_identity(frame)
+    if frame.empty or (frame[['Open', 'High', 'Low', 'Close']] <= 0).any().any():
+        raise ValueError('Positive historical candles are required')
+    if ((frame['High'] < frame[['Open', 'Close', 'Low']].max(axis=1)) |
+            (frame['Low'] > frame[['Open', 'Close', 'High']].min(axis=1))).any():
+        raise ValueError('Historical OHLC ranges are inconsistent')
+    return frame, identity
+
+
+def price_signal(windows, params, settings, mode, symbol):
+    from .analyzers import (analyze_monthly_trend, analyze_weekly_pullback, analyze_daily_strength,
+                           detect_candle_patterns, analyze_technical_indicators, analyze_volatility_and_risk,
+                           analyze_pullback_warning, analyze_blowoff_top, build_trade_plan,
+                           analyze_market_regime, analyze_trade_quality)
+    from .signal_generator import generate_trade_signal, finalize_trade_decision
+    from .analyzers.trade_plan_builder import reference_entry
+
+    macro, pull, execution = (windows[key] for key in ('macro', 'pullback', 'execution'))
+    price = float(execution['Close'].iloc[-1])
+    trend = analyze_monthly_trend(macro, params.get('monthly', {}))
+    pullback = analyze_weekly_pullback(pull, price, params.get('weekly', {}))
+    strength = analyze_daily_strength(execution, params.get('daily', {}))
+    candle = CandleAnalysis(**detect_candle_patterns(execution))
+    tech = analyze_technical_indicators(execution)
+    warning = analyze_pullback_warning(execution, trend.direction)
+    levels = dict(atr_multiplier_sl=settings.atr_multiplier_sl, atr_multiplier_tp=settings.atr_multiplier_tp,
+                  adaptive_multipliers=False)
+
+    def volatility(direction):
+        return analyze_volatility_and_risk(execution, price, direction,
+                                           entry_price=reference_entry(direction, price, tech), **levels)
+
+    vol = volatility(trend.direction.value)
+    blowoff = analyze_blowoff_top(symbol=symbol, df=execution, technical_indicators=tech, volatility=vol)
+    signal = generate_trade_signal(trend, pullback, strength, candle, settings=settings, current_price=price,
+                                   tech_indicators=tech, volatility=vol, blowoff_top=blowoff,
+                                   pullback_warning=warning, strategy_mode=mode,
+                                   benchmark_direction=Signal.NEUTRAL)
+    vol = volatility(signal.recommendation.value)
+    plan = build_trade_plan(signal.recommendation.value, price, vol, tech, signal.trade_worthy)
+    signal = finalize_trade_decision(signal, plan)
+    regime = analyze_market_regime(adx=strength.adx, direction=strength.signal.value,
+                                   atr_regime=vol.atr_regime, atr_percentile=vol.atr_percentile_rank,
+                                   data_sufficient=True)
+    quality = analyze_trade_quality(direction=signal.recommendation.value, trade_worthy=signal.trade_worthy,
+                                    signal_score=signal.score, adx=strength.adx, rsi=strength.rsi,
+                                    atr_regime=vol.atr_regime, atr_percentile=vol.atr_percentile_rank,
+                                    regime=regime.regime, pullback_warning=bool(warning and warning.is_warning),
+                                    is_outperforming=False, data_sufficient=True)
+    return signal, plan, strength, quality
+
+
+def replay_points(data, frames, request, settings, session, params):
+    import pandas as pd
+    ends = {key: candle_ends(frame.index, frames[key][0]) for key, frame in data.items()}
+    times = ends['execution'][(ends['execution'] >= pd.Timestamp(request.start)) &
+                              (ends['execution'] <= pd.Timestamp(request.end))]
+    if len(times) == 0:
+        raise ValueError('No completed execution candles cover the selected interval')
+    if len(times) > REPLAY_MAX_CHECKS:
+        raise ValueError(f'Select a shorter interval: at most {REPLAY_MAX_CHECKS} candle checks per replay')
+    points = []
+    for stamp in times:
+        diagnostics.request_timeout(1)
+        windows = {key: frame.loc[ends[key] <= stamp] for key, frame in data.items()}
+        if any(len(window) < REPLAY_MIN_CONTEXT_BARS for window in windows.values()):
+            raise ValueError('Insufficient earlier completed candles for indicator warmup; choose a supported interval')
+        local = stamp.to_pydatetime().astimezone(ZoneInfo(session.timezone))
+        active = inside_session(local, session.weekdays, session.start_time, session.end_time)
+        signal, plan, strength, quality = price_signal(windows, params, settings, request.mode, request.symbol)
+        direction = plan.direction if plan else 'neutral'
+        checks = [
+            ReplayCheck(name='Session', status='passed' if active else 'blocked', detail=f'{session.start_time}–{session.end_time} {session.timezone}'),
+            ReplayCheck(name='Price signal', status='passed' if signal.trade_worthy else 'blocked', detail=f'Score {signal.score}; state {signal.execution_state}'),
+            ReplayCheck(name='Setup quality', status='passed' if quality.quality_score >= session.minimum_quality else 'blocked', detail=f'{quality.quality_score} / minimum {session.minimum_quality}; conditional on missing context'),
+            ReplayCheck(name='Direction', status='passed' if session.direction == 'either' or session.direction == direction else 'blocked', detail=f'{direction}; allowed {session.direction}'),
+            ReplayCheck(name='Canonical entry', status='passed' if plan and plan.is_actionable else 'blocked', detail=plan.entry_basis if plan else 'No actionable canonical plan'),
+            ReplayCheck(name='Historical context & execution', status='unknown', detail='News, benchmark, guardrails, broker quote, sizing, exposure, authorization and fills not reconstructed'),
+        ]
+        points.append(ReplayPoint(checked_at=stamp.isoformat(), price=float(windows['execution']['Close'].iloc[-1]),
+                                  score=signal.score, adx=strength.adx, quality=quality.quality_score, direction=direction,
+                                  result='blocked' if any(check.status == 'blocked' for check in checks) else 'incomplete',
+                                  checks=checks, reasons=signal.reasons, trade_plan=plan))
+    return points
+
+
+def run_replay(body, user_id):
+    from .data_fetcher import fetch_historical_data
+    from .automation import load_plan
+    now = datetime.now(timezone.utc)
+    if not body.start < body.end <= now or (body.end - body.start).total_seconds() > REPLAY_MAX_DAYS * 86400:
+        raise ValueError(f'Select a past interval of at most {REPLAY_MAX_DAYS} days')
+    cfg = config_loader.load_config(user_id=user_id)
+    if body.symbol not in [item['symbol'] for item in cfg.get('instruments', [])]:
+        raise ValueError('Select a watched instrument')
+    settings = StrategySettings(**config_loader.get_strategy_config(cfg))
+    source, version, session = 'Current saved Strategy', None, body.session
+    if body.plan_id:
+        saved = load_plan(user_id, body.plan_id)
+        if saved.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
+            raise ValueError('Saved plan calculation policy is not supported by this replay. Select current Strategy defaults for a separately labelled research copy.')
+        if saved['symbol'] != body.symbol or saved['mode'] != body.mode:
+            raise ValueError('Instrument and mode must match the selected saved plan')
+        settings = StrategySettings(**saved['strategy_settings'])
+        session = ReplaySession(**{key: saved[key] for key in ReplaySession.model_fields})
+        source, version = saved['name'], saved['version']
+    frames = ANALYSIS_TIMEFRAMES[body.mode]
+    data, identities = {}, {}
+    for key, (interval, days) in frames.items():
+        diagnostics.request_timeout(1)
+        frame = fetch_historical_data(body.symbol, days=days, interval=interval)
+        data[key], identities[key] = prepare_data(frame)
+    params = config_loader.get_analysis_params(cfg)
+    baseline = ReplayParameters(**{key: getattr(settings, key) for key in ReplayParameters.model_fields})
+    baseline_points = replay_points(data, frames, body, settings, session, params)
+    candidate_points = []
+    if body.candidate:
+        candidate_settings = settings.model_copy(update=body.candidate.model_dump())
+        candidate_points = replay_points(data, frames, body, candidate_settings, session, params)
+    comparison = []
+    if candidate_points:
+        changed = sum(a.result != b.result or a.score != b.score for a, b in zip(baseline_points, candidate_points))
+        comparison.append(f'{changed} checks changed score or classification; incomplete checks are not executable entries.')
+        comparison.append('No profitability recommendation: costs, trade outcomes and independent validation are unavailable.')
+    return ReplayResponse(run_id=uuid.uuid4().hex, methodology=REPLAY_VERSION, source=source, source_version=version,
+                          symbol=body.symbol, mode=body.mode, broker=execution_config.broker(), environment=execution_config.environment(),
+                          baseline=baseline, candidate=body.candidate, baseline_session=session, dataset_ids=identities,
+                          requested_start=body.start, requested_end=body.end, analysis_params=params,
+                          provider=os.environ.get('DATA_PROVIDER', 'oanda'), limitations=LIMITATIONS,
+                          baseline_points=baseline_points, candidate_points=candidate_points, comparison=comparison)
+
+
+@router.post('/replay', response_model=ReplayResponse)
+def replay(body: ReplayRequest, user_id: str = Depends(get_practice_owner)):
+    try:
+        with diagnostics.read_only():
+            return run_replay(body, user_id)
+    except HTTPException:
+        raise
+    except (ValueError, TimeoutError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    except Exception:
+        raise HTTPException(status_code=502, detail='Historical replay could not load or evaluate the selected data; no settings or plans changed') from None
+
+
+@router.post('/apply')
+async def apply_candidate(body: ReplayApplyRequest, user_id: str = Depends(get_practice_owner)):
+    with diagnostics.read_only():
+        cfg = config_loader.load_config(user_id=user_id)
+    current = StrategySettings(**config_loader.get_strategy_config(cfg))
+    actual = ReplayParameters(**{key: getattr(current, key) for key in ReplayParameters.model_fields})
+    if actual != body.expected:
+        raise HTTPException(status_code=409, detail='Strategy defaults changed. Reload and review the comparison before saving.')
+    updated = current.model_copy(update=body.candidate.model_dump())
+    from .main import update_settings
+    return await update_settings(updated.model_dump(mode='json'), user_id=user_id)

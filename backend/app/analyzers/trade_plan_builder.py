@@ -20,10 +20,17 @@ import logging
 
 from ..models import TradePlan, VolatilityAnalysis, TechnicalAnalysis, ManagedStopProposal
 from domain.trading.management import tightened_stop
-from domain.trading.levels import structural_invalidation, validate_plan_levels, reward_risk
+from domain.trading.levels import structural_invalidation, validate_plan_levels, reward_risk, structural_entry_reference
 from domain.trading.practice import canonical_entry_check
 
 logger = logging.getLogger(__name__)
+
+
+def reference_entry(direction, current_price, technical):
+    if not technical or not technical.pivot_points or not technical.fibonacci:
+        return None
+    pp, fib = technical.pivot_points, technical.fibonacci
+    return structural_entry_reference(direction, current_price, pp.s1, pp.r1, fib.ret_382, fib.ret_618)
 
 
 def build_managed_stop(plan: TradePlan, fill_price: float, broker_stop: float, executable_mark: float,

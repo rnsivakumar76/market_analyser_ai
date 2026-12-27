@@ -5,6 +5,7 @@ import { catchError, finalize, forkJoin, Observable, of, Subject, Subscription, 
 import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, AutomationReadiness, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { apiErrorMessage } from '../../services/api-error';
+import { ResearchDraftStore } from '../../services/research.service';
 
 @Component({
   selector: 'app-practice-automation',
@@ -268,6 +269,7 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   attentionCount = computed(() => this.activity().filter(item => ['NEEDS_REVIEW', 'SUBMITTING'].includes(item.status || '') || item.status_warning || item.management_warning).length);
   store = inject(MarketDataStore);
   private service = inject(MarketAnalyzerService);
+  private researchDrafts = inject(ResearchDraftStore);
   private poll?: Subscription;
   private readonly destroyed$ = new Subject<void>();
   private destroyed = false;
@@ -379,6 +381,21 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
           this.draft.minimum_quality = data.account.limits.minimum_quality_default;
           this.draft.expires_hours = data.account.limits.expiry_hours_default;
           this.defaultsApplied = true;
+        }
+        const research = this.researchDrafts.draft();
+        if (research) {
+          this.researchDrafts.draft.set(null);
+          const source = data.plans.plans.find(plan => plan.plan_id === research.plan.plan_id);
+          if (source && source.version === research.plan.version && source.account_id === data.account.account_id && research.plan.account_id === data.account.account_id && source.environment === this.environment && research.plan.environment === this.environment && (source.broker || 'oanda') === this.broker && (research.plan.broker || 'oanda') === this.broker && data.account.connected) {
+            this.draft = {environment:source.environment, allocation_currency:source.currency, name:`${source.name} research`, symbol:source.symbol,
+              mode:source.mode,direction:source.direction,allocation:source.allocation,risk_pct:source.risk_pct,minimum_quality:source.minimum_quality,
+              timezone:source.timezone,weekdays:[...source.weekdays],start_time:source.start_time,end_time:source.end_time,expires_hours:source.expires_hours};
+            this.managementPreset = 'none'; this.confirmed.clear(); this.managementConfirmed.clear(); this.accountConfirmations = {};
+            this.draftSource.set(`${source.name} — research copy; original remains unchanged. Saving captures current shared rules; verify them before saving.`);
+            this.workspaceSection.set('draft');
+          } else {
+            this.operationError.set('Research source changed or belongs to a different account. Return to Research and review again; no draft was imported.');
+          }
         }
         this.refreshedAt.set(new Date()); this.statusError.set('');
         this.reviewReady.set(data.account.connected && data.account.owner_authorized !== false);

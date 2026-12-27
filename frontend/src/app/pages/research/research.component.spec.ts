@@ -1,0 +1,73 @@
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { of, Subject, throwError } from 'rxjs';
+import { ResearchPageComponent } from './research.component';
+import { MarketAnalyzerService, StrategySettings } from '../../services/market-analyzer.service';
+import { ResearchService, ReplayResult, replayParameters } from '../../services/research.service';
+
+const settings: StrategySettings = {conviction_threshold:70,adx_threshold:25,atr_multiplier_sl:1.5,atr_multiplier_tp:3,portfolio_value:10000,risk_per_trade_percent:1,aggressiveness_mode:'balanced'};
+const replay: ReplayResult = {
+  run_id:'test',methodology:'price-signal-replay-v1',source:'Current settings',source_version:null,symbol:'BTC',mode:'short_term',
+  broker:'capital',environment:'practice',baseline:replayParameters(settings),candidate:{...replayParameters(settings),conviction_threshold:60},
+  baseline_session:{timezone:'UTC',weekdays:[0,1,2,3,4,5,6],start_time:'08:00',end_time:'17:00',minimum_quality:60,direction:'either'},
+  provider:'oanda',dataset_ids:{execution:'abc'},limitations:['Unknown historical broker state'],comparison:['Not profitability evidence'],
+  baseline_points:[{checked_at:'2024-01-01T10:00:00Z',price:100,score:50,adx:20,quality:55,direction:'long',result:'blocked',checks:[{name:'Session',status:'passed',detail:'fixture'},{name:'Context',status:'unknown',detail:'Unknown broker state'}],reasons:['Wait']}],
+  candidate_points:[{checked_at:'2024-01-01T10:00:00Z',price:100,score:65,adx:20,quality:65,direction:'long',result:'incomplete',checks:[{name:'Context',status:'unknown',detail:'Unknown broker state'}],reasons:[]}]
+};
+
+describe('Strategy Replay workspace',()=>{
+  let api: jasmine.SpyObj<MarketAnalyzerService>;
+  let research: jasmine.SpyObj<ResearchService>;
+  beforeEach(()=>{
+    api=jasmine.createSpyObj('MarketAnalyzerService',['getSettings','getAutomationPlans','updateSettings','changeAutomationPlan','createAutomationPlan']);
+    api.getSettings.and.returnValue(of(settings));api.getAutomationPlans.and.returnValue(of({plans:[]}));
+    research=jasmine.createSpyObj('ResearchService',['replay','apply']);research.replay.and.returnValue(of(replay));research.apply.and.returnValue(of({}));
+    TestBed.configureTestingModule({imports:[ResearchPageComponent],providers:[provideZonelessChangeDetection(),provideRouter([]),{provide:MarketAnalyzerService,useValue:api},{provide:ResearchService,useValue:research}]});
+  });
+  it('loads explicitly scoped read-only data without saving or authorizing',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();
+    expect(api.getAutomationPlans).toHaveBeenCalledWith('practice','capital');
+    expect(research.apply).not.toHaveBeenCalled();expect(api.changeAutomationPlan).not.toHaveBeenCalled();expect(api.createAutomationPlan).not.toHaveBeenCalled();
+  });
+  it('compares the selected parameters and displays unknown context, not a confirmed trade',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.run(true);fixture.detectChanges();
+    const [request,broker,environment]=research.replay.calls.mostRecent().args;
+    expect(broker).toBe('capital');expect(environment).toBe('practice');expect(request.candidate).toEqual(replayParameters(settings));
+    expect('risk_per_trade_percent' in request.candidate!).toBeFalse();
+    expect(fixture.nativeElement.textContent).toContain('Unknown broker state');
+    expect(fixture.nativeElement.textContent).toContain('incomplete');
+    expect(research.apply).not.toHaveBeenCalled();
+  });
+  it('requires an explicit acknowledgement before saving defaults',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.run(true);component.apply();expect(research.apply).not.toHaveBeenCalled();
+    component.acknowledged=true;component.apply();
+    expect(research.apply).toHaveBeenCalledWith(replayParameters(settings),replay.candidate!,'capital','practice');
+    expect(api.changeAutomationPlan).not.toHaveBeenCalled();expect(api.createAutomationPlan).not.toHaveBeenCalled();
+  });
+  it('invalidates old results and review consent after edits',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.run(true);component.review.set(true);component.acknowledged=true;component.invalidate();
+    expect(component.result()).toBeNull();expect(component.review()).toBeFalse();expect(component.acknowledged).toBeFalse();
+  });
+  it('discards delayed responses when switching workspaces',()=>{
+    const pending=new Subject<ReplayResult>();research.replay.and.returnValue(pending);
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.run(true);component.workspace='oanda:live';component.loadWorkspace();pending.next(replay);
+    expect(component.result()).toBeNull();expect(api.getAutomationPlans).toHaveBeenCalledWith('live','oanda');
+  });
+  it('does not allow replay when initial settings cannot be verified',()=>{
+    api.getSettings.and.returnValue(throwError(()=>new Error('unavailable')));
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();fixture.componentInstance.run(true);
+    expect(research.replay).not.toHaveBeenCalled();expect(fixture.componentInstance.error()).toBeTruthy();
+  });
+  for(const width of [375,1280]){
+    it(`fits a ${width}px host without full-page overflow`,()=>{
+      const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();fixture.componentInstance.run(true);fixture.detectChanges();
+      const host=fixture.nativeElement as HTMLElement;host.style.display='block';host.style.width=`${width}px`;
+      expect(host.scrollWidth).toBeLessThanOrEqual(width+1);
+    });
+  }
+});

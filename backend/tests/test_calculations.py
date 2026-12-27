@@ -1313,6 +1313,12 @@ class TestBacktestEvidence:
 class TestBacktestEngine:
     """Test backtest engine for historical performance analysis."""
 
+    @pytest.fixture(autouse=True)
+    def isolated_cache(self, monkeypatch, tmp_path):
+        from app.analyzers import backtest_engine
+        monkeypatch.setattr(backtest_engine, 'CACHE_DIR', tmp_path)
+        monkeypatch.setattr(backtest_engine, 'CACHE_FILE', tmp_path / 'backtest_cache.json')
+
     def test_load_cache_empty(self):
         """Test cache loading when no cache exists."""
         from app.analyzers.backtest_engine import _load_cache

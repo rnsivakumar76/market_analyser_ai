@@ -14,6 +14,7 @@
       <a routerLink="/ai" routerLinkActive="active">AI Intel</a>
       <a routerLink="/analyst" routerLinkActive="active">Analyst</a>
       <a routerLink="/execution" routerLinkActive="active">Execution</a>
+      <a routerLink="/research" routerLinkActive="active">Research</a>
       @if (features.flags().scanner) { <a routerLink="/scanner" routerLinkActive="active">Scanner</a> }
       @if (features.flags().journal) { <a routerLink="/journal" routerLinkActive="active">Journal</a> }
       @if (features.flags().alerts) { <a routerLink="/alerts" routerLinkActive="active">Alerts</a> }
@@ -42,6 +43,7 @@
 
   <!-- Mobile bottom navigation -->
   <nav class="mobile-bottom-nav">
+    <a class="mbn-tab" routerLink="/research" routerLinkActive="active"><span class="mbn-label">Research</span></a>
     <a class="mbn-tab" routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{exact: true}">
       <span class="mbn-icon">📊</span><span class="mbn-label">Dashboard</span>
     </a>
