@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import random
+import math
 import threading
 from datetime import datetime, timezone
 from typing import Optional
@@ -116,7 +117,8 @@ def list_runs(symbol: Optional[str] = None, limit: int = 10) -> list:
 
 # ── Runner ───────────────────────────────────────────────────────────────────
 
-def _backtest_objective(daily_data, params_obj: dict, base_settings, analysis_params: dict):
+def _backtest_objective(daily_data, params_obj: dict, base_settings, analysis_params: dict,
+                        symbol: str = '__opt__', evaluation_start=None):
     """Run one backtest slice for a parameter set; return (expectancy, trades, sharpe, max_dd)."""
     from .analyzers.backtest_engine import get_backtest_results
     from .models import StrategySettings
@@ -132,7 +134,8 @@ def _backtest_objective(daily_data, params_obj: dict, base_settings, analysis_pa
             "risk_per_trade_percent": 1.0,
             "aggressiveness_mode": params_obj.get("aggressiveness_mode", "balanced"),
         })
-    bt = get_backtest_results("__opt__", daily_data, analysis_params, settings=settings)
+    bt = get_backtest_results(symbol, daily_data, analysis_params, settings=settings,
+                              evaluation_start=evaluation_start)
     return bt.expectancy, bt.total_trades, bt.sharpe_ratio, bt.max_drawdown_pct
 
 
@@ -146,6 +149,8 @@ def run_optimization(symbol: str, n_trials: int = 12, seed: int = 42,
     (remainder + warmup). Trials are ranked on TRAIN objective; the winner
     must also be net-positive on VALIDATION to be feasible.
     """
+    from .analyzers.backtest_engine import dataset_identity
+    from domain.constants import BACKTEST_MODEL_VERSION
     from .data_fetcher import fetch_historical_data
     from .config_loader import load_config, get_analysis_params, get_strategy_config
     from .models import StrategySettings
@@ -169,7 +174,8 @@ def run_optimization(symbol: str, n_trials: int = 12, seed: int = 42,
                 "aggressiveness_mode": "balanced",
             })
 
-    analysis_params = params or get_analysis_params(load_config())
+    analysis_params = params if params is not None else get_analysis_params(load_config())
+    dataset_id = dataset_identity(daily_data)
 
     n = max(4, min(int(n_trials), 40))
     split_idx = int(len(daily_data) * TRAIN_FRACTION)
@@ -183,12 +189,13 @@ def run_optimization(symbol: str, n_trials: int = 12, seed: int = 42,
         p = sample_params(rng)
         t = TrialResult(params=p)
         try:
-            exp_tr, tr_tr, sh_tr, _dd_tr = _backtest_objective(train_df, p, base_settings, analysis_params)
+            exp_tr, tr_tr, sh_tr, _dd_tr = _backtest_objective(train_df, p, base_settings, analysis_params, symbol=symbol)
             t.train_expectancy, t.train_trades, t.train_sharpe = exp_tr, tr_tr, sh_tr
 
             # Only validate promising train trials to save compute
             if objective_score(exp_tr, tr_tr) > float("-inf"):
-                exp_va, tr_va, sh_va, dd_va = _backtest_objective(val_df, p, base_settings, analysis_params)
+                exp_va, tr_va, sh_va, dd_va = _backtest_objective(val_df, p, base_settings, analysis_params,
+                                                                                  symbol=symbol, evaluation_start=daily_data.index[split_idx])
                 t.val_expectancy, t.val_trades, t.val_sharpe, t.val_max_drawdown = \
                     exp_va, tr_va, sh_va, dd_va
                 t.objective = objective_score(exp_va, tr_va, dd_va)
@@ -227,6 +234,22 @@ def run_optimization(symbol: str, n_trials: int = 12, seed: int = 42,
         "train_bars": len(train_df),
         "val_bars": len(val_df),
         "model_version": OPTIMIZE_MODEL_VERSION,
+        "evidence": {
+            "methodology": "single_train_validation_split",
+            "backtest_model_version": BACKTEST_MODEL_VERSION,
+            "dataset_id": dataset_id,
+            "data_start": daily_data.index[0].isoformat(),
+            "data_end": daily_data.index[-1].isoformat(),
+            "validation_start": daily_data.index[split_idx].isoformat(),
+            "validation_warmup_bars": min(split_idx, WARMUP_BARS),
+            "validation_evaluation_bars": len(daily_data) - split_idx,
+            "validation_used_for_selection": True,
+            "holdout_evaluated": False,
+            "costs_modeled": False,
+            "execution_parity": False,
+            "base_settings": base_settings.model_dump(mode='json'),
+            "analysis_params": analysis_params,
+        },
         "winner_params": winner.params if winner else None,
         "winner_val_expectancy": winner.val_expectancy if winner else None,
         "winner_val_trades": winner.val_trades if winner else None,
@@ -237,8 +260,9 @@ def run_optimization(symbol: str, n_trials: int = 12, seed: int = 42,
             {"params": t.params, "train_expectancy": t.train_expectancy,
              "train_trades": t.train_trades, "val_expectancy": t.val_expectancy,
              "val_trades": t.val_trades, "val_sharpe": t.val_sharpe,
-             "objective": t.objective, "feasible": t.feasible}
-            for t in ranked[:10]
+             "train_sharpe": t.train_sharpe, "val_max_drawdown": t.val_max_drawdown,
+             "objective": t.objective if math.isfinite(t.objective) else None, "feasible": t.feasible}
+            for t in ranked
         ],
     }
     store_run(symbol, run)

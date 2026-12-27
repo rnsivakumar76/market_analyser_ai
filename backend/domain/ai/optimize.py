@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 
-OPTIMIZE_MODEL_VERSION = "optimize-rules-v1"
+OPTIMIZE_MODEL_VERSION = "optimize-rules-v2"
 
 # Search space — only signal-relevant StrategySettings fields.
 # Risk fields (portfolio_value, risk_per_trade_percent) are NEVER optimised.

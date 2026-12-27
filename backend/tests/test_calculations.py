@@ -1233,6 +1233,83 @@ class TestPerformanceAnalyzer:
 # 11. BACKTEST ENGINE
 # ══════════════════════════════════════════════════════════════════════════════
 
+class TestBacktestEvidence:
+    @pytest.fixture
+    def research(self, monkeypatch, tmp_path):
+        from types import SimpleNamespace
+        from app.analyzers import backtest_engine as engine
+        monkeypatch.setattr(engine, 'CACHE_DIR', tmp_path)
+        monkeypatch.setattr(engine, 'CACHE_FILE', tmp_path / 'backtests.json')
+        observed = []
+        def trend(window, params):
+            observed.append(window.index[-1])
+            return SimpleNamespace(direction=Signal.BULLISH)
+        monkeypatch.setattr(engine, 'analyze_monthly_trend', trend)
+        monkeypatch.setattr(engine, 'analyze_weekly_pullback', lambda *args: None)
+        monkeypatch.setattr(engine, 'analyze_daily_strength', lambda *args: None)
+        monkeypatch.setattr(engine, 'generate_trade_signal', lambda *args, **kwargs: SimpleNamespace(trade_worthy=False, score=0))
+        data = pd.DataFrame({'Open': 100., 'High': 101., 'Low': 99., 'Close': 100., 'Volume': 1000},
+                            index=pd.date_range('2024-01-01', periods=220))
+        settings = StrategySettings(conviction_threshold=70, adx_threshold=25, atr_multiplier_tp=3.,
+                                    atr_multiplier_sl=1.5, portfolio_value=10000., risk_per_trade_percent=1.)
+        return engine, data, settings, observed
+
+    @pytest.mark.parametrize('changed', ['history', 'parameters', 'settings', 'window'])
+    def test_cache_identity_includes_all_research_inputs(self, research, changed):
+        engine, data, settings, observed = research
+        first = engine.get_backtest_results('__opt__', data, {}, settings)
+        params = {}
+        if changed == 'history':
+            data = data.copy()
+            data.iloc[0, data.columns.get_loc('Close')] = 100.25
+        elif changed == 'parameters':
+            params = {'daily': {'adx_threshold': 31}}
+        elif changed == 'settings':
+            settings = settings.model_copy(update={'portfolio_value': 20000.})
+        else:
+            data = data.iloc[5:]
+        second = engine.get_backtest_results('__opt__', data, params, settings)
+        assert len(engine._load_cache()) == 2
+        assert first.evidence.configuration_id != second.evidence.configuration_id
+
+    def test_identical_inputs_reuse_cache_and_report_limitations(self, research):
+        engine, data, settings, observed = research
+        first = engine.get_backtest_results('XAU', data, {'daily': {}, 'weekly': {}}, settings)
+        count = len(observed)
+        second = engine.get_backtest_results('XAU', data.copy(), {'weekly': {}, 'daily': {}}, settings)
+        assert len(observed) == count
+        assert first == second
+        assert first.evidence.costs_modeled is False
+        assert first.evidence.execution_parity is False
+        assert first.evidence.limitations
+        assert 'research' in first.description.lower()
+
+    def test_explicit_start_excludes_warmup_decisions_and_changes_identity(self, research):
+        engine, data, settings, observed = research
+        engine.get_backtest_results('XAU', data, {}, settings)
+        observed.clear()
+        result = engine.get_backtest_results('XAU', data, {}, settings, evaluation_start=data.index[160])
+        assert observed[0] == data.index[160]
+        assert all(timestamp >= data.index[160] for timestamp in observed)
+        assert result.evidence.warmup_bars == 160
+        assert result.evidence.evaluation_start == data.index[160].isoformat()
+        assert len(engine._load_cache()) == 2
+
+    def test_empty_data_is_insufficient_not_an_index_error(self, research):
+        engine, data, settings, observed = research
+        result = engine.get_backtest_results('XAU', data.iloc[:0], {}, settings)
+        assert result.total_trades == 0
+        assert 'Insufficient historical data' in result.description
+        assert result.evidence.evaluation_start is None
+
+    @pytest.mark.parametrize('invalid', ['reversed', 'duplicate'])
+    def test_invalid_chronology_is_rejected(self, research, invalid):
+        engine, data, settings, observed = research
+        data = data.iloc[::-1] if invalid == 'reversed' else pd.concat([data, data.iloc[-1:]])
+        with pytest.raises(ValueError, match='chronological'):
+            engine.get_backtest_results('XAU', data, {}, settings)
+
+
 class TestBacktestEngine:
     """Test backtest engine for historical performance analysis."""
 

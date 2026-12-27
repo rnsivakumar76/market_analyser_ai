@@ -82,6 +82,21 @@ class VolatilityAnalysis(BaseModel):
     volatility_regime_label: str = "Normal"
 
 
+class BacktestEvidence(BaseModel):
+    model_version: str
+    dataset_id: str
+    configuration_id: str
+    data_start: Optional[str] = None
+    data_end: Optional[str] = None
+    data_bars: int
+    warmup_bars: int
+    evaluation_start: Optional[str] = None
+    evaluation_end: Optional[str] = None
+    costs_modeled: bool = False
+    execution_parity: bool = False
+    limitations: List[str] = Field(default_factory=list)
+
+
 class BacktestAnalysis(BaseModel):
     win_rate: float
     total_trades: int
@@ -95,6 +110,7 @@ class BacktestAnalysis(BaseModel):
     max_adverse_excursion_pct: float = 0.0
     sample_size: int = 0
     expectancy: float = 0.0
+    evidence: Optional[BacktestEvidence] = None
 
 
 class TrendAnalysis(BaseModel):

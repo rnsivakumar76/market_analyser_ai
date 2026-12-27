@@ -6,7 +6,10 @@ from datetime import datetime, timedelta
 import json
 from pathlib import Path
 
-from ..models import BacktestAnalysis, Signal, CandleAnalysis, StrategySettings
+from hashlib import sha256
+from domain.constants import (BACKTEST_MODEL_VERSION, BACKTEST_MIN_BARS, BACKTEST_WARMUP_BARS,
+                              BACKTEST_EVALUATION_BARS_MAX, BACKTEST_TRAILING_ENTRY_BARS)
+from ..models import BacktestAnalysis, BacktestEvidence, Signal, CandleAnalysis, StrategySettings
 from .trend_analyzer import analyze_monthly_trend
 from .pullback_analyzer import analyze_weekly_pullback
 from .strength_analyzer import analyze_daily_strength
@@ -45,19 +48,44 @@ def _save_cache(cache):
     except Exception as e:
         logger.warning(f"Could not save backtest cache: {e}")
 
-def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str, Any], settings: StrategySettings = None) -> BacktestAnalysis:
+def dataset_identity(daily_data: pd.DataFrame) -> str:
+    columns = ['Open', 'High', 'Low', 'Close'] + (['Volume'] if 'Volume' in daily_data else [])
+    if not isinstance(daily_data.index, pd.DatetimeIndex) or daily_data.index.hasnans or not daily_data.index.is_monotonic_increasing or not daily_data.index.is_unique:
+        raise ValueError('Backtest data must have unique chronological timestamps')
+    values = daily_data.loc[:, columns].astype(float)
+    if not np.isfinite(values.to_numpy()).all():
+        raise ValueError('Backtest data must contain finite OHLCV values')
+    payload = values.to_json(orient='split', date_format='iso', date_unit='ns', double_precision=15)
+    return sha256(payload.encode()).hexdigest()
+
+
+def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str, Any], settings: StrategySettings = None, evaluation_start=None) -> BacktestAnalysis:
     """Run a historical backtest for a symbol or return cached results."""
     cache = _load_cache()
     
     # Simple cache key: symbol + day + settings hash
-    last_date = daily_data.index[-1].strftime('%Y-%m-%d')
-    if settings:
-        settings_key = "_".join(str(getattr(settings, f, "")) for f in (
-            "conviction_threshold", "adx_threshold",
-            "atr_multiplier_tp", "atr_multiplier_sl", "aggressiveness_mode"))
-    else:
-        settings_key = "default"
-    cache_key = f"{symbol}_{last_date}_{settings_key}"
+    dataset_id = dataset_identity(daily_data)
+    start_idx = max(BACKTEST_WARMUP_BARS, len(daily_data) - BACKTEST_EVALUATION_BARS_MAX)
+    if evaluation_start is not None:
+        start_idx = max(start_idx, int(daily_data.index.searchsorted(pd.Timestamp(evaluation_start))))
+    configuration = {'symbol': symbol, 'dataset_id': dataset_id, 'params': params,
+                     'settings': settings.model_dump(mode='json') if settings else None,
+                     'evaluation_start': pd.Timestamp(evaluation_start).isoformat() if evaluation_start is not None else None,
+                     'model_version': BACKTEST_MODEL_VERSION}
+    cache_key = sha256(json.dumps(configuration, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    evidence = BacktestEvidence(
+        model_version=BACKTEST_MODEL_VERSION, dataset_id=dataset_id, configuration_id=cache_key,
+        data_start=daily_data.index[0].isoformat() if len(daily_data) else None,
+        data_end=daily_data.index[-1].isoformat() if len(daily_data) else None,
+        data_bars=len(daily_data), warmup_bars=min(start_idx, len(daily_data)),
+        evaluation_start=daily_data.index[start_idx].isoformat() if start_idx < len(daily_data) - BACKTEST_TRAILING_ENTRY_BARS else None,
+        evaluation_end=daily_data.index[-1].isoformat() if start_idx < len(daily_data) - BACKTEST_TRAILING_ENTRY_BARS else None,
+        limitations=['Simplified daily proxy; not canonical execution replay.',
+                     'Synthetic candle trigger, bullish benchmark and relaxed entry threshold.',
+                     'Spread, slippage and financing are not modeled.',
+                     'Unresolved trades are omitted; overlapping trades are possible.',
+                     'ATR exits differ from canonical TradePlan; intrabar gaps are not modeled.',
+                     'Trade-return Sharpe is not a calendar-time account Sharpe.'])
     
     if cache_key in cache:
         logger.info(f"Using cached backtest results for {symbol}")
@@ -66,11 +94,11 @@ def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str
     logger.info(f"Running new backtest for {symbol}...")
     
     # We need at least 100 days of data to start a window (for MAs and ATR)
-    if len(daily_data) < 150:
+    if len(daily_data) < BACKTEST_MIN_BARS:
         return BacktestAnalysis(
             win_rate=0.0, total_trades=0, profit_factor=0.0, 
             avg_win=0.0, avg_loss=0.0, 
-            description="Insufficient historical data for backtesting."
+            description="Insufficient historical data for backtesting.", evidence=evidence
         )
 
     trades = []
@@ -78,10 +106,9 @@ def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str
 
     # Step through data (starting after we have enough for MAs)
     # To keep it fast, we'll only check the last 400 trading days
-    start_idx = max(100, len(daily_data) - 400)
     
     idx = start_idx
-    while idx < len(daily_data) - 10:
+    while idx < len(daily_data) - BACKTEST_TRAILING_ENTRY_BARS:
         # Window of data UP TO current index
         window = daily_data.iloc[max(0, idx-150):idx+1]
         
@@ -173,7 +200,7 @@ def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str
         results = BacktestAnalysis(
             win_rate=0.0, total_trades=0, profit_factor=0.0,
             avg_win=0.0, avg_loss=0.0, sample_size=0,
-            description="Historical Edge: No high-probability setups identified in the 1-year window."
+            description="Historical research proxy: no completed setups in the evaluated window; not evidence of profitability."
         )
     else:
         wins = [t for t in trades if t > 0]
@@ -217,11 +244,8 @@ def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str
         # MAE: tracked per trade during backtest (mae_trades list from loop above)
         avg_mae = round(float(np.mean(mae_trades)) * 100, 2) if mae_trades else 0.0
 
-        desc = f"Historical Performance (1yr): {win_rate:.1f}% win rate over {total} trades. "
-        if win_rate < 45:
-            desc += "⚠️ Caution: Low historical success for this strategy/asset combo."
-        else:
-            desc += "✅ Solid historical performance for this setup."
+        desc = (f"Historical research proxy: {win_rate:.1f}% win rate over {total} completed simulated trades. "
+                "Before costs; simplified rules and omitted unresolved trades prevent profitability or execution claims.")
 
         results = BacktestAnalysis(
             win_rate=round(win_rate, 1),
@@ -239,7 +263,8 @@ def get_backtest_results(symbol: str, daily_data: pd.DataFrame, params: Dict[str
         )
 
     # Save to cache
-    cache[cache_key] = results.dict()
+    results.evidence = evidence
+    cache[cache_key] = results.model_dump(mode='json')
     _save_cache(cache)
     
     return results
