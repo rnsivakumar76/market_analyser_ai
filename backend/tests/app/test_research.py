@@ -182,6 +182,9 @@ def test_complete_replay_response_is_scoped_and_has_no_writes(client,monkeypatch
     assert result['read_only'] and not result['order_submitted']
     assert all(len(value)==64 for value in result['dataset_ids'].values())
     assert all(point['result'] in ('blocked','incomplete') for point in result['candidate_points'])
+    assert result['coverage']['execution']['completed_warmup_bars'] == 95
+    assert result['coverage']['execution']['evaluation_bars'] == 4
+    assert result['timeframes']['execution'] == '1h'
 
 
 def test_saved_snapshot_is_owner_scoped_and_rejects_unsupported_policy(client,monkeypatch):
@@ -203,3 +206,65 @@ def test_replay_refuses_future_or_oversized_interval(monkeypatch):
     body=request().model_copy(update={'end':datetime(2100,1,1,tzinfo=timezone.utc)})
     with pytest.raises(ValueError,match='past interval'):
         research.run_replay(body,'owner')
+
+
+def test_history_is_end_anchored_and_partial_interval_is_prominent(client, monkeypatch):
+    cfg={'strategy':settings().model_dump(),'instruments':[{'symbol':'BTC'}]}
+    monkeypatch.setattr(research.config_loader,'load_config',lambda **kwargs:cfg)
+    monkeypatch.setattr(research.config_loader,'get_analysis_params',lambda cfg:{})
+    monkeypatch.setattr(research,'ANALYSIS_TIMEFRAMES',{'short_term':{key:('1h',30) for key in ('macro','pullback','execution')}})
+    calls=[]
+    def fetch(*args,**kwargs):
+        calls.append(kwargs)
+        return candles(101)
+    monkeypatch.setattr('app.data_fetcher.fetch_historical_data',fetch)
+    body=request().model_copy(update={'end':datetime(2024,1,7,tzinfo=timezone.utc)})
+    result=client.post('/api/research/replay',json=body.model_dump(mode='json'))
+    assert result.status_code==200,result.text
+    assert all(call['end_date'].year==2024 and call['end_date']>body.end for call in calls)
+    assert all(call['days']>=30 for call in calls)
+    assert any('PARTIAL COVERAGE' in warning for warning in result.json()['coverage_warnings'])
+    assert any('2024-01-06' in warning for warning in result.json()['coverage_warnings'])
+
+
+def test_exact_blockers_distance_and_hindsight_do_not_approve_entries(monkeypatch):
+    from app.models import TradePlan
+    plan=TradePlan(direction='short',entry=110,stop_loss=112,take_profit_1=108,take_profit_2=106,
+                   take_profit_3=104,risk_reward=3,is_actionable=False,entry_basis='pending',entry_ready=False)
+    monkeypatch.setattr(research,'price_signal',lambda *args:(
+        SimpleNamespace(trade_worthy=False,score=-90,execution_state='conditional',reasons=['Monthly downtrend','Daily momentum'],
+                        entry_blockers=['Primary trend and execution momentum disagree']),
+        plan,SimpleNamespace(adx=50),SimpleNamespace(quality_score=70)))
+    data={key:candles() for key in ('macro','pullback','execution')}
+    points=research.replay_points(data,{key:('1h',30) for key in data},request(),settings(),ReplaySession(),{})
+    assert points[0].entry_blockers==['Primary trend and execution momentum disagree']
+    assert points[0].entry_distance==9
+    assert points[0].entry_tolerance>0
+    assert points[0].reference_reached_later is False
+    assert points[-1].reference_reached_later is None
+    assert '1h downtrend' in points[0].reasons
+    assert all(point.result=='blocked' for point in points)
+    assert 'Price proximity blocked' in next(check.detail for check in points[0].checks if check.name=='Canonical entry')
+
+
+def test_different_strategy_preserves_saved_snapshot_and_is_not_an_applicable_candidate(client,monkeypatch):
+    base=settings().model_copy(update={'conviction_threshold':80})
+    cfg={'strategy':settings().model_dump(),'instruments':[{'symbol':'BTC'}]}
+    monkeypatch.setattr(research.config_loader,'load_config',lambda **kwargs:cfg)
+    monkeypatch.setattr(research.config_loader,'get_analysis_params',lambda cfg:{})
+    frames={key:('1h',30) for key in ('macro','pullback','execution')}
+    monkeypatch.setattr(research,'ANALYSIS_TIMEFRAMES',{'short_term':frames,'intraday':frames})
+    monkeypatch.setattr('app.data_fetcher.fetch_historical_data',lambda *args,**kwargs:candles())
+    saved={**ReplaySession(timezone='Asia/Singapore').model_dump(),'strategy_settings':base.model_dump(),
+           'symbol':'BTC','mode':'short_term','level_policy_version':research.EXEC_LEVEL_POLICY_VERSION,'name':'Saved BTC','version':3}
+    monkeypatch.setattr('app.automation.load_plan',lambda *args:saved)
+    body=request().model_dump(mode='json');body.update(plan_id='source123',comparison_mode='intraday')
+    response=client.post('/api/research/replay',json=body)
+    assert response.status_code==200,response.text
+    result=response.json();other=result['strategy_comparison']
+    assert other['mode']=='intraday' and result['mode']=='short_term'
+    assert other['baseline']==result['baseline']
+    assert other['baseline']['conviction_threshold']==80
+    assert other['baseline_session']['timezone']=='Asia/Singapore'
+    assert other['candidate'] is None and other['strategy_comparison'] is None
+    assert 'different-strategy' in other['source']

@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 import os
 import threading
 import time
@@ -147,7 +148,7 @@ class OandaFetcher:
         count = int(max(1, days * bars_per_day[interval]))
         return min(count, 5000)
 
-    def _request_candles(self, instrument: str, interval: str, days: int) -> Dict:
+    def _request_candles(self, instrument: str, interval: str, days: int, end_date: Optional[datetime] = None, start_date: Optional[datetime] = None) -> Dict:
         self._rate_limit_wait()
         url = f"{self.base_url}/v3/accounts/{self.account_id}/instruments/{instrument}/candles"
         params = {
@@ -156,14 +157,22 @@ class OandaFetcher:
             "count": self._count_for_interval(interval, days),
             "smooth": "false",
         }
+        if end_date is not None:
+            params['to'] = end_date.isoformat()
+        if start_date is not None:
+            params['from'] = start_date.isoformat()
+            params.pop('count', None)
         response = self.session.get(url, params=params, timeout=30)
         response.raise_for_status()
         return response.json()
 
-    def fetch_historical_data(self, symbol: str, days: int = 90, interval: str = "D") -> pd.DataFrame:
+    def fetch_historical_data(self, symbol: str, days: int = 90, interval: str = "D", end_date: Optional[datetime] = None, start_date: Optional[datetime] = None) -> pd.DataFrame:
         oanda_interval = self._normalize_interval(interval)
         instrument = self.get_symbol_mapping(symbol)
-        response = self._request_candles(instrument, oanda_interval, days)
+        date_args = {'end_date': end_date} if end_date is not None else {}
+        if start_date is not None:
+            date_args['start_date'] = start_date
+        response = self._request_candles(instrument, oanda_interval, days, **date_args)
         df = self._normalize_df(response)
         if df.empty:
             raise ValueError(f"OANDA returned no candles for {instrument}")

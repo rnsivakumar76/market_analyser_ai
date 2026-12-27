@@ -839,6 +839,7 @@ class ReplayRequest(BaseModel):
     plan_id: Optional[str] = Field(default=None, pattern=r'^[a-zA-Z0-9]+$')
     session: ReplaySession = Field(default_factory=ReplaySession)
     candidate: Optional[ReplayParameters] = None
+    comparison_mode: Optional[Literal['long_term', 'short_term', 'intraday']] = None
 
     model_config = {'extra': 'forbid'}
 
@@ -860,6 +861,19 @@ class ReplayPoint(BaseModel):
     checks: List[ReplayCheck]
     reasons: List[str] = Field(default_factory=list)
     trade_plan: Optional[TradePlan] = None
+    entry_blockers: List[str] = Field(default_factory=list)
+    entry_distance: Optional[float] = None
+    entry_tolerance: Optional[float] = None
+    reference_reached_later: Optional[bool] = None
+
+
+class ReplayCoverage(BaseModel):
+    timeframe: str
+    first_candle: Optional[str] = None
+    last_candle: Optional[str] = None
+    completed_warmup_bars: int
+    evaluation_bars: int
+    largest_opening_gap_seconds: Optional[float] = None
 
 
 class ReplayResponse(BaseModel):
@@ -876,6 +890,11 @@ class ReplayResponse(BaseModel):
     candidate: Optional[ReplayParameters] = None
     baseline_session: ReplaySession
     dataset_ids: Dict[str, str]
+    coverage: Dict[str, ReplayCoverage] = Field(default_factory=dict)
+    coverage_warnings: List[str] = Field(default_factory=list)
+    research_findings: List[str] = Field(default_factory=list)
+    strategy_comparison: Optional['ReplayResponse'] = None
+    timeframes: Dict[str, str] = Field(default_factory=dict)
     requested_start: AwareDatetime
     requested_end: AwareDatetime
     analysis_params: Dict[str, Any]

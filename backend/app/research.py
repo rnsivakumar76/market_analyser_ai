@@ -1,12 +1,15 @@
 import uuid
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from math import ceil
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from domain.constants import (ANALYSIS_TIMEFRAMES, REPLAY_MAX_CHECKS, REPLAY_MAX_DAYS,
-                              REPLAY_MIN_CONTEXT_BARS, REPLAY_VERSION, EXEC_LEVEL_POLICY_VERSION)
+                              REPLAY_MIN_CONTEXT_BARS, REPLAY_VERSION, EXEC_LEVEL_POLICY_VERSION,
+                              REPLAY_INTERVAL_DAYS, REPLAY_HISTORY_BUFFER_BARS)
+from domain.trading.practice import entry_reference_diagnostics
 from domain.trading.practice import inside_session
 from . import config_loader, execution_config, execution_diagnostics as diagnostics
 from .models import (ReplayRequest, ReplayResponse, ReplayParameters, ReplaySession,
@@ -102,6 +105,7 @@ def replay_points(data, frames, request, settings, session, params):
     if len(times) > REPLAY_MAX_CHECKS:
         raise ValueError(f'Select a shorter interval: at most {REPLAY_MAX_CHECKS} candle checks per replay')
     points = []
+    labels = {'Monthly': frames['macro'][0], 'Weekly': frames['pullback'][0], 'Daily': frames['execution'][0]}
     for stamp in times:
         diagnostics.request_timeout(1)
         windows = {key: frame.loc[ends[key] <= stamp] for key, frame in data.items()}
@@ -111,27 +115,46 @@ def replay_points(data, frames, request, settings, session, params):
         active = inside_session(local, session.weekdays, session.start_time, session.end_time)
         signal, plan, strength, quality = price_signal(windows, params, settings, request.mode, request.symbol)
         direction = plan.direction if plan else 'neutral'
+        blockers = list(getattr(signal, 'entry_blockers', []))
+        reasons = list(signal.reasons)
+        for legacy, actual in labels.items():
+            reasons = [reason.replace(legacy, actual) for reason in reasons]
+            blockers = [reason.replace(legacy, actual) for reason in blockers]
+        entry_detail = 'No canonical plan'
+        tolerance, distance = None, None
+        if plan:
+            distance, tolerance, proximity = entry_reference_diagnostics(plan.entry, float(windows['execution']['Close'].iloc[-1]))
+            entry_detail = (f'Price proximity {"passed" if proximity else "blocked"}: distance {distance:.4f}, tolerance {tolerance:.4f}. '
+                            f'Overall actionability {plan.is_actionable}. ' + '; '.join(blockers + plan.validation_errors))
         checks = [
             ReplayCheck(name='Session', status='passed' if active else 'blocked', detail=f'{session.start_time}–{session.end_time} {session.timezone}'),
             ReplayCheck(name='Price signal', status='passed' if signal.trade_worthy else 'blocked', detail=f'Score {signal.score}; state {signal.execution_state}'),
             ReplayCheck(name='Setup quality', status='passed' if quality.quality_score >= session.minimum_quality else 'blocked', detail=f'{quality.quality_score} / minimum {session.minimum_quality}; conditional on missing context'),
             ReplayCheck(name='Direction', status='passed' if session.direction == 'either' or session.direction == direction else 'blocked', detail=f'{direction}; allowed {session.direction}'),
-            ReplayCheck(name='Canonical entry', status='passed' if plan and plan.is_actionable else 'blocked', detail=plan.entry_basis if plan else 'No actionable canonical plan'),
+            ReplayCheck(name='Canonical entry', status='passed' if plan and plan.is_actionable else 'blocked', detail=entry_detail),
             ReplayCheck(name='Historical context & execution', status='unknown', detail='News, benchmark, guardrails, broker quote, sizing, exposure, authorization and fills not reconstructed'),
         ]
         points.append(ReplayPoint(checked_at=stamp.isoformat(), price=float(windows['execution']['Close'].iloc[-1]),
                                   score=signal.score, adx=strength.adx, quality=quality.quality_score, direction=direction,
                                   result='blocked' if any(check.status == 'blocked' for check in checks) else 'incomplete',
-                                  checks=checks, reasons=signal.reasons, trade_plan=plan))
+                                  checks=checks, reasons=reasons, trade_plan=plan, entry_blockers=blockers,
+                                  entry_distance=distance, entry_tolerance=tolerance))
+    for point in points:
+        future = data['execution'].loc[(data['execution'].index >= pd.Timestamp(point.checked_at)) &
+                                       (ends['execution'] <= pd.Timestamp(request.end))]
+        if point.trade_plan and not future.empty:
+            point.reference_reached_later = bool(((future.Low <= point.trade_plan.entry) & (future.High >= point.trade_plan.entry)).any())
     return points
 
 
-def run_replay(body, user_id):
+def run_replay(body, user_id, snapshot_override=None):
     from .data_fetcher import fetch_historical_data
     from .automation import load_plan
     now = datetime.now(timezone.utc)
     if not body.start < body.end <= now or (body.end - body.start).total_seconds() > REPLAY_MAX_DAYS * 86400:
         raise ValueError(f'Select a past interval of at most {REPLAY_MAX_DAYS} days')
+    if body.comparison_mode == body.mode:
+        raise ValueError('Choose a different strategy mode for the separately labelled comparison')
     cfg = config_loader.load_config(user_id=user_id)
     if body.symbol not in [item['symbol'] for item in cfg.get('instruments', [])]:
         raise ValueError('Select a watched instrument')
@@ -146,13 +169,37 @@ def run_replay(body, user_id):
         settings = StrategySettings(**saved['strategy_settings'])
         session = ReplaySession(**{key: saved[key] for key in ReplaySession.model_fields})
         source, version = saved['name'], saved['version']
+    if snapshot_override is not None:
+        settings, session, source, version = snapshot_override[:4]
+        source = f'{source} — different-strategy research copy ({body.mode}); not the saved plan'
     frames = ANALYSIS_TIMEFRAMES[body.mode]
-    data, identities = {}, {}
+    data, identities, coverage, warnings = {}, {}, {}, []
     for key, (interval, days) in frames.items():
+        import pandas as pd
         diagnostics.request_timeout(1)
-        frame = fetch_historical_data(body.symbol, days=days, interval=interval)
+        period_days = REPLAY_INTERVAL_DAYS[interval]
+        fetch_end = min(now, body.end + timedelta(days=period_days * REPLAY_HISTORY_BUFFER_BARS))
+        history_days = ceil(max(days, period_days * (REPLAY_MIN_CONTEXT_BARS + REPLAY_HISTORY_BUFFER_BARS)) +
+                            (fetch_end - body.start).total_seconds() / timedelta(days=1).total_seconds())
+        frame = fetch_historical_data(body.symbol, days=history_days, interval=interval, end_date=fetch_end,
+                                      start_date=fetch_end - timedelta(days=history_days))
         data[key], identities[key] = prepare_data(frame)
-    params = config_loader.get_analysis_params(cfg)
+        frame = data[key]
+        ends = candle_ends(frame.index, interval)
+        evaluated = ends[(ends >= pd.Timestamp(body.start)) & (ends <= pd.Timestamp(body.end))]
+        gaps = frame.index.to_series().diff().dt.total_seconds()
+        coverage[key] = dict(timeframe=interval, first_candle=frame.index[0].isoformat(), last_candle=frame.index[-1].isoformat(),
+                             completed_warmup_bars=int((ends < pd.Timestamp(body.start)).sum()), evaluation_bars=len(evaluated),
+                             largest_opening_gap_seconds=None if gaps.dropna().empty else float(gaps.max()))
+        if gaps.max() > timedelta(days=period_days).total_seconds():
+            warnings.append(f'{key} ({interval}) has opening gaps; market closures versus missing data are not verified.')
+        if key == 'execution':
+            if len(evaluated) == 0 or evaluated[0] - pd.Timestamp(body.start) > pd.Timedelta(days=period_days) or pd.Timestamp(body.end) - evaluated[-1] > pd.Timedelta(days=period_days):
+                warnings.append('PARTIAL COVERAGE: execution checks do not span the requested interval. Do not infer decisions in missing periods.')
+            missing_days = sorted(set(pd.date_range(body.start.date(), body.end.date(), freq='D').strftime('%Y-%m-%d')) - set(evaluated.strftime('%Y-%m-%d')))
+            if missing_days:
+                warnings.append('UTC dates without evaluated checks (not proof of a defect or closed market): ' + ', '.join(missing_days))
+    params = snapshot_override[4] if snapshot_override is not None else config_loader.get_analysis_params(cfg)
     baseline = ReplayParameters(**{key: getattr(settings, key) for key in ReplayParameters.model_fields})
     baseline_points = replay_points(data, frames, body, settings, session, params)
     candidate_points = []
@@ -164,12 +211,24 @@ def run_replay(body, user_id):
         changed = sum(a.result != b.result or a.score != b.score for a, b in zip(baseline_points, candidate_points))
         comparison.append(f'{changed} checks changed score or classification; incomplete checks are not executable entries.')
         comparison.append('No profitability recommendation: costs, trade outcomes and independent validation are unavailable.')
+    strategy_comparison = None
+    if body.comparison_mode and body.comparison_mode != body.mode:
+        other = body.model_copy(update={'mode': body.comparison_mode, 'plan_id': None, 'candidate': None, 'comparison_mode': None})
+        strategy_comparison = run_replay(other, user_id, snapshot_override=(settings, session, source, version, params))
     return ReplayResponse(run_id=uuid.uuid4().hex, methodology=REPLAY_VERSION, source=source, source_version=version,
                           symbol=body.symbol, mode=body.mode, broker=execution_config.broker(), environment=execution_config.environment(),
                           baseline=baseline, candidate=body.candidate, baseline_session=session, dataset_ids=identities,
                           requested_start=body.start, requested_end=body.end, analysis_params=params,
                           provider=os.environ.get('DATA_PROVIDER', 'oanda'), limitations=LIMITATIONS,
-                          baseline_points=baseline_points, candidate_points=candidate_points, comparison=comparison)
+                          baseline_points=baseline_points, candidate_points=candidate_points, comparison=comparison,
+                          strategy_comparison=strategy_comparison,
+                          coverage=coverage, coverage_warnings=warnings, timeframes={key:value[0] for key,value in frames.items()},
+                          research_findings=[
+                              f'{sum(not point.trade_plan.entry_ready for point in baseline_points if point.trade_plan)} checks have distant canonical entry references. No distance safeguard was relaxed.',
+                              f'{sum(point.reference_reached_later is True for point in baseline_points)} fixed references were subsequently touched by a completed candle within this run. This is hindsight-only, not fills or permission to enter.',
+                              'Compare Short-term versus Intraday as separately labelled strategies using the same preselected interval and session. Neither is recommended without costs and independent validation.',
+                              'Trend/momentum conflicts and exact signal blockers are exported per check. Numeric threshold reductions cannot resolve an opposing directional bias.',
+                          ])
 
 
 @router.post('/replay', response_model=ReplayResponse)

@@ -8,17 +8,20 @@ export interface ReplaySession { timezone: string; weekdays: number[]; start_tim
 export interface ReplayPoint {
   checked_at: string; price: number; score: number | null; adx: number | null; quality: number | null;
   direction: string; result: 'blocked' | 'incomplete'; reasons: string[];
+  entry_blockers?: string[]; entry_distance?: number|null; entry_tolerance?: number|null; reference_reached_later?: boolean|null;
   checks: {name: string; status: 'passed' | 'blocked' | 'unknown'; detail: string}[];
 }
 export interface ReplayRequest {
   symbol: string; mode: string; start: string; end: string; plan_id?: string;
-  session: ReplaySession; candidate?: ReplayParameters;
+  session: ReplaySession; candidate?: ReplayParameters; comparison_mode?: string;
 }
 export interface ReplayResult {
   run_id: string; methodology: string; source: string; source_version: number | null;
   symbol: string; mode: string; broker: string; environment: string; baseline: ReplayParameters;
   candidate: ReplayParameters | null; baseline_session: ReplaySession; provider: string;
   dataset_ids: Record<string, string>; limitations: string[];
+  coverage_warnings?: string[]; research_findings?: string[]; timeframes?: Record<string,string>; strategy_comparison?: ReplayResult|null;
+  coverage?: Record<string,{timeframe:string;first_candle:string;last_candle:string;completed_warmup_bars:number;evaluation_bars:number;largest_opening_gap_seconds:number|null}>;
   baseline_points: ReplayPoint[]; candidate_points: ReplayPoint[]; comparison: string[];
 }
 export interface ResearchDraft { plan: AutomationPlan; parameters: ReplayParameters; }

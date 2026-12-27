@@ -63,6 +63,27 @@ describe('Strategy Replay workspace',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();fixture.componentInstance.run(true);
     expect(research.replay).not.toHaveBeenCalled();expect(fixture.componentInstance.error()).toBeTruthy();
   });
+  it('defaults to a matching enabled saved plan and preserves its Singapore session',()=>{
+    api.getAutomationPlans.and.returnValue(of({plans:[{plan_id:'btc123',symbol:'BTC',mode:'short_term',state:'ARMED',
+      timezone:'Asia/Singapore',weekdays:[0,1,2,3,4,5,6],start_time:'08:00',end_time:'17:00',direction:'either',minimum_quality:60,strategy_settings:settings} as any]}));
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();
+    expect(fixture.componentInstance.planId).toBe('btc123');expect(fixture.componentInstance.session.timezone).toBe('Asia/Singapore');
+    fixture.componentInstance.run(false);
+    expect(research.replay.calls.mostRecent().args[0].plan_id).toBe('btc123');
+    expect(api.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+  it('renders partial coverage and exact blockers prominently and requests a separately labelled strategy',()=>{
+    research.replay.and.returnValue(of({...replay,coverage_warnings:['PARTIAL COVERAGE: missing dates'],
+      baseline_points:[{...replay.baseline_points[0],entry_blockers:['Primary trend and execution momentum disagree'],entry_distance:9,entry_tolerance:.2}],
+      strategy_comparison:{...replay,mode:'intraday',candidate:null}}));
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();
+    fixture.componentInstance.comparisonMode='intraday';fixture.componentInstance.run(false);fixture.detectChanges();
+    expect(research.replay.calls.mostRecent().args[0].comparison_mode).toBe('intraday');
+    expect(fixture.nativeElement.textContent).toContain('PARTIAL COVERAGE');
+    expect(fixture.nativeElement.textContent).toContain('Primary trend and execution momentum disagree');
+    expect(fixture.nativeElement.textContent).toContain('Different strategy comparison');
+    expect(research.apply).not.toHaveBeenCalled();
+  });
   for(const width of [375,1280]){
     it(`fits a ${width}px host without full-page overflow`,()=>{
       const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();fixture.componentInstance.run(true);fixture.detectChanges();

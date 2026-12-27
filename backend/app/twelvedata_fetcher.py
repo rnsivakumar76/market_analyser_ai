@@ -7,6 +7,7 @@ import time
 import os
 import threading
 from .config_loader import load_config
+from domain.constants import REPLAY_PROVIDER_MAX_BARS
 
 logger = logging.getLogger(__name__)
 
@@ -234,8 +235,18 @@ class TwelveDataFetcher:
             except: continue
         return results
 
-    def fetch_historical_data(self, symbol: str, days: int = 90, interval: str = "1day") -> pd.DataFrame:
+    def fetch_historical_data(self, symbol: str, days: int = 90, interval: str = "1day", end_date: Optional[datetime] = None, start_date: Optional[datetime] = None) -> pd.DataFrame:
         """Fetch single symbol historical data with ETF fallback."""
+        if end_date is not None:
+            self._rate_limit_wait()
+            date_args = {'end_date': end_date.isoformat()}
+            if start_date is not None:
+                date_args['start_date'] = start_date.isoformat()
+            data = self.client.time_series(symbol=self.get_symbol_mapping(symbol), interval=self._normalize_interval(interval),
+                                           outputsize=REPLAY_PROVIDER_MAX_BARS, timezone='UTC', **date_args).as_pandas()
+            if data is None or data.empty:
+                raise ValueError('No primary-instrument historical data for requested end date; research never substitutes an ETF')
+            return self._normalize_df(data)
         try:
             return self._fetch_single(self.get_symbol_mapping(symbol), interval, days)
         except Exception as e:

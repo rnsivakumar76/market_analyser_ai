@@ -46,7 +46,8 @@ def fetch_historical_data(
     symbol: str,
     days: int = 90,
     interval: str = "1day",
-    end_date: Optional[datetime] = None
+    end_date: Optional[datetime] = None,
+    start_date: Optional[datetime] = None
 ) -> pd.DataFrame:
     """Fetch historical OHLCV data via the configured market-data provider."""
     fetcher = get_market_data_fetcher()
@@ -59,7 +60,10 @@ def fetch_historical_data(
         normalized_interval = fetcher._normalize_interval(interval)
         logger.info(f"[FETCH] {symbol} interval={interval}->{normalized_interval} days={days}")
 
-        df = fetcher.fetch_historical_data(symbol, days=days, interval=normalized_interval)
+        date_args = {'end_date': end_date} if end_date is not None else {}
+        if start_date is not None:
+            date_args['start_date'] = start_date
+        df = fetcher.fetch_historical_data(symbol, days=days, interval=normalized_interval, **date_args)
         if not df.empty:
             logger.info(f"[FETCH] {symbol} OK: {len(df)} bars, latest={df.index[-1].date() if hasattr(df.index[-1], 'date') else df.index[-1]}")
             return df

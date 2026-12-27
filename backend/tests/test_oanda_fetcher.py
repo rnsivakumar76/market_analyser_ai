@@ -130,3 +130,45 @@ def test_provider_selection_returns_oanda(monkeypatch):
 
     assert isinstance(selected, OandaFetcher)
     assert selected.environment == "live"
+
+
+def test_requested_historical_end_is_forwarded_to_provider(fetcher):
+    from datetime import datetime, timezone
+    fetcher.session=MagicMock()
+    fetcher.session.get.return_value=_response({'candles':[]})
+    end=datetime(2024,1,5,tzinfo=timezone.utc)
+    fetcher._request_candles('BTC_USD','H1',60,end_date=end)
+    assert fetcher.session.get.call_args.kwargs['params']['to']==end.isoformat()
+    assert fetcher.session.get.call_args.kwargs['params']['count']==1440
+    start=datetime(2023,12,1,tzinfo=timezone.utc)
+    fetcher._request_candles('BTC_USD','H1',60,end_date=end,start_date=start)
+    params=fetcher.session.get.call_args.kwargs['params']
+    assert params['from']==start.isoformat() and params['to']==end.isoformat()
+    assert 'count' not in params
+
+
+def test_provider_neutral_fetch_forwards_end_date_without_using_latest(monkeypatch):
+    from datetime import datetime, timezone
+    from app import data_fetcher
+    provider=MagicMock(api_key='fixture',provider_name='fixture')
+    provider._normalize_interval.return_value='H1'
+    provider.fetch_historical_data.return_value=pd.DataFrame({'Close':[100]},index=pd.date_range('2024-01-01',periods=1))
+    monkeypatch.setattr(data_fetcher,'get_market_data_fetcher',lambda:provider)
+    end=datetime(2024,1,5,tzinfo=timezone.utc)
+    data_fetcher.fetch_historical_data('BTC',days=60,interval='1h',end_date=end)
+    provider.fetch_historical_data.assert_called_once_with('BTC',days=60,interval='H1',end_date=end)
+
+
+def test_twelve_data_dated_research_uses_primary_symbol_and_no_etf_fallback(monkeypatch):
+    from datetime import datetime, timezone
+    from app.twelvedata_fetcher import TwelveDataFetcher
+    provider=TwelveDataFetcher.__new__(TwelveDataFetcher)
+    provider.client=MagicMock()
+    monkeypatch.setattr(provider,'_rate_limit_wait',lambda:None)
+    provider.client.time_series.return_value.as_pandas.return_value=pd.DataFrame()
+    end=datetime(2024,1,5,tzinfo=timezone.utc)
+    with pytest.raises(ValueError,match='never substitutes an ETF'):
+        provider.fetch_historical_data('BTC',end_date=end)
+    provider.client.time_series.assert_called_once()
+    assert provider.client.time_series.call_args.kwargs['symbol']=='BTC/USD'
+    assert provider.client.time_series.call_args.kwargs['end_date']==end.isoformat()

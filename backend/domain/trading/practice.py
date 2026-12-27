@@ -19,6 +19,12 @@ def canonical_entry_check(entry, quote):
     return tolerance, abs(quote - entry) <= tolerance
 
 
+def entry_reference_diagnostics(entry, quote):
+    entry, quote = map(finite_positive, (entry, quote))
+    tolerance, ready = canonical_entry_check(entry, quote)
+    return abs(entry - quote), tolerance, ready
+
+
 def live_allocation(allocation, currency):
     if currency != EXEC_LIVE_CURRENCY:
         raise ValueError(f'Live execution requires a {EXEC_LIVE_CURRENCY} account; no assumed currency conversion is allowed')

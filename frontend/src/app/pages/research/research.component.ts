@@ -25,6 +25,7 @@ import { apiErrorMessage } from '../../services/api-error';
         <label>Instrument<input [(ngModel)]="symbol" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()" maxlength="12"></label>
         <label>Strategy mode<select [(ngModel)]="mode" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()">
           <option value="long_term">Long-term · monthly / weekly / daily</option><option value="short_term">Short-term · daily / 4h / hourly</option><option value="intraday">Intraday · 4h / hourly / 15m</option></select></label>
+        <label>Compare a different strategy (research only)<select [(ngModel)]="comparisonMode" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"><option value="">Not run</option><option value="short_term">Short-term</option><option value="intraday">Intraday</option><option value="long_term">Long-term</option></select></label>
         <label>From · UTC<input type="datetime-local" [(ngModel)]="start" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"></label>
         <label>To · UTC<input type="datetime-local" [(ngModel)]="end" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"></label>
       </div>
@@ -53,6 +54,10 @@ import { apiErrorMessage } from '../../services/api-error';
     </div> }
     @if (result(); as replay) {
     <div class="panel">
+      @for (warning of replay.coverage_warnings; track warning) { <p class="notice" role="alert">{{warning}}</p> }
+      @if (!replay.source_version) { <p class="notice">Current shared Strategy research—not a saved-plan replay. Session and timezone may differ from your enabled plan.</p> }
+      <h3>Actual data coverage · UTC</h3>
+      @for (entry of replay.coverage | keyvalue; track entry.key) { <p>{{entry.key}} · {{entry.value.timeframe}}: {{entry.value.first_candle}} → {{entry.value.last_candle}} · warmup {{entry.value.completed_warmup_bars}} · evaluation {{entry.value.evaluation_bars}} · largest opening gap {{entry.value.largest_opening_gap_seconds}} seconds</p> }
       <h2>Decision timeline · {{replay.source}} @if (replay.source_version) { · v{{replay.source_version}} }</h2>
       <p>{{replay.symbol}} · {{replay.mode}} · {{replay.broker}} / {{replay.environment}} · provider {{replay.provider}}</p>
       <div class="metrics"><div><strong>{{replay.baseline_points.length}}</strong><span>Candle-close checks</span></div><div><strong>{{blockedCount()}}</strong><span>Baseline blocked checks</span></div><div><strong>Not evaluated</strong><span>Fills, costs and profitability</span></div></div>
@@ -64,9 +69,21 @@ import { apiErrorMessage } from '../../services/api-error';
       @if (selectedPoint(); as point) {
         <h3>Baseline · {{point.checked_at | date:'medium':'UTC'}} UTC</h3>
         @for (check of point.checks; track check.name) { <p><strong>{{check.status | uppercase}} · {{check.name}}</strong> — {{check.detail}}</p> }
+        <h3>Exact signal blockers</h3>@for (blocker of point.entry_blockers; track $index) { <p>{{blocker}}</p> }
+        <p>Entry-reference distance: {{point.entry_distance}} · allowed price distance: {{point.entry_tolerance}}. Later reference touch: {{point.reference_reached_later === null || point.reference_reached_later === undefined ? 'Unknown / no later completed candles' : point.reference_reached_later ? 'Yes' : 'Not observed'}}. Hindsight only—not a fill or an entry signal.</p>
         <details><summary>Signal evidence</summary>@for (reason of point.reasons; track $index) { <p>{{reason}}</p> }</details>
         @if (replay.candidate_points[selectedIndex()]; as other) { <h3>Candidate · same timestamp</h3>@for (check of other.checks; track check.name) { <p><strong>{{check.status | uppercase}} · {{check.name}}</strong> — {{check.detail}}</p> } }
       }
+      @if (replay.strategy_comparison; as different) {
+        <h3>Different strategy comparison · {{different.mode}}</h3><p class="notice">Same baseline parameter snapshot, session and UTC interval; different timeframes and check frequency. This is not a parameter improvement, profitability test or change to your saved plan. No apply action is provided for this strategy.</p>
+        @for (warning of different.coverage_warnings; track warning) { <p class="notice">{{warning}}</p> }
+        <p>{{different.baseline_points.length}} completed-candle checks. Compare only overlapping data coverage; check counts are not trade counts.</p>
+        <div class="table-wrap"><table><thead><tr><th>UTC check</th><th>Direction</th><th>Score / ADX / quality</th><th>Result & blockers</th></tr></thead><tbody>
+          @for (other of different.baseline_points; track other.checked_at) { <tr><td>{{other.checked_at | date:'MMM d HH:mm':'UTC'}}</td><td>{{other.direction}}</td><td>{{other.score}} / {{other.adx}} / {{other.quality}}</td><td>{{other.result}}@for (check of other.checks; track check.name) { <p>{{check.name}}: {{check.status}} · {{check.detail}}</p> }</td></tr> }
+        </tbody></table></div>
+      }
+      <h3>Strategy research diagnostics</h3>
+      @for (line of replay.research_findings; track line) { <p class="notice">{{line}}</p> }
       @for (line of replay.comparison; track line) { <p class="notice">{{line}}</p> }
       <details><summary>Coverage, dataset identities and limitations</summary><p>Run {{replay.run_id}} · {{replay.methodology}}</p>@for (entry of replay.dataset_ids | keyvalue; track entry.key) { <p class="identity">{{entry.key}}: {{entry.value}}</p> }@for (line of replay.limitations; track line) { <p>{{line}}</p> }</details>
       <button (click)="download()">Download replay evidence</button>
@@ -98,7 +115,7 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
   private router = inject(Router);
   private destroyed$ = new Subject<void>();
   private workspaceChanged$ = new Subject<void>();
-  workspace = 'capital:practice'; planId = ''; symbol = 'BTC'; mode = 'short_term';
+  workspace = 'capital:practice'; planId = ''; symbol = 'BTC'; mode = 'short_term'; comparisonMode = '';
   end = new Date(Date.now() - 3600000).toISOString().slice(0,16);
   start = new Date(Date.now() - 25 * 3600000).toISOString().slice(0,16);
   session: ReplaySession = {timezone: 'UTC', weekdays: [0,1,2,3,4,5,6], start_time: '08:00', end_time: '17:00', minimum_quality: 60, direction: 'either'};
@@ -126,7 +143,7 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
     this.workspaceChanged$.next(); this.invalidate(); this.loaded.set(false); this.shared=null; this.plans.set([]); this.planId=''; this.error.set(''); this.loading.set(true);
     const {broker,environmentName} = this.scope();
     forkJoin({settings:this.service.getSettings(),plans:this.service.getAutomationPlans(environmentName,broker)}).pipe(timeout(25000),takeUntil(this.workspaceChanged$),takeUntil(this.destroyed$),finalize(() => this.loading.set(false))).subscribe({next:data => {
-      this.shared=data.settings; this.plans.set(data.plans.plans); this.loaded.set(true); this.selectSource();
+      this.shared=data.settings; this.plans.set(data.plans.plans); this.planId=data.plans.plans.find(plan=>plan.symbol===this.symbol && plan.state==='ARMED')?.plan_id ?? data.plans.plans.find(plan=>plan.symbol===this.symbol)?.plan_id ?? ''; this.loaded.set(true); this.selectSource();
     },error:err => this.error.set(apiErrorMessage(err,'Cannot load this research workspace. No settings changed.'))});
   }
   selectSource() {
@@ -142,7 +159,7 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
     const start=new Date(`${this.start}Z`),end=new Date(`${this.end}Z`);
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start>=end) {this.error.set('Select a valid UTC interval.');return;}
     const {broker,environmentName}=this.scope(); this.busy.set(true);
-    this.research.replay({symbol:this.symbol.toUpperCase(),mode:this.mode,start:start.toISOString(),end:end.toISOString(),plan_id:this.planId || undefined,session:{...this.session},candidate:compare ? {...this.candidate} : undefined},broker,environmentName).pipe(timeout(30000),takeUntil(this.workspaceChanged$),takeUntil(this.destroyed$),finalize(() => this.busy.set(false))).subscribe({next:result=>{this.result.set(result);this.selectedIndex.set(0);},error:err=>this.error.set(apiErrorMessage(err,'Replay failed; no settings or plan changed.'))});
+    this.research.replay({symbol:this.symbol.toUpperCase(),mode:this.mode,start:start.toISOString(),end:end.toISOString(),plan_id:this.planId || undefined,session:{...this.session},comparison_mode:this.comparisonMode || undefined,candidate:compare ? {...this.candidate} : undefined},broker,environmentName).pipe(timeout(30000),takeUntil(this.workspaceChanged$),takeUntil(this.destroyed$),finalize(() => this.busy.set(false))).subscribe({next:result=>{this.result.set(result);this.selectedIndex.set(0);},error:err=>this.error.set(apiErrorMessage(err,'Replay failed; no settings or plan changed.'))});
   }
   apply() {
     const candidate=this.result()?.candidate;
