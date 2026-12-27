@@ -14,7 +14,7 @@ import { apiErrorMessage } from '../../services/api-error';
         <label>Account workspace<select [ngModel]="scope()" (ngModelChange)="selectScope($event)">
           <option value="oanda:practice">OANDA · practice</option><option value="oanda:live">OANDA · LIVE — real money</option>
           <option value="capital:practice">Capital.com · demo</option>
-        </select></label><button (click)="refresh()" [disabled]="accountLoading() || recordsLoading()">Refresh overview</button>
+        </select></label><a routerLink="/analyst">Market Analysis → Analyst</a><button (click)="refresh()" [disabled]="accountLoading() || recordsLoading()">Refresh overview</button>
       </header>
       <p class="context"><strong>{{ environment() === 'live' ? 'LIVE — REAL MONEY' : 'PRACTICE / DEMO' }}</strong> · {{ broker() === 'capital' ? 'Capital.com' : 'OANDA' }} · Account {{ account()?.account_id || records()?.account_id || 'not verified' }} · {{ account()?.currency || 'currency unavailable' }}</p>
       @if (accountError()) { <p role="alert" class="warning">Account: {{ accountError() }}</p> }

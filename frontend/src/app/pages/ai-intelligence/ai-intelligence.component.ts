@@ -46,7 +46,7 @@ interface RegimeGroup {
     }
     @if (store.instruments().length === 0) {
       <div class="ai-empty">
-        @if (store.loading()) { Running analysis… } @else { No analysis data yet — visit the Dashboard first. }
+        @if (store.loading()) { Running analysis… } @else { No analysis data yet — visit Analyst → Market Analysis first. }
       </div>
     } @else {
 

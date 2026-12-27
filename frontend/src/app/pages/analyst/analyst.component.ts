@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { MarketAnalyzerService, WeeklyReport } from '../../services/market-analyzer.service';
 import { MarkdownPipe } from '../../pipes/markdown.pipe';
 import { apiErrorMessage } from '../../services/api-error';
+import { DashboardPageComponent } from '../dashboard/dashboard.component';
 
 /**
  * AI Analyst — weekly LLM-generated market intelligence report
@@ -13,9 +14,14 @@ import { apiErrorMessage } from '../../services/api-error';
 @Component({
   selector: 'app-analyst-page',
   standalone: true,
-  imports: [CommonModule, MarkdownPipe],
+  imports: [CommonModule, MarkdownPipe, DashboardPageComponent],
   template: `
-  <div class="analyst-page">
+  <nav class="analyst-sections" aria-label="Analyst sections">
+    <button (click)="view.set('market')" [attr.aria-pressed]="view() === 'market'">Market Analysis</button>
+    <button (click)="view.set('weekly')" [attr.aria-pressed]="view() === 'weekly'">Weekly AI Report</button>
+  </nav>
+  <section [hidden]="view() !== 'market'" aria-label="Market Analysis"><app-dashboard-page></app-dashboard-page></section>
+  <div class="analyst-page" [hidden]="view() !== 'weekly'">
     <div class="an-header">
       <div>
         <h2>Weekly AI Analyst</h2>
@@ -51,6 +57,9 @@ import { apiErrorMessage } from '../../services/api-error';
   </div>
   `,
   styles: [`
+    .analyst-sections { display:flex; flex-wrap:wrap; gap:12px; padding:20px clamp(16px,3vw,32px); border-bottom:1px solid var(--border-color); }
+    .analyst-sections button { padding:10px 16px; border:1px solid var(--border-color); border-radius:8px; color:var(--text-primary); background:var(--bg-secondary); cursor:pointer; font-weight:600; }
+    .analyst-sections button[aria-pressed="true"] { border-color:var(--accent-primary); color:var(--accent-primary); background:var(--bg-tertiary); }
     .analyst-page { padding: 20px; max-width: 1000px; margin: 0 auto; }
     .an-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 18px; flex-wrap: wrap; gap: 12px; }
     .an-header h2 { margin: 0; font-size: 1.3rem; }
@@ -84,6 +93,7 @@ import { apiErrorMessage } from '../../services/api-error';
 export class AnalystPageComponent implements OnInit {
   private service = inject(MarketAnalyzerService);
 
+  view = signal<'market' | 'weekly'>('market');
   report = signal<WeeklyReport | null>(null);
   loading = signal(true);
   generating = signal(false);

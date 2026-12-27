@@ -1,6 +1,6 @@
 import { Routes } from '@angular/router';
 import { optionalFeatureGuard } from './services/optional-features.service';
-import { DashboardPageComponent } from './pages/dashboard/dashboard.component';
+import { TradingOverviewComponent } from './components/trading-overview/trading-overview.component';
 import { AiIntelligencePageComponent } from './pages/ai-intelligence/ai-intelligence.component';
 import { AnalystPageComponent } from './pages/analyst/analyst.component';
 import { ExecutionPageComponent } from './pages/execution/execution.component';
@@ -15,7 +15,7 @@ import { CorrelationPageComponent } from './pages/correlation/correlation.compon
 import { PyramidPageComponent } from './pages/pyramid/pyramid.component';
 
 export const routes: Routes = [
-  { path: '', component: DashboardPageComponent, pathMatch: 'full' },
+  { path: '', component: TradingOverviewComponent, pathMatch: 'full' },
   { path: 'ai', component: AiIntelligencePageComponent },
   { path: 'analyst', component: AnalystPageComponent },
   { path: 'execution', component: ExecutionPageComponent },
