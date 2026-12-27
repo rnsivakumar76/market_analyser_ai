@@ -25,7 +25,7 @@ def demo(monkeypatch):
     clock = [1000.0]
     monkeypatch.setattr(broker.time, 'monotonic', lambda: clock[0])
     now = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
-    state = SimpleNamespace(calls=[], rejected=False, missing_stop=False, status=200)
+    state = SimpleNamespace(calls=[], rejected=False, missing_stop=False, status=200, epic='GOLD')
     state.login = {'currentAccountId': 'demo-account', 'currencyIsoCode': 'USD', 'accountType': 'CFD'}
     state.account = {'accountId': 'demo-account', 'currency': 'USD', 'status': 'ENABLED', 'accountType': 'CFD',
                      'balance': {'balance': 10000, 'deposit': 9990, 'profitLoss': 10, 'available': 9000}}
@@ -66,9 +66,9 @@ def demo(monkeypatch):
             data = {'dealStatus': 'REJECTED' if state.rejected else 'ACCEPTED', 'dealId': 'deal-1',
                     'epic': 'GOLD', 'direction': 'BUY', 'level': 2000.4}
         elif path == '/markets':
-            assert kwargs['params'] == {'epics': 'GOLD'}
+            assert kwargs['params'] == {'epics': state.epic}
             data = {'markets': state.markets}
-        elif path == '/markets/GOLD':
+        elif path == f'/markets/{state.epic}':
             data = state.detail
         elif path == '/workingorders':
             data = {'workingOrders': []}
@@ -175,6 +175,48 @@ def test_snapshot_rejects_missing_execution_quote(demo, rows):
     demo.markets = rows
     with pytest.raises(ValueError):
         exec_broker.snapshot('XAU')
+
+
+def test_btc_snapshot_requests_only_the_reviewed_epic(demo):
+    demo.epic = 'BTCUSD'
+    demo.detail['instrument']['epic'] = 'BTCUSD'
+    demo.markets[0]['epic'] = 'BTCUSD'
+    snap = exec_broker.snapshot('BTC')
+    assert snap['instrument'] == 'BTCUSD'
+    assert snap['quotes']['instrument'] == 'BTCUSD'
+    request = next(kwargs for method, url, kwargs in demo.calls if url.endswith('/markets'))
+    assert request['params'] == {'epics': 'BTCUSD'}
+    assert 'searchTerm' not in request['params']
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in demo.calls)
+
+
+@pytest.mark.parametrize('rows,reason', [
+    (None, 'missing market list'),
+    ([], 'returned 0 markets; 0 exact EPIC matches'),
+    ([{'epic': 'GOLD'}, {'epic': 'SILVER'}], 'returned 2 markets; 1 exact EPIC matches'),
+    ([{'epic': 'GOLD'}, {'epic': 'GOLD'}], 'returned 2 markets; 2 exact EPIC matches'),
+    ([None], 'invalid market row'),
+    ([{}], 'missing or invalid EPIC'),
+    ([{'epic': 'SILVER'}], 'different EPIC'),
+])
+def test_quote_identity_errors_distinguish_response_failures_without_accepting_them(demo, rows, reason):
+    demo.markets = rows
+    with pytest.raises(ValueError) as rejected:
+        exec_broker.snapshot('XAU')
+    assert 'GOLD' in str(rejected.value)
+    assert reason in str(rejected.value)
+    assert not any(method != 'GET' and not url.endswith('/session') for method, url, _ in demo.calls)
+    for secret in ('demo-account', 'test-capital-key', 'test-custom-password', 'test-cst', 'test-security'):
+        assert secret not in str(rejected.value)
+
+
+def test_btc_quote_mismatch_reports_expected_epic_without_echoing_payload(demo):
+    demo.epic = 'BTCUSD'
+    demo.detail['instrument']['epic'] = 'BTCUSD'
+    demo.markets[0]['epic'] = 'test-custom-password'
+    with pytest.raises(ValueError, match='BTCUSD.*different EPIC') as rejected:
+        exec_broker.snapshot('BTC')
+    assert 'test-custom-password' not in str(rejected.value)
 
 
 def test_snapshot_rejects_unmapped_symbols(demo):

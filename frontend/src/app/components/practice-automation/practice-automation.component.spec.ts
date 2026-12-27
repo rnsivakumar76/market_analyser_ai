@@ -50,7 +50,7 @@ describe('Live account automation controls', () => {
     checkbox.click();
     fixture.detectChanges();
     const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
-      .find(item => item.textContent?.includes('Arm live-money plan'));
+      .find(item => item.textContent?.includes('Authorize live automated trading'));
     expect(button?.disabled).toBeTrue();
   });
 
@@ -313,7 +313,7 @@ describe('Live account automation controls', () => {
       service.changeAutomationPlan.and.returnValue(pending);
       component.change(plan, 'arm');
       expect(component.busy()).toBeTrue();
-      expect(component.armingBlockers(plan).join(' ')).toContain('Arming plan Euro plan');
+      expect(component.armingBlockers(plan).join(' ')).toContain('Enabling automated trading for plan Euro plan');
       jasmine.clock().tick(35001);
       expect(component.busy()).toBeFalse();
       expect(pending.observed).toBeFalse();
@@ -367,7 +367,7 @@ describe('Live account automation controls', () => {
     component.change(plan, 'arm');
     fixture.detectChanges();
     expect(component.plans()[0].state).toBe('ARMED');
-    expect(fixture.nativeElement.querySelector('.plan-card').textContent).not.toContain('Cannot arm yet:');
+    expect(fixture.nativeElement.querySelector('.plan-card').textContent).not.toContain('Cannot enable this plan yet:');
     expect(component.busy()).toBeFalse();
     expect(component.loading()).toBeTrue();
   });
@@ -670,6 +670,45 @@ describe('Live account automation controls', () => {
     expect(component.armingBlockers(plan).join(' ')).toContain('outdated analysis rules');
     expect(component.hasCurrentRules({ ...plan, level_policy_version: 'current-server-policy' })).toBeTrue();
     expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('explains enabling a plan without changing the authorization or server-switch requirements', () => {
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.querySelector('.plan-card').textContent;
+    expect(text).toContain('Authorize live automated trading');
+    expect(text).toContain('Cannot enable this plan yet:');
+    expect(text).toContain('LIVE_TRADING_ENABLED');
+    expect(text).toContain('authorizes automatic order placement');
+    expect(text).toContain('does not just enable tracking');
+    expect(text).not.toContain('Arm live-money plan');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('shows enabled and blocked states distinctly with the matching entry-check reason beside the plan', () => {
+    service.getAutomationPlans.and.returnValue(of({ plans: [{ ...plan, state: 'ARMED', run_status: 'WAITING', request_id: 'matching' }] }));
+    service.getAutomationActivity.and.returnValue(of({ decisions: [{ request_id: 'matching', symbol: plan.symbol, status: 'BLOCKED',
+      evaluated_at: '', approved: false, order_placed: false, gateway_reasons: ['Outside the permitted trading session'] }] }));
+    const fixture = TestBed.createComponent(PracticeAutomationComponent);
+    fixture.detectChanges();
+    const text = fixture.nativeElement.querySelector('.plan-card').textContent;
+    expect(text).toContain('Enabled — waiting for entry');
+    expect(text).toContain('Entry blocked — see reason');
+    expect(text).toContain('Latest entry check:');
+    expect(text).toContain('Outside the permitted trading session');
+    expect(text).toContain('This plan is enabled, not a confirmed trade');
+    expect(text).toContain('Pause new entries');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+
+  it('never attributes unrelated Activity to a plan with no entry-attempt ID', () => {
+    const component = TestBed.createComponent(PracticeAutomationComponent).componentInstance;
+    component.activity.set([{ symbol: 'XAU', status: 'OPEN', evaluated_at: '', approved: true, order_placed: true }]);
+    expect(component.latestAttempt(plan)).toBeUndefined();
+    expect(component.liveStatus(plan)).toBe('NOT_ARMED');
+    expect(component.statusLabel(component.liveStatus(plan))).toBe('Not enabled');
+    expect(component.statusLabel('COMPLETED')).toBe('Entry attempt complete');
+    expect(component.statusLabel('SUBMITTED')).toContain('fill not yet confirmed');
   });
 
   it('uses the broker outcome instead of a stale plan status', () => {

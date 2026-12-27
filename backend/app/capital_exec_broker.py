@@ -173,9 +173,19 @@ def snapshot(symbol: str) -> dict:
     if snap.get('marketStatus') != 'TRADEABLE':
         raise ValueError(f'{epic} is not currently tradeable')
     markets = client.read('/markets', params={'epics': epic}).get('markets')
-    if not isinstance(markets, list) or len(markets) != 1 or markets[0].get('epic') != epic:
-        raise ValueError('Capital demo execution quote does not match the requested EPIC')
+    if not isinstance(markets, list):
+        raise ValueError(f'Capital demo execution quote for {epic}: missing market list in broker response')
+    if len(markets) != 1:
+        matches = sum(isinstance(row, dict) and row.get('epic') == epic for row in markets)
+        raise ValueError(f'Capital demo execution quote for {epic}: returned {len(markets)} markets; {matches} exact EPIC matches. Exactly one market is required; no substitute was selected.')
     market = markets[0]
+    if not isinstance(market, dict):
+        raise ValueError(f'Capital demo execution quote for {epic}: invalid market row in broker response')
+    returned_epic = market.get('epic')
+    if not isinstance(returned_epic, str) or not re.fullmatch(capital.EPIC_PATTERN, returned_epic):
+        raise ValueError(f'Capital demo execution quote for {epic}: missing or invalid EPIC in broker response')
+    if returned_epic != epic:
+        raise ValueError(f'Capital demo execution quote for {epic}: broker returned a different EPIC. Verify the reviewed mapping; no substitute was selected.')
     if market.get('marketStatus') != 'TRADEABLE' or market.get('delayTime') != 0:
         raise ValueError(f'{epic} does not have a tradeable, non-delayed broker quote')
     quote = {'instrument': epic, 'bids': [{'price': str(finite_positive(market.get('bid')))}],
