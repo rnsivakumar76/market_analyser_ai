@@ -80,3 +80,8 @@ dist-output/
 
 
 .mock/
+/playwright-report/
+/test-results/
+/aws_logs.txt
+/aws_logs_recent.txt
+/logs.txt

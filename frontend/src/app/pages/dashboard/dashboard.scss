@@ -1602,12 +1602,6 @@ app-ai-copilot     { display: block; }
       background: var(--accent-primary);
       border-radius: 4px;
     }
-
-    app-instrument-summary ::ng-deep .summary-card {
-      border-color: var(--accent-primary);
-      box-shadow: 0 4px 20px rgba(137, 180, 250, 0.15);
-      background: var(--bg-primary);
-    }
   }
 }
 
