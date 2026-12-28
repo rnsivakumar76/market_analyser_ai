@@ -61,6 +61,15 @@ import { apiErrorMessage } from '../../services/api-error';
     </div> }
     @if (result(); as replay) {
     <div class="panel">
+      <section aria-label="Rules not met">
+        <h2>Rules not met</h2>
+        <p>{{blockedCount()}} of {{replay.baseline_points.length}} available baseline checks had blockers. These are replay checks—not recorded worker decisions or trades.</p>
+        @for (rule of ruleSummary(); track rule.name) {
+          <p><strong>{{rule.name}}</strong> — {{rule.blocked}} blocked / {{rule.passed}} passed / {{rule.unknown}} unknown of {{replay.baseline_points.length}} checks. @if (rule.detail) { {{rule.detail}} }</p>
+        }
+        <p class="notice">Evidence limited: {{replay.baseline_points.length}} checks available. @if (replay.coverage_warnings?.length) { Coverage warnings present; do not infer decisions in missing periods. } Historical broker/account eligibility is unknown. Passing reconstructed rules does not establish an executable trade.</p>
+      </section>
+      <details><summary>View data coverage and session details</summary>
       @for (warning of replay.coverage_warnings; track warning) { <p class="notice" role="alert">{{warning}}</p> }
       @if (!replay.source_version) { <p class="notice">Current shared Strategy research—not a saved-plan replay. Session and timezone may differ from your enabled plan.</p> }
       <h3>Actual data coverage · UTC</h3>
@@ -71,6 +80,8 @@ import { apiErrorMessage } from '../../services/api-error';
         <p>Plan-local dates with checks: {{sessionCoverage.local_dates_with_checks.join(', ') || 'None'}}</p>
         <p>Plan-local dates without checks: {{sessionCoverage.local_dates_without_checks.join(', ') || 'None'}}. Closure versus missing provider data remains unverified.</p>
       }
+      </details>
+      <details><summary>View check-by-check details and chart</summary>
       <h2>Decision timeline · {{replay.source}} @if (replay.source_version) { · v{{replay.source_version}} }</h2>
       <p>{{replay.symbol}} · {{replay.mode}} · {{replay.broker}} / {{replay.environment}} · provider {{replay.provider}}</p>
       <div class="metrics"><div><strong>{{replay.baseline_points.length}}</strong><span>Candle-close checks</span></div><div><strong>{{replay.session_coverage?.inside_session ?? 'Unknown'}}/{{replay.session_coverage?.total_checks ?? replay.baseline_points.length}}</strong><span>Checks inside session</span></div><div><strong>{{blockedCount()}}</strong><span>Baseline blocked checks</span></div><div><strong>Not evaluated</strong><span>Fills, costs and profitability</span></div></div>
@@ -96,10 +107,13 @@ import { apiErrorMessage } from '../../services/api-error';
           @for (other of different.baseline_points; track other.checked_at) { <tr><td>{{other.checked_at | date:'MMM d HH:mm':'UTC'}}</td><td>{{other.direction}}</td><td>{{other.score}} / {{other.adx}} / {{other.quality}}</td><td>{{other.result}}@for (check of other.checks; track check.name) { <p>{{check.name}}: {{check.status}} · {{check.detail}}</p> }</td></tr> }
         </tbody></table></div>
       }
+      </details>
+      <details><summary>View strategy research diagnostics</summary>
       <h3>Strategy research diagnostics</h3>
       @for (line of replay.research_findings; track line) { <p class="notice">{{line}}</p> }
       @for (line of replay.comparison; track line) { <p class="notice">{{line}}</p> }
       <details><summary>Coverage, dataset identities and limitations</summary><p>Run {{replay.run_id}} · {{replay.methodology}}</p>@for (entry of replay.dataset_ids | keyvalue; track entry.key) { <p class="identity">{{entry.key}}: {{entry.value}}</p> }@for (line of replay.limitations; track line) { <p>{{line}}</p> }</details>
+      </details>
       <button (click)="download()">Download replay evidence</button>
       @if (replay.candidate) { <button class="primary" (click)="review.set(true); acknowledged = false" [disabled]="applying()">Review & apply parameters…</button> }
     </div> }
@@ -154,6 +168,31 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
     {key:'atr_multiplier_sl',label:'Stop ATR multiplier',min:.1,max:10,step:.1}, {key:'atr_multiplier_tp',label:'Final target ATR multiplier',min:.1,max:10,step:.1}];
   selectedPoint = computed(() => this.result()?.baseline_points[this.selectedIndex()] ?? null);
   blockedCount = computed(() => this.result()?.baseline_points.filter(point => point.result === 'blocked').length ?? 0);
+  ruleSummary = computed(() => {
+    const replay = this.result();
+    if (!replay) return [];
+    const rows = new Map<string, {name:string; blocked:number; passed:number; unknown:number; detail:string}>();
+    const add = (name:string, status:'blocked'|'passed'|'unknown', detail='') => {
+      const row = rows.get(name) ?? {name, blocked:0, passed:0, unknown:0, detail};
+      row[status]++; rows.set(name,row);
+    };
+    for (const point of replay.baseline_points) {
+      for (const check of point.checks) add(check.name, check.status);
+      const threshold = point.effective_conviction_threshold;
+      add('Conviction', point.score == null || threshold == null ? 'unknown' : Math.abs(point.score) >= threshold ? 'passed' : 'blocked');
+      const blockers = new Set((point.entry_blockers ?? []).map(blocker =>
+        blocker.startsWith('Trigger Filter:') ? 'Candle confirmation missing' :
+        blocker.startsWith('Conviction ') ? 'Conviction' :
+        blocker.includes('canonical entry zone') ? 'Entry reference too far from price' : blocker));
+      for (const blocker of blockers) if (blocker !== 'Conviction' && blocker !== 'Entry reference too far from price') add(blocker, 'blocked');
+      add('Entry reference distance', point.entry_distance == null || point.entry_tolerance == null ? 'unknown' : point.entry_distance > point.entry_tolerance ? 'blocked' : 'passed');
+    }
+    const quality = replay.baseline_points.map(p=>p.quality).filter((value):value is number=>value != null);
+    const row = rows.get('Setup quality');
+    if (row && quality.length) row.detail = `Required ${replay.baseline_session.minimum_quality}; observed ${Math.min(...quality)}–${Math.max(...quality)}.`;
+    return [...rows.values()].map(row => ({...row, unknown: row.unknown + replay.baseline_points.length - row.blocked - row.passed - row.unknown}))
+      .sort((a,b)=>b.blocked-a.blocked || a.name.localeCompare(b.name));
+  });
   chartPoints = computed(() => {
     const rows = this.result()?.baseline_points ?? []; if (!rows.length) return '';
     const prices = rows.map(point => point.price); const min = Math.min(...prices), max = Math.max(...prices);

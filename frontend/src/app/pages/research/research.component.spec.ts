@@ -26,6 +26,20 @@ describe('Strategy Replay workspace',()=>{
     research=jasmine.createSpyObj('ResearchService',['replay','apply']);research.replay.and.returnValue(of(replay));research.apply.and.returnValue(of({}));
     TestBed.configureTestingModule({imports:[ResearchPageComponent],providers:[provideZonelessChangeDetection(),provideRouter([]),{provide:MarketAnalyzerService,useValue:api},{provide:ResearchService,useValue:research}]});
   });
+  it('summarizes failures per check and keeps absent evidence unknown',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    const first={...replay.baseline_points[0],entry_distance:70,entry_tolerance:50,entry_blockers:['Trigger Filter: Waiting for confirmation','Trigger Filter: Waiting for confirmation'],
+      checks:[{name:'Setup quality',status:'blocked' as const,detail:'low'},{name:'Session',status:'passed' as const,detail:'session'}]};
+    component.result.set({...replay,baseline_points:[first,{...first,checked_at:'2024-01-01T11:00:00Z',score:30,quality:10,entry_blockers:[],entry_distance:null,checks:[]}]});fixture.detectChanges();
+    const rows=component.ruleSummary();
+    expect(rows.find(row=>row.name==='Conviction')?.blocked).toBe(1);
+    expect(rows.find(row=>row.name==='Candle confirmation missing')?.blocked).toBe(1);
+    expect(rows.find(row=>row.name==='Candle confirmation missing')?.unknown).toBe(1);
+    expect(rows.find(row=>row.name==='Setup quality')?.detail).toContain('Required 60');
+    expect(fixture.nativeElement.querySelector('[aria-label="Rules not met"]').textContent).toContain('Evidence limited');
+    const details=Array.from(fixture.nativeElement.querySelectorAll('details') as NodeListOf<HTMLDetailsElement>);
+    expect(details.every(detail=>!detail.open)).toBeTrue();
+  });
   it('defaults to a rolling 16-hour preset and hides calendars until Custom',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
     expect(fixture.nativeElement.querySelector('input[type="datetime-local"]')).toBeNull();
