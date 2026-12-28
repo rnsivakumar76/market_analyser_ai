@@ -29,9 +29,10 @@ describe('Strategy Replay workspace',()=>{
   it('summarizes failures per check and keeps absent evidence unknown',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
     const first={...replay.baseline_points[0],entry_distance:70,entry_tolerance:50,entry_blockers:['Trigger Filter: Waiting for confirmation','Trigger Filter: Waiting for confirmation'],
-      checks:[{name:'Setup quality',status:'blocked' as const,detail:'low'},{name:'Session',status:'passed' as const,detail:'session'}]};
+      checks:[{name:'Setup quality',status:'blocked' as const,detail:'low'},{name:'Price signal',status:'blocked' as const,detail:'aggregate'},{name:'Canonical entry',status:'blocked' as const,detail:'aggregate'},{name:'Session',status:'passed' as const,detail:'session'}]};
     component.result.set({...replay,baseline_points:[first,{...first,checked_at:'2024-01-01T11:00:00Z',score:30,quality:10,entry_blockers:[],entry_distance:null,checks:[]}]});fixture.detectChanges();
     const rows=component.ruleSummary();
+    expect(rows.some(row=>row.name.startsWith('Price signal') || row.name.startsWith('Canonical entry'))).toBeFalse();
     expect(rows.find(row=>row.name==='Conviction')?.blocked).toBe(1);
     expect(rows.find(row=>row.name==='Candle confirmation missing')?.blocked).toBe(1);
     expect(rows.find(row=>row.name==='Candle confirmation missing')?.unknown).toBe(1);

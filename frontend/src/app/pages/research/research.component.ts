@@ -177,7 +177,13 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
       row[status]++; rows.set(name,row);
     };
     for (const point of replay.baseline_points) {
-      for (const check of point.checks) add(check.name, check.status);
+      for (const check of point.checks) {
+        if (check.name === 'Price signal' || check.name === 'Canonical entry') {
+          if (check.status === 'blocked' && !(point.entry_blockers?.length)) add(`${check.name} — see detailed evidence`, 'blocked');
+          continue;
+        }
+        add(check.name, check.status);
+      }
       const threshold = point.effective_conviction_threshold;
       add('Conviction', point.score == null || threshold == null ? 'unknown' : Math.abs(point.score) >= threshold ? 'passed' : 'blocked');
       const blockers = new Set((point.entry_blockers ?? []).map(blocker =>

@@ -132,16 +132,23 @@ def replay_points(data, frames, request, settings, session, params):
             distance, tolerance, proximity = entry_reference_diagnostics(plan.entry, float(windows['execution']['Close'].iloc[-1]))
             entry_detail = (f'Price proximity {"passed" if proximity else "blocked"}: distance {distance:.4f}, tolerance {tolerance:.4f}. '
                             f'Overall actionability {plan.is_actionable}. ' + '; '.join(blockers + plan.validation_errors))
+        quality_available = getattr(quality, 'confidence', None) != 'INSUFFICIENT'
+        quality_score = quality.quality_score if quality_available else None
+        quality_factors = '; '.join(getattr(quality, 'factors', []))
+        quality_detail = (f'{quality_score} / minimum {session.minimum_quality}' if quality_available else 'Quality unavailable; insufficient data or abnormal regime')
+        if quality_factors:
+            quality_detail += '; ' + quality_factors
+        quality_detail += '; conditional on missing historical context'
         checks = [
             ReplayCheck(name='Session', status='passed' if active else 'blocked', detail=f'{session.start_time}–{session.end_time} {session.timezone}'),
             ReplayCheck(name='Price signal', status='passed' if signal.trade_worthy else 'blocked', detail=f'Score {signal.score}; effective conviction threshold {effective_threshold}; state {signal.execution_state}'),
-            ReplayCheck(name='Setup quality', status='passed' if quality.quality_score >= session.minimum_quality else 'blocked', detail=f'{quality.quality_score} / minimum {session.minimum_quality}; conditional on missing context'),
+            ReplayCheck(name='Setup quality', status='unknown' if quality_score is None else 'passed' if quality_score >= session.minimum_quality else 'blocked', detail=quality_detail),
             ReplayCheck(name='Direction', status='passed' if session.direction == 'either' or session.direction == direction else 'blocked', detail=f'{direction}; allowed {session.direction}'),
             ReplayCheck(name='Canonical entry', status='passed' if plan and plan.is_actionable else 'blocked', detail=entry_detail),
             ReplayCheck(name='Historical context & execution', status='unknown', detail='News, benchmark, guardrails, broker quote, sizing, exposure, authorization and fills not reconstructed'),
         ]
         points.append(ReplayPoint(checked_at=stamp.isoformat(), price=float(windows['execution']['Close'].iloc[-1]),
-                                  score=signal.score, adx=strength.adx, quality=quality.quality_score, direction=direction,
+                                  score=signal.score, adx=strength.adx, quality=quality_score, direction=direction,
                                   result='blocked' if any(check.status == 'blocked' for check in checks) else 'incomplete',
                                   checks=checks, reasons=reasons, trade_plan=plan, entry_blockers=blockers,
                                   entry_distance=distance, entry_tolerance=tolerance,

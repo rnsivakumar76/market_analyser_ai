@@ -234,6 +234,30 @@ def test_history_is_end_anchored_and_partial_interval_is_prominent(client, monke
     assert any('2024-01-06' in warning for warning in result.json()['coverage_warnings'])
 
 
+def test_strong_conviction_can_have_genuinely_zero_quality():
+    from domain.ai.trade_quality import score_trade_quality
+    quality=score_trade_quality(direction='bullish',trade_worthy=False,signal_score=87,adx=55,rsi=80,
+                                atr_regime='EXTREME',atr_percentile=99,regime='ELEVATED_VOL',pullback_warning=True)
+    assert quality.quality_score == 0
+    assert quality.confidence.value == 'LOW'
+    assert any('Extreme ATR' in factor for factor in quality.factors)
+    assert any('Pullback warning' in factor for factor in quality.factors)
+
+
+@pytest.mark.parametrize('confidence,expected_score,expected_status', [('INSUFFICIENT',None,'unknown'),('LOW',0,'blocked')])
+def test_quality_zero_is_distinguished_from_unavailable(monkeypatch,confidence,expected_score,expected_status):
+    monkeypatch.setattr(research,'price_signal',lambda *args:(
+        SimpleNamespace(trade_worthy=False,score=87,execution_state='conditional',reasons=[],entry_blockers=[]),
+        None,SimpleNamespace(adx=55),SimpleNamespace(quality_score=0,confidence=confidence,factors=['Quality factor evidence'])))
+    data={key:candles() for key in ('macro','pullback','execution')}
+    points=research.replay_points(data,{key:('1h',30) for key in data},request(),settings(),ReplaySession(),{})
+    assert points[0].quality == expected_score
+    check=next(check for check in points[0].checks if check.name=='Setup quality')
+    assert check.status == expected_status
+    assert 'Quality factor evidence' in check.detail
+    assert all(point.result != 'approved' for point in points)
+
+
 def test_exact_blockers_distance_and_hindsight_do_not_approve_entries(monkeypatch):
     from app.models import TradePlan
     plan=TradePlan(direction='short',entry=110,stop_loss=112,take_profit_1=108,take_profit_2=106,
