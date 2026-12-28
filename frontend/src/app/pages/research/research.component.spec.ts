@@ -21,10 +21,45 @@ describe('Strategy Replay workspace',()=>{
   let api: jasmine.SpyObj<MarketAnalyzerService>;
   let research: jasmine.SpyObj<ResearchService>;
   beforeEach(()=>{
-    api=jasmine.createSpyObj('MarketAnalyzerService',['getSettings','getAutomationPlans','updateSettings','changeAutomationPlan','createAutomationPlan']);
+    api=jasmine.createSpyObj('MarketAnalyzerService',['getSettings','getAutomationPlans','getAutomationEvaluations','updateSettings','changeAutomationPlan','createAutomationPlan']);
+    api.getAutomationEvaluations.and.returnValue(of({evaluations:[],limit:50,complete_history:false}));
     api.getSettings.and.returnValue(of(settings));api.getAutomationPlans.and.returnValue(of({plans:[]}));
     research=jasmine.createSpyObj('ResearchService',['replay','apply']);research.replay.and.returnValue(of(replay));research.apply.and.returnValue(of({}));
     TestBed.configureTestingModule({imports:[ResearchPageComponent],providers:[provideZonelessChangeDetection(),provideRouter([]),{provide:MarketAnalyzerService,useValue:api},{provide:ResearchService,useValue:research}]});
+  });
+  it('keeps tuning and trade details collapsed and shows only three headline blockers',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.result.set({...replay,baseline_points:[{...replay.baseline_points[0],checks:['Quality','Session','ADX','Direction'].map(name=>({name,status:'blocked' as const,detail:'failed'}))}]});fixture.detectChanges();
+    expect(component.topBlockers().length).toBe(3);
+    expect(fixture.nativeElement.textContent).toContain('Trade count and P/L not simulated');
+    const advanced=Array.from(fixture.nativeElement.querySelectorAll('details') as NodeListOf<HTMLDetailsElement>);
+    expect(advanced.every(details=>!details.open)).toBeTrue();
+    expect(fixture.nativeElement.textContent).toContain('Investigate');
+  });
+  it('reports recorded blockers without treating replay as actual execution or making writes',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    const plan={plan_id:'plan123',name:'Test',symbol:'BTC',mode:'intraday',state:'ARMED',timezone:'UTC',weekdays:[0,1,2,3,4,5,6],start_time:'00:00',end_time:'23:59',direction:'either',minimum_quality:60,strategy_settings:settings} as any;
+    component.plans.set([plan]);component.planId=plan.plan_id;component.selectSource();
+    api.getAutomationEvaluations.and.returnValue(of({evaluations:[{evaluation_id:'e',plan_id:'plan123',plan_version:2,checked_at:'2024-01-01T10:00:00Z',broker:'capital',environment:'practice',mode:'intraday',stage:'signal',checks:[{name:'Setup quality',status:'blocked',detail:'Observed 45; required 60'}]}],limit:50,complete_history:false}));
+    component.run(false);fixture.detectChanges();
+    expect(api.getAutomationEvaluations).toHaveBeenCalledWith(plan);
+    expect(component.executionHeadline()).toBe('Blocked at the recorded check');
+    const panel=fixture.nativeElement.querySelector('[aria-label="Actual execution evidence"]');
+    expect(panel.textContent).toContain('Observed 45; required 60');
+    expect(panel.textContent).toContain('not a complete history');
+    expect(api.changeAutomationPlan).not.toHaveBeenCalled();expect(research.apply).not.toHaveBeenCalled();
+    component.executionRecord.update(record=>({...record!,stage:'submission',request_id:'attempt'}));
+    expect(component.executionHeadline()).toContain('broker outcome unverified');
+  });
+  it('discards stale worker evidence on selection changes and keeps failures independent of simulation',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.plans.set([{plan_id:'p',mode:'intraday',symbol:'BTC',timezone:'UTC',weekdays:[],start_time:'00:00',end_time:'23:59',direction:'either',minimum_quality:60,strategy_settings:settings} as any]);component.planId='p';component.selectSource();
+    const pending=new Subject<any>();api.getAutomationEvaluations.and.returnValue(pending);
+    component.run(false);component.invalidate();pending.next({evaluations:[{stage:'submission'}]});
+    expect(component.executionRecord()).toBeNull();expect(component.executionChecked()).toBeFalse();
+    api.getAutomationEvaluations.and.returnValue(throwError(()=>new Error('unavailable')));
+    component.run(false);
+    expect(component.executionHeadline()).toBe('Execution unverified');expect(component.result()).not.toBeNull();
   });
   it('summarizes failures per check and keeps absent evidence unknown',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
