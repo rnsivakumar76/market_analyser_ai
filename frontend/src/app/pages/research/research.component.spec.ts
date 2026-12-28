@@ -27,21 +27,22 @@ describe('Strategy Replay workspace',()=>{
     research=jasmine.createSpyObj('ResearchService',['replay','apply']);research.replay.and.returnValue(of(replay));research.apply.and.returnValue(of({}));
     TestBed.configureTestingModule({imports:[ResearchPageComponent],providers:[provideZonelessChangeDetection(),provideRouter([]),{provide:MarketAnalyzerService,useValue:api},{provide:ResearchService,useValue:research}]});
   });
-  it('keeps tuning and trade details collapsed and shows only three headline blockers',()=>{
+  it('keeps tuning and rule evidence collapsed and shows only three headline blockers',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
     component.result.set({...replay,baseline_points:[{...replay.baseline_points[0],checks:['Quality','Session','ADX','Direction'].map(name=>({name,status:'blocked' as const,detail:'failed'}))}]});fixture.detectChanges();
     expect(component.topBlockers().length).toBe(3);
     expect(fixture.nativeElement.textContent).toContain('Trade count and P/L not simulated');
     const advanced=Array.from(fixture.nativeElement.querySelectorAll('details') as NodeListOf<HTMLDetailsElement>);
     expect(advanced.every(details=>!details.open)).toBeTrue();
-    expect(fixture.nativeElement.textContent).toContain('Investigate');
+    expect(fixture.nativeElement.textContent).toContain('Run historical simulation');
   });
   it('reports recorded blockers without treating replay as actual execution or making writes',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
     const plan={plan_id:'plan123',name:'Test',symbol:'BTC',mode:'intraday',state:'ARMED',timezone:'UTC',weekdays:[0,1,2,3,4,5,6],start_time:'00:00',end_time:'23:59',direction:'either',minimum_quality:60,strategy_settings:settings} as any;
     component.plans.set([plan]);component.planId=plan.plan_id;component.selectSource();
     api.getAutomationEvaluations.and.returnValue(of({evaluations:[{evaluation_id:'e',plan_id:'plan123',plan_version:2,checked_at:'2024-01-01T10:00:00Z',broker:'capital',environment:'practice',mode:'intraday',stage:'signal',checks:[{name:'Setup quality',status:'blocked',detail:'Observed 45; required 60'}]}],limit:50,complete_history:false}));
-    component.run(false);fixture.detectChanges();
+    component.activeTab.set('automation');component.refreshExecution();fixture.detectChanges();
+    expect(research.replay).not.toHaveBeenCalled();
     expect(api.getAutomationEvaluations).toHaveBeenCalledWith(plan);
     expect(component.executionHeadline()).toBe('Blocked at the recorded check');
     const panel=fixture.nativeElement.querySelector('[aria-label="Actual execution evidence"]');
@@ -55,10 +56,10 @@ describe('Strategy Replay workspace',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
     component.plans.set([{plan_id:'p',mode:'intraday',symbol:'BTC',timezone:'UTC',weekdays:[],start_time:'00:00',end_time:'23:59',direction:'either',minimum_quality:60,strategy_settings:settings} as any]);component.planId='p';component.selectSource();
     const pending=new Subject<any>();api.getAutomationEvaluations.and.returnValue(pending);
-    component.run(false);component.invalidate();pending.next({evaluations:[{stage:'submission'}]});
+    component.refreshExecution();component.invalidate();pending.next({evaluations:[{stage:'submission'}]});
     expect(component.executionRecord()).toBeNull();expect(component.executionChecked()).toBeFalse();
     api.getAutomationEvaluations.and.returnValue(throwError(()=>new Error('unavailable')));
-    component.run(false);
+    component.run(false);component.refreshExecution();
     expect(component.executionHeadline()).toBe('Execution unverified');expect(component.result()).not.toBeNull();
   });
   it('summarizes failures per check and keeps absent evidence unknown',()=>{
@@ -147,6 +148,51 @@ describe('Strategy Replay workspace',()=>{
     expect(component.result()?.simulation?.trades.length).toBe(1);expect(component.result()?.simulation?.trades[0].status).toBe('closed');
     expect(component.result()?.simulation?.realized_pl).toBe(1.8);
     expect(fixture.nativeElement.textContent).toContain('Simulated entries');expect(fixture.nativeElement.textContent).toContain('Assumptions only');
+  });
+  it('defaults to historical trades and switching tabs neither runs nor mutates anything',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    expect(component.activeTab()).toBe('historical');
+    const history=fixture.nativeElement.querySelector('#historical-results') as HTMLElement;
+    const automation=fixture.nativeElement.querySelector('#automation-results') as HTMLElement;
+    expect(history.hidden).toBeFalse();expect(automation.hidden).toBeTrue();
+    fixture.nativeElement.querySelector('#automation-tab').click();fixture.detectChanges();
+    expect(history.hidden).toBeTrue();expect(automation.hidden).toBeFalse();
+    expect(research.replay).not.toHaveBeenCalled();expect(api.getAutomationEvaluations).not.toHaveBeenCalled();
+    expect(api.changeAutomationPlan).not.toHaveBeenCalled();expect(research.apply).not.toHaveBeenCalled();
+  });
+  it('opens an accessible assumptions dialog and requires consent before the main simulation action',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    const dialog=fixture.nativeElement.querySelector('dialog') as HTMLDialogElement;
+    expect(dialog.open).toBeFalse();component.startHistorical();fixture.detectChanges();
+    expect(dialog.open).toBeTrue();expect(research.replay).not.toHaveBeenCalled();
+    component.confirmAssumptions();expect(research.replay).not.toHaveBeenCalled();
+    component.simulationAcknowledged=true;component.simulationSettings.contract_multiplier=0;component.confirmAssumptions();
+    expect(research.replay).not.toHaveBeenCalled();
+    component.simulationSettings.contract_multiplier=1;component.confirmAssumptions();fixture.detectChanges();
+    expect(dialog.open).toBeFalse();expect(research.replay.calls.mostRecent().args[0].simulation?.acknowledged).toBeTrue();
+    expect(api.getAutomationEvaluations).not.toHaveBeenCalled();
+  });
+  it('cancels assumptions without running and copies only saved sizing with explicit review required',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.plans.set([{plan_id:'p',symbol:'NDX',mode:'intraday',allocation:500,risk_pct:0.1,currency:'USD',timezone:'UTC',weekdays:[],start_time:'00:00',end_time:'23:59',direction:'either',minimum_quality:60,strategy_settings:settings} as any]);
+    component.planId='p';component.selectSource();
+    expect(component.simulationSettings.allocation).toBe(500);expect(component.simulationSettings.risk_pct).toBe(0.1);
+    expect(component.simulationAcknowledged).toBeFalse();component.startHistorical();component.closeAssumptions();
+    expect(research.replay).not.toHaveBeenCalled();
+    component.simulationAcknowledged=true;component.simulationEdited();expect(component.simulationAcknowledged).toBeFalse();
+    expect(api.createAutomationPlan).not.toHaveBeenCalled();
+  });
+  it('renders trade outcomes before rule failures and counts wins from closed net P/L only',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    const trade={signal_time:'2024-01-01T10:00:00Z',entry_time:'2024-01-01T10:00:00Z',direction:'long',reference_entry:100,raw_entry:100,entry:100,units:1,notional:100,risk_amount:1,stop:99,target:102,status:'closed' as const,costs:0.2,gross_pl:2,net_pl:1.8,exit:102,exit_time:'2024-01-01T11:00:00Z',exit_reason:'final target'};
+    const trades=[trade,{...trade,entry_time:'2024-01-01T12:00:00Z',net_pl:-1.2},{...trade,entry_time:'2024-01-01T13:00:00Z',status:'open' as const,net_pl:null,unrealized_pl:5,exit:null}];
+    component.result.set({...replay,simulation:{methodology:'ohlc-next-open-v1',settings:{...component.simulationSettings,acknowledged:true},trades,realized_pl:0.6,unrealized_pl:5,skipped:{},limitations:[],state:{binding:'x',through:'2024-01-01T14:00:00Z',cash:10000.6,position:trades[2],pending:null,last_bar:null,closed_trades:2}}});fixture.detectChanges();
+    expect(component.tradeCount(trades,'win')).toBe(1);expect(component.tradeCount(trades,'loss')).toBe(1);
+    const table=fixture.nativeElement.querySelector('[aria-label="Simulated trades"]') as HTMLElement;
+    expect(table).not.toBeNull();expect(table.closest('details')).toBeNull();
+    const text=fixture.nativeElement.querySelector('#historical-results').textContent as string;
+    expect(text.indexOf('Simulated entries')).toBeLessThan(text.indexOf('Top reasons'));
+    expect(text).toContain('1 wins · 1 losses');expect(text).toContain('Still open');
   });
   it('requires an explicit acknowledgement before saving defaults',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
