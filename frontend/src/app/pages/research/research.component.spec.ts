@@ -49,10 +49,38 @@ describe('Strategy Replay workspace',()=>{
     component.period='custom';fixture.changeDetectorRef.markForCheck();fixture.detectChanges();
     expect(fixture.nativeElement.querySelectorAll('input[type="datetime-local"]').length).toBe(2);
   });
-  it('prevents unsupported long intraday periods without submitting a request',()=>{
+  it('runs long intraday periods in bounded non-overlapping chunks with progress',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
     component.mode='intraday';component.period='168';component.run(false);
-    expect(research.replay).not.toHaveBeenCalled();expect(component.error()).toContain('replay limit');
+    const requests=research.replay.calls.allArgs().map(args=>args[0]);
+    expect(requests.length).toBe(11);expect(component.progress()).toContain('Completed 11 of 11');
+    for(let i=0;i<requests.length;i++){
+      expect(new Date(requests[i].end).getTime()-new Date(requests[i].start).getTime()).toBeLessThanOrEqual(63*15*60000);
+      if(i){expect(requests[i].start).toBe(requests[i-1].end);expect(requests[i].exclude_start).toBeTrue();}
+    }
+    expect(component.result()?.chunks?.length).toBe(11);
+    expect(api.changeAutomationPlan).not.toHaveBeenCalled();
+  });
+  it('requires simulation consent and sends research assumptions without saving or enabling',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.simulationEnabled=true;component.run(false);expect(research.replay).not.toHaveBeenCalled();
+    component.simulationAcknowledged=true;component.run(false);
+    expect(research.replay.calls.mostRecent().args[0].simulation?.acknowledged).toBeTrue();
+    expect(research.apply).not.toHaveBeenCalled();expect(api.changeAutomationPlan).not.toHaveBeenCalled();
+    component.simulationEdited();expect(component.simulationAcknowledged).toBeFalse();
+  });
+  it('cancels a long run without queuing another chunk or displaying partial P/L',()=>{
+    const pending=new Subject<ReplayResult>();research.replay.and.returnValue(pending);
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.mode='intraday_fast_v1';component.period='168';component.run(false);component.cancelRun();
+    pending.next(replay);
+    expect(research.replay).toHaveBeenCalledTimes(1);expect(component.result()).toBeNull();expect(component.busy()).toBeFalse();
+  });
+  it('rejects changed snapshots between chunks and clears the combined result',()=>{
+    research.replay.and.returnValues(of(replay),of({...replay,source_version:999}));
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    component.mode='intraday';component.period='24';component.run(false);
+    expect(component.result()).toBeNull();expect(component.error()).toBeTruthy();
   });
   it('loads explicitly scoped read-only data without saving or authorizing',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();
@@ -68,6 +96,22 @@ describe('Strategy Replay workspace',()=>{
     expect(fixture.nativeElement.textContent).toContain('Unknown broker state');
     expect(fixture.nativeElement.textContent).toContain('incomplete');
     expect(research.apply).not.toHaveBeenCalled();
+  });
+  it('carries simulation state and replaces an open position with its later close instead of double-counting',()=>{
+    const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    const trade={signal_time:'2024-01-01T08:00:00Z',entry_time:'2024-01-01T08:00:00Z',direction:'long',reference_entry:100,raw_entry:100,entry:100,units:1,notional:100,risk_amount:1,stop:99,target:102,status:'open' as const,costs:0.2,unrealized_pl:0.8};
+    let count=0;
+    research.replay.and.callFake(body=>{
+      const closed=count++>0;
+      return of({...replay,simulation:{methodology:'ohlc-next-open-v1',settings:{...component.simulationSettings,acknowledged:true},trades:[closed?{...trade,status:'closed' as const,net_pl:1.8,unrealized_pl:null,exit_reason:'final target'}:trade],realized_pl:closed?1.8:0,unrealized_pl:closed?null:0.8,skipped:{},limitations:['Assumptions only'],
+        state:{binding:'frozen',through:body.end,cash:closed?10001.8:10000,position:closed?null:trade,pending:null,last_bar:body.start,closed_trades:closed?1:0}}});
+    });
+    component.mode='intraday';component.period='24';component.simulationEnabled=true;component.simulationAcknowledged=true;component.run(false);fixture.detectChanges();
+    const requests=research.replay.calls.allArgs().map(args=>args[0]);
+    expect(requests[1].simulation_states?.baseline?.through).toBe(requests[1].start);
+    expect(component.result()?.simulation?.trades.length).toBe(1);expect(component.result()?.simulation?.trades[0].status).toBe('closed');
+    expect(component.result()?.simulation?.realized_pl).toBe(1.8);
+    expect(fixture.nativeElement.textContent).toContain('Simulated entries');expect(fixture.nativeElement.textContent).toContain('Assumptions only');
   });
   it('requires an explicit acknowledgement before saving defaults',()=>{
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();const component=fixture.componentInstance;
@@ -106,6 +150,7 @@ describe('Strategy Replay workspace',()=>{
       baseline_points:[{...replay.baseline_points[0],entry_blockers:['Primary trend and execution momentum disagree'],entry_distance:9,entry_tolerance:.2}],
       strategy_comparison:{...replay,mode:'intraday',candidate:null}}));
     const fixture=TestBed.createComponent(ResearchPageComponent);fixture.detectChanges();
+    fixture.componentInstance.period='custom';fixture.componentInstance.start='2024-01-01T08:00';fixture.componentInstance.end='2024-01-01T11:00';
     fixture.componentInstance.comparisonMode='intraday';fixture.componentInstance.run(false);fixture.detectChanges();
     expect(research.replay.calls.mostRecent().args[0].comparison_mode).toBe('intraday');
     expect(fixture.nativeElement.textContent).toContain('PARTIAL COVERAGE');

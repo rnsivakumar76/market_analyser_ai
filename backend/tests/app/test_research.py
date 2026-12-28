@@ -47,6 +47,56 @@ def client(monkeypatch):
     return TestClient(app)
 
 
+def test_fast_mode_is_research_only_and_simulation_requires_explicit_valid_assumptions():
+    from app.models import StrategyMode, AutomationPlanRequest, SimulationSettings
+    ReplayRequest(**{**request().model_dump(), 'mode':'intraday_fast_v1'})
+    with pytest.raises(ValueError):
+        StrategyMode('intraday_fast_v1')
+    with pytest.raises(ValueError):
+        AutomationPlanRequest(name='Fast',symbol='BTC',allocation=1000,mode='intraday_fast_v1')
+    for overrides in ({'acknowledged':False},{'contract_multiplier':0},{'spread':float('nan')},{'unit_step':0}):
+        with pytest.raises(ValueError):
+            SimulationSettings(**{'acknowledged':True,'contract_multiplier':1,**overrides})
+
+
+def test_simulated_replay_chunks_preserve_positions_pending_fills_and_frozen_assumptions():
+    from app.models import ReplayPoint, ReplayCheck, TradePlan, SimulationSettings, SimulationState
+    body=request().model_copy(update={'simulation':SimulationSettings(acknowledged=True,contract_multiplier=1,spread=0,slippage=0)})
+    frame=candles()
+    plan=TradePlan(direction='long',entry=100,stop_loss=99,take_profit_1=103,take_profit_2=104,take_profit_3=105,
+                   risk_reward=1,is_actionable=True,entry_basis='fixture')
+    def point(time):
+        return ReplayPoint(checked_at=time,price=100,direction='long',quality=80,result='incomplete',trade_plan=plan,
+                           checks=[ReplayCheck(name='Execution',status='unknown',detail='Not reconstructed')])
+    points=[point(stamp.isoformat()) for stamp in pd.date_range(body.start,body.end,freq='h')]
+    whole=research.simulate_replay(body,points,frame,'1h',settings(),body.session,{},'source',1,'baseline')
+    split=body.start+pd.Timedelta(minutes=90)
+    first_body=body.model_copy(update={'end':split})
+    first=research.simulate_replay(first_body,points[:2],frame,'1h',settings(),body.session,{},'source',1,'baseline')
+    continuation=body.model_copy(update={'start':split,'exclude_start':True,'simulation_states':{'baseline':SimulationState(**first['state'])}})
+    second=research.simulate_replay(continuation,points[2:],frame,'1h',settings(),body.session,{},'source',1,'baseline')
+    assert first['trades']+second['trades']==whole['trades']
+    assert second['realized_pl']==whole['realized_pl']
+    assert all(pd.Timestamp(trade['entry_time']) < pd.Timestamp(body.end) for trade in whole['trades'])
+    with pytest.raises(ValueError,match='continuation'):
+        research.simulate_replay(continuation,points[2:],frame,'1h',settings(),body.session,{},'changed source',1,'baseline')
+    blocked=points[0].model_copy(update={'checks':[ReplayCheck(name='Session',status='blocked',detail='Outside session')]})
+    no_entry=research.simulate_replay(body,[blocked],frame,'1h',settings(),body.session,{},'source',1,'baseline')
+    assert no_entry['trades']==[]
+
+
+def test_fast_direction_uses_completed_15m_inputs_with_5m_execution():
+    import numpy as np
+    windows={key:candles() for key in ('macro','pullback','execution')}
+    for key,frame in windows.items():
+        values=np.linspace(100,200,len(frame)) if key=='macro' else np.linspace(200,100,len(frame))
+        frame['Close']=values;frame['Open']=values+0.1;frame['High']=values+1;frame['Low']=values-1
+    signal,plan,strength,quality=research.price_signal(windows,{},settings(),'intraday_fast_v1','BTC')
+    assert any('15m tactical direction: Strong downtrend' in reason and '1h context only' in reason for reason in signal.reasons)
+    assert quality.model_version=='intraday_momentum_v1'
+    assert research.ANALYSIS_TIMEFRAMES['intraday_fast_v1']['execution'][0]=='5min'
+
+
 def test_replay_requires_owner():
     app = FastAPI()
     app.include_router(research.router)
@@ -232,6 +282,24 @@ def test_history_is_end_anchored_and_partial_interval_is_prominent(client, monke
     assert all(call['days']>=30 for call in calls)
     assert any('PARTIAL COVERAGE' in warning for warning in result.json()['coverage_warnings'])
     assert any('2024-01-06' in warning for warning in result.json()['coverage_warnings'])
+
+
+def test_momentum_replay_uses_hourly_bias_and_versioned_quality():
+    import numpy as np
+    from domain.constants import INTRADAY_MOMENTUM_VERSION
+    windows={key:candles() for key in ('macro','pullback','execution')}
+    for key,frame in windows.items():
+        values=np.linspace(100,200,len(frame)) if key=='macro' else np.linspace(200,100,len(frame))
+        frame['Close']=values
+        frame['Open']=values+0.1
+        frame['High']=values+1
+        frame['Low']=values-1
+    original=research.price_signal(windows,{},settings(),'intraday','BTC')
+    candidate=research.price_signal(windows,{},settings(),INTRADAY_MOMENTUM_VERSION,'BTC')
+    assert any('uptrend' in reason for reason in original[0].reasons)
+    assert any('Hourly tactical direction: Strong downtrend' in reason for reason in candidate[0].reasons)
+    assert candidate[3].model_version==INTRADAY_MOMENTUM_VERSION
+    assert original[3].model_version=='trade-quality-rules-v1'
 
 
 def test_strong_conviction_can_have_genuinely_zero_quality():

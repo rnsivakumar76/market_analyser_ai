@@ -2,7 +2,7 @@ import { Component, computed, EventEmitter, inject, Input, OnDestroy, OnInit, Ou
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { catchError, finalize, forkJoin, Observable, of, Subject, Subscription, switchMap, takeUntil, tap, throwError, throwIfEmpty, timeout, TimeoutError, timer } from 'rxjs';
-import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, AutomationReadiness, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
+import { MarketAnalyzerService, AutomationPlan, AutomationPlanInput, AutomationEvaluation, AutomationReadiness, ExecutionDecision, PracticeAccount, ManagedAction } from '../../services/market-analyzer.service';
 import { MarketDataStore } from '../../services/market-data.store';
 import { apiErrorMessage } from '../../services/api-error';
 import { ResearchDraftStore } from '../../services/research.service';
@@ -71,7 +71,8 @@ import { ResearchDraftStore } from '../../services/research.service';
           <fieldset class="form-section"><legend>Plan identity</legend><div class="form-grid">
             <label>Plan name<input name="name" [(ngModel)]="draft.name" maxlength="80" required /></label>
             <label>Watched instrument<select name="symbol" [(ngModel)]="draft.symbol" required><option value="">Select instrument</option>@for (inst of store.instruments(); track inst.symbol) { <option [value]="inst.symbol">{{ inst.symbol }} · {{ inst.name }}</option> }</select></label>
-            <label>Strategy horizon<select name="mode" [(ngModel)]="draft.mode"><option value="long_term">Long term</option><option value="short_term">Short term</option><option value="intraday">Intraday</option></select></label>
+            <label>Strategy horizon<select name="mode" [(ngModel)]="draft.mode"><option value="long_term">Long term</option><option value="short_term">Short term</option><option value="intraday">Intraday · original</option><option value="intraday_momentum_v1">Intraday Momentum v1 · experimental</option></select></label>
+            @if (draft.mode === 'intraday_momentum_v1') { <p class="notice">Experimental version: hourly tactical direction, 4h context, completed 15m confirmation. Quality counts ATR once and excludes the trade-worthy bonus. Not validated for profitability. Saving does not enable trading; existing plans are unchanged.</p> }
             <label>Permitted direction<select name="direction" [(ngModel)]="draft.direction"><option value="either">Either confirmed direction</option><option value="long">Long only</option><option value="short">Short only</option></select></label>
           </div></fieldset>
           <fieldset class="form-section"><legend>Sizing and signal quality</legend><div class="form-grid">
@@ -110,6 +111,7 @@ import { ResearchDraftStore } from '../../services/research.service';
         @for (plan of visiblePlans(); track plan.plan_id) {
           <article class="plan-card" [id]="'plan-' + plan.plan_id">
             <div class="section-top"><h4>{{ plan.name }} · {{ plan.symbol }} · {{ (plan.environment || 'practice') | uppercase }}</h4><strong>{{ statusLabel(plan.state) }} · {{ statusLabel(liveStatus(plan)) }}</strong></div>
+            @if (plan.mode === 'intraday_momentum_v1') { <p class="notice">Intraday Momentum v1 · experimental, not independently validated. Existing original Intraday plans are unchanged.</p> }
             <p><strong>Latest plan status:</strong> {{ plan.reason }}</p>
             <section class="notice" aria-label="Why no trade?">
               <h5>Why no trade?</h5>
@@ -130,6 +132,18 @@ import { ResearchDraftStore } from '../../services/research.service';
               <p class="muted">Scheduler heartbeat, last qualifying setup and historical analysis freshness are not available here. A recorded plan check does not prove the worker is healthy now. This is a latest-evidence summary, not a complete evaluation history.</p>
               @if (statusError() || uncertainOperation()) { <p class="error">Status may be stale or incomplete. Refresh and review the operation warning before drawing conclusions.</p> }
               <button (click)="workspaceSection.set('activity')">Review execution Activity</button>
+              <button (click)="loadEvaluations(plan)" [disabled]="!!evaluationLoading()">Load recorded worker checks — read only</button>
+              @if (evaluationErrors()[plan.plan_id]; as error) { <p class="error">{{error}}</p> }
+              @if (evaluations()[plan.plan_id]; as records) {
+                <details><summary>Recorded worker checks · latest {{records.length}}</summary>
+                  <p>Up to 50 records, newest first, from deployment onward. Missing records do not prove no signal or no order. Account-wide failures before plan evaluation and scheduler heartbeat are not recorded here.</p>
+                  @for (record of records; track record.evaluation_id) {
+                    <p><strong>{{record.checked_at | date:'medium'}} · {{record.stage}}</strong> · saved plan v{{record.plan_version}} · {{record.mode}}</p>
+                    @for (check of record.checks; track $index) { <p>{{check.status | uppercase}} · {{check.name}} — {{check.detail}}</p> }
+                    @if (record.request_id) { <p>Linked attempt: {{record.request_id}} — review Activity for broker outcome.</p> }
+                  } @empty { <p>No recorded worker checks in this workspace. Evaluation is unverified.</p> }
+                </details>
+              }
             </section>
             @if (latestAttempt(plan); as attempt) {
               @if (attempt.execution_blocked || attempt.gateway_reasons?.length) { <p class="notice"><strong>Latest entry check:</strong> {{ attempt.execution_blocked || attempt.gateway_reasons?.join('; ') }}</p> }
@@ -457,6 +471,21 @@ export class PracticeAutomationComponent implements OnInit, OnDestroy {
   toggleDay(day: number) { this.draft.weekdays = this.draft.weekdays.includes(day) ? this.draft.weekdays.filter(value => value !== day) : [...this.draft.weekdays, day].sort(); }
   toggleConfirmation(id: string) { this.confirmed.has(id) ? this.confirmed.delete(id) : this.confirmed.add(id); }
   dayNames(days: number[]) { return days.map(day => this.days[day].label).join(', '); }
+  evaluations = signal<Record<string,AutomationEvaluation[]>>({});
+  evaluationErrors = signal<Record<string,string>>({});
+  evaluationLoading = signal('');
+  loadEvaluations(plan: AutomationPlan) {
+    if (this.evaluationLoading()) return;
+    const environment = this.environment, broker = this.broker;
+    this.evaluationLoading.set(plan.plan_id);
+    this.evaluationErrors.update(errors=>({...errors,[plan.plan_id]:''}));
+    this.evaluations.update(records=>{const next={...records};delete next[plan.plan_id];return next;});
+    this.service.getAutomationEvaluations(plan).pipe(timeout(this.statusTimeoutMs),takeUntil(this.destroyed$),finalize(()=>this.evaluationLoading.set(''))).subscribe({
+      next: result=>{if (this.environment===environment && this.broker===broker) this.evaluations.update(records=>({...records,[plan.plan_id]:result.evaluations}));},
+      error: ()=>{if (this.environment===environment && this.broker===broker) this.evaluationErrors.update(errors=>({...errors,[plan.plan_id]:'Worker history unavailable. No conclusion about execution can be drawn.'}));},
+    });
+  }
+
   latestAttempt(plan: AutomationPlan) { return plan.request_id ? this.activity().find(item => item.request_id === plan.request_id) : undefined; }
   liveStatus(plan: AutomationPlan) { return this.latestAttempt(plan)?.status || plan.run_status; }
   statusLabel(status?: string) {

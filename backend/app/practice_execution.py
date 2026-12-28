@@ -33,6 +33,11 @@ def risk_limit(user_id, requested):
 def require_analysis_context(analysis, user_id):
     if getattr(analysis, 'level_policy_version', None) != EXEC_LEVEL_POLICY_VERSION:
         raise ValueError('Fresh analysis using the corrected saved ATR settings is required')
+    from domain.constants import INTRADAY_MOMENTUM_VERSION
+    if getattr(getattr(analysis, 'strategy_mode', None), 'value', getattr(analysis, 'strategy_mode', None)) == INTRADAY_MOMENTUM_VERSION:
+        quality = getattr(analysis.trade_signal, 'trade_quality', None)
+        if quality is None or quality.model_version != INTRADAY_MOMENTUM_VERSION:
+            raise ValueError('Momentum v1 requires matching versioned analysis and quality')
     stamp = datetime.fromisoformat(analysis.last_updated.replace('Z', '+00:00'))
     if stamp.tzinfo is None or not 0 <= (datetime.now(timezone.utc) - stamp).total_seconds() <= EXEC_MAX_ANALYSIS_AGE_SECONDS:
         raise ValueError('Analysis is stale; a fresh backend analysis is required')

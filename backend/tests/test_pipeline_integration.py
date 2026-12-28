@@ -89,6 +89,26 @@ class TestAnalyzeInstrumentLazy:
             mock_get.return_value = td
             yield td
 
+    def test_momentum_pipeline_preserves_mode_and_versioned_quality(self, mock_fetcher, monkeypatch):
+        from app.analyzers import backtest_engine
+        monkeypatch.setattr(backtest_engine, '_save_cache', lambda cache: None)
+        from app.main import analyze_instrument_lazy
+        now=pd.Timestamp.now(tz='UTC').floor('min')
+        frames={}
+        for name,freq in [('macro','4h'),('pullback','1h'),('execution','15min')]:
+            frame=_ohlcv(200,base=2000,vol=1)
+            frame.index=pd.date_range(end=now,periods=len(frame),freq=freq)
+            values=np.linspace(1800,2200,len(frame)) if name=='macro' else np.linspace(2200,1800,len(frame))
+            frame['Close']=values;frame['Open']=values+0.5;frame['High']=values+1;frame['Low']=values-1
+            frames[name]=frame
+        analysis,_=analyze_instrument_lazy(symbol='XAU',name='Gold',params={},strategy_settings=_default_settings(),
+            mode=StrategyMode.INTRADAY_MOMENTUM_V1,pre_macro_df=frames['macro'],pre_pullback_df=frames['pullback'],pre_execution_df=frames['execution'])
+        assert analysis.strategy_mode==StrategyMode.INTRADAY_MOMENTUM_V1
+        assert analysis.trade_signal.trade_quality.model_version=='intraday_momentum_v1'
+        assert any('Hourly tactical direction: Strong downtrend' in reason for reason in analysis.trade_signal.reasons)
+        assert analysis.trade_plan is not None
+        json.dumps(analysis.model_dump(mode='json'),allow_nan=False)
+
     def test_xau_analysis_returns_result(self, mock_fetcher):
         from app.main import analyze_instrument_lazy
         settings = StrategySettings(
@@ -525,7 +545,7 @@ def test_failed_instruments_are_reported_not_silently_dropped(monkeypatch):
     def fake_analyze(symbol, *args, **kwargs):
         if symbol == 'WTI':
             raise ValueError('OANDA returned no candles for WTICO_USD')
-        return SimpleNamespace(symbol=symbol, current_price=100.0,
+        return SimpleNamespace(symbol=symbol, current_price=100.0, expert_trade_plan=None,
                                trade_signal=SimpleNamespace(trade_worthy=False, recommendation='neutral')), _ohlcv()
     monkeypatch.setattr(main, 'analyze_instrument_lazy', fake_analyze)
 

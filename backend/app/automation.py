@@ -12,7 +12,7 @@ from domain.trading.practice import inside_session
 from .models import (AutomationPlanRequest, AutomationArmRequest, AutomationDeleteRequest, StrategyMode,
                      PracticeAccountStatus, AutomationPlanStatus, AutomationPlansResponse,
                      PracticeActivityResponse, PracticeExecutionDecision, ManagedActionRequest, ManagedActionStatus, ManagedActionsResponse,
-                     AutomationReadinessResponse, TradingOverviewRecords)
+                     AutomationReadinessResponse, TradingOverviewRecords, AutomationEvaluationsResponse)
 from .practice_access import get_practice_owner, get_trading_user, trading_environment
 from . import automation_store as storage, broker_dispatch as broker, practice_execution as execution, execution_config, position_tracking
 
@@ -111,6 +111,38 @@ def create_plan(body: AutomationPlanRequest, user_id: str = Depends(get_practice
         return storage.put_plan(user_id, plan)
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.get('/plans/{plan_id}/evaluations', response_model=AutomationEvaluationsResponse)
+def evaluations(plan_id: str, user_id: str = Depends(get_practice_owner)):
+    from domain.constants import AUTOMATION_EVALUATION_LIMIT
+    load_plan(user_id, plan_id)
+    return {'evaluations': storage.plan_evaluations(user_id, plan_id, AUTOMATION_EVALUATION_LIMIT),
+            'limit': AUTOMATION_EVALUATION_LIMIT, 'complete_history': False}
+
+
+def record_evaluation(user_id, plan, stage, checks=None):
+    from .models import AutomationEvaluation
+    record = AutomationEvaluation(evaluation_id=uuid.uuid4().hex, plan_id=plan['plan_id'], plan_version=plan['version'],
+                                  checked_at=datetime.now(timezone.utc).isoformat(), broker=plan.get('broker', 'oanda'),
+                                  environment=plan.get('environment', 'practice'), mode=plan['mode'], stage=stage,
+                                  request_id=plan.get('request_id'), checks=checks or [])
+    storage.put_evaluation(user_id, record.model_dump(mode='json'), plan['account_id'])
+
+
+def evaluation_checks(plan, analysis):
+    signal = analysis.trade_signal
+    quality = signal.trade_quality
+    direction = getattr(analysis.trade_plan, 'direction', 'neutral')
+    checks = [
+        {'name': 'Setup quality', 'status': 'unknown' if quality is None or getattr(quality, 'confidence', '') == 'INSUFFICIENT' else 'passed' if quality.quality_score >= plan['minimum_quality'] else 'blocked',
+         'detail': f"Observed {getattr(quality, 'quality_score', None)}; required {plan['minimum_quality']}. " + '; '.join(getattr(quality, 'factors', []))},
+        {'name': 'Direction', 'status': 'passed' if plan['direction'] == 'either' or direction == plan['direction'] else 'blocked',
+         'detail': f"Observed {direction}; allowed {plan['direction']}"},
+    ]
+    for blocker in getattr(signal, 'entry_blockers', []):
+        checks.append({'name': 'Signal rule', 'status': 'blocked', 'detail': blocker})
+    return checks
 
 
 def _require_worker():
@@ -427,25 +459,32 @@ async def run_environment_cycle():
     candidates = [plan for plan in storage.scoped_listing(owner, 'PLAN#') if plan['state'] in ('ARMED', 'ACTIVE')]
     results = {}
     for plan in candidates:
+        stage = 'policy'
         try:
             if plan.get('level_policy_version') != EXEC_LEVEL_POLICY_VERSION:
                 plan.update(state='PAUSED', live_authorized=False, run_status='RULES_CHANGED',
                             reason='Trade-level rules were corrected. Review ATR settings and create a new plan; existing positions are unchanged.')
+                record_evaluation(owner, plan, 'policy', [{'name': 'Calculation policy', 'status': 'blocked', 'detail': 'Saved calculation policy is no longer supported'}])
                 save(owner, plan)
                 continue
+            stage = 'account_context'
             execution_config.require_plan_context(plan)
             now = datetime.now(timezone.utc)
+            stage = 'session'
             reason = session_reason(plan, now)
             if reason:
                 plan.update(reason=reason, run_status='WAITING', last_checked_at=now.isoformat())
                 if reason == 'EXPIRED':
                     plan.update(state='EXPIRED', run_status='EXPIRED')
+                record_evaluation(owner, plan, 'session', [{'name': 'Session and expiry', 'status': 'blocked', 'detail': reason}])
                 save(owner, plan)
                 continue
             if strategy(owner) != plan['strategy_settings']:
                 plan.update(state='PAUSED', run_status='RULES_CHANGED', reason='Strategy settings changed. Create a new plan.')
+                record_evaluation(owner, plan, 'settings', [{'name': 'Saved settings', 'status': 'blocked', 'detail': 'Shared settings differ from the saved snapshot'}])
                 save(owner, plan)
                 continue
+            stage = 'analysis'
             if plan['mode'] not in results:
                 response = await analyze_all(mode=StrategyMode(plan['mode']), user_id=owner)
                 if response.get('is_stale', True):
@@ -456,14 +495,22 @@ async def run_environment_cycle():
                 raise ValueError('No current analysis for this watched instrument')
             quality = analysis.trade_signal.trade_quality
             direction = getattr(analysis.trade_plan, 'direction', 'neutral')
-            if quality is None or quality.quality_score < plan['minimum_quality']:
+            checks = evaluation_checks(plan, analysis)
+            stage = 'signal'
+            if quality is None or getattr(quality, 'confidence', '') == 'INSUFFICIENT' or quality.quality_score < plan['minimum_quality']:
                 reason = 'Waiting for the minimum setup-quality score'
             elif plan['direction'] != 'either' and direction != plan['direction']:
                 reason = 'Waiting for the permitted direction'
             else:
                 extra = {'plan_context': plan} if (plan.get('management') or {}).get('enabled') else {}
+                stage = 'execution_assessment'
                 assessment, _ = execution.assess(analysis, plan['allocation'], plan['risk_pct'], owner, **extra)
+                if not assessment['approved']:
+                    checks.extend({'name': 'Execution gate', 'status': 'blocked', 'detail': reason} for reason in assessment['gateway_reasons'])
                 reason = '; '.join(assessment['gateway_reasons']) if not assessment['approved'] else None
+            checks.append({'name': 'Execution assessment', 'status': 'unknown' if stage == 'signal' else 'blocked' if reason else 'passed',
+                           'detail': 'Not run because a prerequisite failed' if stage == 'signal' else 'Assessment rejected entry' if reason else 'Passed at this evaluation; submission rechecks still apply'})
+            record_evaluation(owner, plan, stage, checks)
             plan['last_checked_at'] = datetime.now(timezone.utc).isoformat()
             if reason:
                 plan.update(run_status='WAITING', reason=reason)
@@ -473,6 +520,8 @@ async def run_environment_cycle():
                 continue
             plan.update(state='FIRING', run_status='SUBMITTING', reason='One-shot execution attempt claimed.', request_id=uuid.uuid4().hex)
             claimed = save(owner, plan)
+            stage = 'submission'
+            record_evaluation(owner, claimed, stage, [{'name': 'Order attempt', 'status': 'unknown', 'detail': 'Attempt claimed; submission or fill not established. Review linked Activity.'}])
             decision = execution.execute(analysis, owner, confirm=True, request_id=claimed['request_id'],
                                          allocation=plan['allocation'], risk_pct=plan['risk_pct'], expected_account=plan['account_id'],
                                          before_submit=lambda: verify_plan_before_submission(owner, claimed),
@@ -491,6 +540,7 @@ async def run_environment_cycle():
             if exc.response['Error']['Code'] != 'ConditionalCheckFailedException':
                 raise
         except Exception as exc:
+            record_evaluation(owner, plan, stage, [{'name': 'Worker stage failure', 'status': 'unknown', 'detail': f'Failed during {stage}; no successful evaluation is established. Review plan status and Activity.'}])
             current = storage.scoped_get(owner, f"PLAN#{plan['plan_id']}")
             if current and current['state'] in ('ARMED', 'FIRING'):
                 current.update(run_status='BLOCKED', reason=str(exc), last_checked_at=datetime.now(timezone.utc).isoformat())

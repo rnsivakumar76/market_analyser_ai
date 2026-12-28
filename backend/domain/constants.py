@@ -20,7 +20,16 @@ REPLAY_MAX_CHECKS: int = 64
 REPLAY_MAX_DAYS: int = 14
 REPLAY_MIN_CONTEXT_BARS: int = 50
 REPLAY_VERSION: str = 'price-signal-replay-v2'
-REPLAY_INTERVAL_DAYS = {'15min': 1 / 96, '1h': 1 / 24, '4h': 1 / 6, '1day': 1, '1week': 7, '1month': 31}
+RESEARCH_FAST_VERSION = 'intraday_fast_v1'
+REPLAY_SIMULATION_VERSION = 'ohlc-next-open-v1'
+REPLAY_SIMULATION_CAPITAL = 10000.0
+REPLAY_SIMULATION_ALLOCATION = 1000.0
+REPLAY_SIMULATION_STEP = 0.01
+REPLAY_SIMULATION_SPREAD = 1.0
+REPLAY_SIMULATION_SLIPPAGE = 0.25
+REPLAY_INTERVAL_DAYS = {'5min': 1 / 288, '15min': 1 / 96, '1h': 1 / 24, '4h': 1 / 6, '1day': 1, '1week': 7, '1month': 31}
+INTRADAY_MOMENTUM_VERSION = 'intraday_momentum_v1'
+AUTOMATION_EVALUATION_LIMIT = 50
 REPLAY_HISTORY_BUFFER_BARS: int = 2
 REPLAY_PROVIDER_MAX_BARS: int = 5000
 REPLAY_CONVICTION_MIN: int = 20
@@ -264,7 +273,7 @@ MANAGEMENT_EXIT_WEIGHTS = (0.5, 0.25, 0.25)
 MANAGEMENT_STAGE_WEIGHTS = (0.5, 0.3, 0.2)
 MANAGEMENT_STAGE_R = (0.0, 1.0, 2.0)
 MANAGEMENT_CAMPAIGN_RISK_PCT = 0.25
-MANAGEMENT_EXECUTION_CANDLES = {'long_term': ('D', 86400), 'short_term': ('H1', 3600), 'intraday': ('M15', 900)}
+MANAGEMENT_EXECUTION_CANDLES = {'long_term': ('D', 86400), 'short_term': ('H1', 3600), 'intraday': ('M15', 900), INTRADAY_MOMENTUM_VERSION: ('M15', 900)}
 EXEC_MAX_AUTOMATION_PLANS: int = 10
 EXEC_MAX_AUTOMATION_DAYS: int = 7
 EXEC_DEFAULT_MIN_QUALITY: int = 60
@@ -282,7 +291,10 @@ ANALYSIS_TIMEFRAMES = {
     'long_term': {'macro': ('1month', 1000), 'pullback': ('1week', 250), 'execution': ('1day', 500)},
     'short_term': {'macro': ('1day', 500), 'pullback': ('4h', 120), 'execution': ('1h', 60)},
     'intraday': {'macro': ('4h', 30), 'pullback': ('1h', 14), 'execution': ('15min', 10)},
+    INTRADAY_MOMENTUM_VERSION: {'macro': ('4h', 30), 'pullback': ('1h', 14), 'execution': ('15min', 10)},
 }
+RESEARCH_TIMEFRAMES = {**ANALYSIS_TIMEFRAMES, RESEARCH_FAST_VERSION: {
+    'macro': ('1h', 14), 'pullback': ('15min', 10), 'execution': ('5min', 5)}}
 EXIT_DRAWDOWN_ATR_MULTIPLIER = 2.0
 ORB_OPENING_BARS = 2
 ORB_BAR_MINUTES = 15

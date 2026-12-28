@@ -4,6 +4,39 @@ from typing import Dict, Any
 from ..models import TrendAnalysis, Signal
 
 
+def strategy_trend(macro_data, hourly_data, params, mode, tactical_label='Hourly', context_label='4h'):
+    from domain.constants import INTRADAY_MOMENTUM_VERSION, REPLAY_MIN_CONTEXT_BARS
+    context = analyze_monthly_trend(macro_data, params)
+    if mode != INTRADAY_MOMENTUM_VERSION:
+        return context
+    if len(hourly_data) < max(REPLAY_MIN_CONTEXT_BARS, params.get('fast_ma_period', REPLAY_MIN_CONTEXT_BARS), params.get('slow_ma_period', REPLAY_MIN_CONTEXT_BARS)):
+        raise ValueError('Insufficient completed hourly candles for Momentum v1')
+    trend = analyze_monthly_trend(hourly_data, params)
+    trend.description = f'{tactical_label} tactical direction: {trend.description}; {context_label} context only: {context.description}'
+    return trend
+
+
+def completed_momentum_frames(frames, now=None):
+    from domain.constants import EXEC_MAX_ANALYSIS_AGE_SECONDS, MANAGEMENT_EXECUTION_CANDLES, INTRADAY_MOMENTUM_VERSION
+    now = pd.Timestamp.now(tz='UTC') if now is None else pd.Timestamp(now)
+    result = {}
+    for key, frame in frames.items():
+        frame = frame.copy()
+        frame.index = pd.to_datetime(frame.index, utc=True)
+        if not frame.index.is_unique or not frame.index.is_monotonic_increasing:
+            raise ValueError('Timestamped ordered unique Momentum candles are required')
+        frame = frame.loc[frame.index <= now]
+        if len(frame) < 2:
+            raise ValueError('No completed Momentum candles')
+        if key == 'execution':
+            if (now - frame.index[-1]).total_seconds() > EXEC_MAX_ANALYSIS_AGE_SECONDS:
+                raise ValueError('Momentum execution candle completion evidence is stale')
+            if (frame.index[-1] - frame.index[-2]).total_seconds() > MANAGEMENT_EXECUTION_CANDLES[INTRADAY_MOMENTUM_VERSION][1]:
+                raise ValueError('Momentum execution candle has an unverified completion gap')
+        result[key] = frame.iloc[:-1]
+    return result
+
+
 def calculate_moving_average(data: pd.Series, period: int) -> pd.Series:
     """Calculate simple moving average."""
     return data.rolling(window=period).mean()

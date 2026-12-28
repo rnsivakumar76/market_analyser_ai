@@ -307,9 +307,17 @@ def analyze_instrument_lazy(
     else:
         raise ValueError(f"No price available for {symbol}")
     
-    trend = analyze_monthly_trend(macro_data, params.get('monthly', {}))
+    from .analyzers.trend_analyzer import strategy_trend, completed_momentum_frames
+    if mode == StrategyMode.INTRADAY_MOMENTUM_V1:
+        completed = completed_momentum_frames({'macro': macro_data, 'pullback': pullback_data, 'execution': execution_data})
+        macro_data, pullback_data, execution_data = (completed[key] for key in ('macro', 'pullback', 'execution'))
+        current_price = float(execution_data['Close'].iloc[-1])
+        if benchmark_data_df is not None and not benchmark_data_df.empty:
+            benchmark_data_df = completed_momentum_frames({'benchmark': benchmark_data_df})['benchmark']
+    trend = (strategy_trend(macro_data, pullback_data, params.get('monthly', {}), mode.value)
+             if mode == StrategyMode.INTRADAY_MOMENTUM_V1 else analyze_monthly_trend(macro_data, params.get('monthly', {})))
     # Update description to reflect timeframe
-    trend.description = f"[{macro_label}] " + trend.description
+    trend.description = f"[{'Hourly tactical' if mode == StrategyMode.INTRADAY_MOMENTUM_V1 else macro_label}] " + trend.description
     
     pullback = analyze_weekly_pullback(pullback_data, current_price, params.get('weekly', {}))
     pullback.description = f"[{pullback_label}] " + pullback.description
@@ -350,7 +358,8 @@ def analyze_instrument_lazy(
     _expert_or_data = None
     _expert_rvol = 1.0
     _expert_advice = ""
-    expert_source = pre_expert_df if pre_expert_df is not None else (execution_data if mode == StrategyMode.INTRADAY else None)
+    expert_source = (execution_data if mode == StrategyMode.INTRADAY_MOMENTUM_V1 else
+                     pre_expert_df if pre_expert_df is not None else (execution_data if mode == StrategyMode.INTRADAY else None))
     if mode != StrategyMode.LONG_TERM and expert_source is not None and not expert_source.empty:
         _expert_or_data = detect_opening_range(expert_source)
         _expert_rvol = calculate_rvol(expert_source)
@@ -433,6 +442,8 @@ def analyze_instrument_lazy(
         benchmark_symbol=bench_sym,
     )
     trade_signal = generate_trade_signal(**signal_kwargs)
+    if mode == StrategyMode.INTRADAY_MOMENTUM_V1:
+        trade_signal.reasons.insert(0, f'Momentum v1 experimental; {trend.description}; hourly input {pullback_data.index[-1]}; execution input {execution_data.index[-1]}')
 
     # Recalculate volatility using the actual trade signal recommendation
     # to ensure stop/target values match the trade direction
@@ -482,6 +493,7 @@ def analyze_instrument_lazy(
         atr_regime=volatility.atr_regime,
         atr_percentile=volatility.atr_percentile_rank,
         regime=market_regime.regime,
+        **({'model_version': mode.value, 'momentum_direction': strength.signal.value} if mode == StrategyMode.INTRADAY_MOMENTUM_V1 else {}),
         pullback_warning=bool(pullback_warning and pullback_warning.is_warning),
         is_outperforming=bool(rs_analysis and rs_analysis.is_outperforming),
         data_sufficient=execution_data is not None and not execution_data.empty,

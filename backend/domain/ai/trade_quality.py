@@ -37,6 +37,7 @@ from ..constants import (
     TQ_PROB_RANGE,
     TQ_AVG_WIN_R,
     TQ_COST_R,
+    INTRADAY_MOMENTUM_VERSION,
 )
 
 
@@ -79,6 +80,8 @@ def score_trade_quality(
     pullback_warning: bool = False,
     is_outperforming: bool = False,
     data_sufficient: bool = True,
+    model_version: str = TRADE_QUALITY_MODEL_VERSION,
+    momentum_direction: str = 'neutral',
 ) -> TradeQualityAssessment:
     """
     Score a candidate signal's quality from decision-time features.
@@ -99,7 +102,14 @@ def score_trade_quality(
     Returns:
         TradeQualityAssessment — deterministic for identical inputs.
     """
+    if model_version not in (TRADE_QUALITY_MODEL_VERSION, INTRADAY_MOMENTUM_VERSION):
+        raise ValueError('Unsupported quality model version')
     factors: list[str] = []
+    if model_version == INTRADAY_MOMENTUM_VERSION and regime not in ('UNKNOWN', 'ABNORMAL'):
+        from .regime import classify_regime
+        regime = classify_regime(adx=adx, direction=momentum_direction, atr_regime='NORMAL',
+                                 atr_percentile=atr_percentile, data_sufficient=data_sufficient).regime.value
+        factors.append('Momentum v1: directional regime assessed separately; ATR volatility counted once')
 
     if not data_sufficient or regime in ("UNKNOWN", "ABNORMAL"):
         return TradeQualityAssessment(
@@ -108,6 +118,7 @@ def score_trade_quality(
             expected_r=None,
             confidence=ConfidenceLevel.INSUFFICIENT,
             factors=["Insufficient data or abnormal regime — confidence withheld"],
+            model_version=model_version,
         )
 
     score = TQ_BASE_SCORE
@@ -159,7 +170,7 @@ def score_trade_quality(
         factors.append(f"Extreme ATR regime {atr_percentile:.0f}pct (-{TQ_ATR_EXTREME_PENALTY})")
 
     # ── Composite signal context ──────────────────────────────────────
-    if trade_worthy:
+    if trade_worthy and model_version == TRADE_QUALITY_MODEL_VERSION:
         score += TQ_WORTHY_BONUS
         factors.append(f"Composite signal trade-worthy (+{TQ_WORTHY_BONUS})")
     if pullback_warning:
@@ -174,7 +185,7 @@ def score_trade_quality(
     # ── Probability & expectancy (only for directional candidates) ───
     win_prob: Optional[float] = None
     expected_r: Optional[float] = None
-    if directional:
+    if directional and model_version == TRADE_QUALITY_MODEL_VERSION:
         win_prob = round(TQ_PROB_BASE + (quality / 100.0) * TQ_PROB_RANGE, 3)
         expected_r = round(win_prob * TQ_AVG_WIN_R - (1.0 - win_prob) * 1.0 - TQ_COST_R, 3)
 
@@ -192,4 +203,5 @@ def score_trade_quality(
         expected_r=expected_r,
         confidence=confidence,
         factors=factors,
+        model_version=model_version,
     )

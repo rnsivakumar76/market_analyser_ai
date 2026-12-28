@@ -6,7 +6,9 @@ from domain.constants import (EXEC_MAX_RISK_PCT_TRADE, EXEC_DEFAULT_MIN_QUALITY,
                               EXEC_MAX_DAILY_LOSS_PCT, EXEC_MAX_OPEN_POSITIONS, EXEC_MAX_ENTRY_DEVIATION_PCT,
                               EXEC_LIVE_ALLOCATION_MAX, EXEC_LIVE_CURRENCY, EXEC_LEVEL_POLICY_VERSION)
 from domain.constants import (REPLAY_CONVICTION_MIN, REPLAY_CONVICTION_MAX, REPLAY_ADX_MIN,
-                              REPLAY_ADX_MAX, REPLAY_ATR_MULTIPLIER_MAX)
+                              REPLAY_ADX_MAX, REPLAY_ATR_MULTIPLIER_MAX, REPLAY_SIMULATION_CAPITAL,
+                              REPLAY_SIMULATION_ALLOCATION, REPLAY_SIMULATION_STEP, REPLAY_SIMULATION_SPREAD,
+                              REPLAY_SIMULATION_SLIPPAGE)
 from enum import Enum
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -32,6 +34,7 @@ class StrategyMode(str, Enum):
     LONG_TERM = "long_term"   # Monthly -> Weekly -> Daily
     SHORT_TERM = "short_term" # Daily -> 4Hour -> 1Hour
     INTRADAY = "intraday"     # 4Hour -> 1Hour -> 15min (signal generator)
+    INTRADAY_MOMENTUM_V1 = 'intraday_momentum_v1'
 
 
 class SystemStatus(str, Enum):
@@ -838,15 +841,84 @@ class ReplaySession(BaseModel):
         return value
 
 
+class SimulationSettings(BaseModel):
+    acknowledged: Literal[True]
+    capital: float = Field(default=REPLAY_SIMULATION_CAPITAL, gt=0)
+    allocation: float = Field(default=REPLAY_SIMULATION_ALLOCATION, gt=0)
+    risk_pct: float = Field(default=EXEC_MAX_RISK_PCT_TRADE, gt=0, le=EXEC_MAX_RISK_PCT_TRADE)
+    currency: str = Field(default='USD', pattern=r'^[A-Z]{3}$')
+    contract_multiplier: float = Field(gt=0)
+    unit_step: float = Field(default=REPLAY_SIMULATION_STEP, gt=0)
+    spread: float = Field(default=REPLAY_SIMULATION_SPREAD, ge=0)
+    slippage: float = Field(default=REPLAY_SIMULATION_SLIPPAGE, ge=0)
+    commission_per_unit: float = Field(default=0, ge=0)
+    model_config = {'extra': 'forbid', 'allow_inf_nan': False}
+
+
+class SimulatedTrade(BaseModel):
+    signal_time: str
+    entry_time: str
+    direction: Literal['long', 'short']
+    reference_entry: float
+    raw_entry: float
+    entry: float
+    units: float
+    notional: float
+    risk_amount: float
+    stop: float
+    target: float
+    status: Literal['open', 'closed'] = 'open'
+    exit_time: Optional[str] = None
+    exit: Optional[float] = None
+    exit_reason: Optional[str] = None
+    ambiguous: bool = False
+    gross_pl: Optional[float] = None
+    costs: float
+    net_pl: Optional[float] = None
+    unrealized_pl: Optional[float] = None
+    model_config = {'extra': 'forbid', 'allow_inf_nan': False}
+
+
+class SimulationPending(BaseModel):
+    checked_at: str
+    plan: TradePlan
+
+
+class SimulationState(BaseModel):
+    binding: str
+    through: AwareDatetime
+    cash: float
+    position: Optional[SimulatedTrade] = None
+    pending: Optional[SimulationPending] = None
+    closed_trades: int = Field(default=0, ge=0)
+    last_bar: Optional[str] = None
+    model_config = {'extra': 'forbid', 'allow_inf_nan': False}
+
+
+class SimulationResult(BaseModel):
+    methodology: str
+    settings: SimulationSettings
+    trades: List[SimulatedTrade]
+    realized_pl: float
+    unrealized_pl: Optional[float] = None
+    skipped: Dict[str, int]
+    state: SimulationState
+    limitations: List[str]
+
+
 class ReplayRequest(BaseModel):
     symbol: str = Field(pattern=r'^[A-Z0-9]{2,12}$')
-    mode: Literal['long_term', 'short_term', 'intraday'] = 'short_term'
+    mode: Literal['long_term', 'short_term', 'intraday', 'intraday_momentum_v1', 'intraday_fast_v1'] = 'short_term'
     start: AwareDatetime
     end: AwareDatetime
     plan_id: Optional[str] = Field(default=None, pattern=r'^[a-zA-Z0-9]+$')
     session: ReplaySession = Field(default_factory=ReplaySession)
+    exclude_start: bool = False
+    allow_empty: bool = False
+    simulation: Optional[SimulationSettings] = None
+    simulation_states: Dict[Literal['baseline', 'candidate', 'strategy'], SimulationState] = Field(default_factory=dict)
     candidate: Optional[ReplayParameters] = None
-    comparison_mode: Optional[Literal['long_term', 'short_term', 'intraday']] = None
+    comparison_mode: Optional[Literal['long_term', 'short_term', 'intraday', 'intraday_momentum_v1', 'intraday_fast_v1']] = None
 
     model_config = {'extra': 'forbid'}
 
@@ -873,6 +945,25 @@ class ReplayPoint(BaseModel):
     entry_tolerance: Optional[float] = None
     effective_conviction_threshold: Optional[int] = None
     reference_reached_later: Optional[bool] = None
+
+
+class AutomationEvaluation(BaseModel):
+    evaluation_id: str
+    plan_id: str
+    plan_version: int
+    checked_at: str
+    broker: Literal['oanda', 'capital']
+    environment: Literal['practice', 'live']
+    mode: str
+    stage: str
+    request_id: Optional[str] = None
+    checks: List[ReplayCheck] = Field(default_factory=list)
+
+
+class AutomationEvaluationsResponse(BaseModel):
+    evaluations: List[AutomationEvaluation]
+    limit: int
+    complete_history: bool = False
 
 
 class ReplayCoverage(BaseModel):
@@ -920,6 +1011,8 @@ class ReplayResponse(BaseModel):
     analysis_params: Dict[str, Any]
     provider: str
     limitations: List[str]
+    simulation: Optional[SimulationResult] = None
+    candidate_simulation: Optional[SimulationResult] = None
     baseline_points: List[ReplayPoint]
     candidate_points: List[ReplayPoint] = Field(default_factory=list)
     comparison: List[str] = Field(default_factory=list)

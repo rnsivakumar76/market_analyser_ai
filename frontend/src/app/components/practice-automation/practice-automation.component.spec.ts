@@ -29,7 +29,7 @@ describe('Live account automation controls', () => {
 
   beforeEach(() => {
     service = jasmine.createSpyObj('MarketAnalyzerService', ['getPracticeAccount', 'getAutomationPlans', 'getAutomationActivity',
-      'checkAutomationReadiness', 'createAutomationPlan', 'deleteUnusedAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
+      'getAutomationEvaluations', 'checkAutomationReadiness', 'createAutomationPlan', 'deleteUnusedAutomationPlan', 'changeAutomationPlan', 'reconcileAutomationAttempt', 'getManagedActions', 'closeManagedTrade', 'reconcileManagedAction', 'getExecutionDecisions', 'evaluateExecution']);
     service.getExecutionDecisions.and.returnValue(of({ decisions: [] }));
     service.getManagedActions.and.returnValue(of({ actions: [] }));
     service.getPracticeAccount.and.returnValue(of({ connected: true, level_policy_version: plan.level_policy_version!, environment: 'live', allocation_eligible: true, execution_enabled: false,
@@ -42,6 +42,20 @@ describe('Live account automation controls', () => {
       { provide: MarketAnalyzerService, useValue: service },
       { provide: MarketDataStore, useValue: { init: jasmine.createSpy('init'), instruments: signal([{ symbol: 'EURUSD', name: 'Euro' }]) } },
     ] });
+  });
+
+  it('loads worker evidence only on request without trading mutations and clears stale records on failure', () => {
+    service.getAutomationEvaluations.and.returnValue(of({evaluations:[],limit:50,complete_history:false}));
+    const fixture=TestBed.createComponent(PracticeAutomationComponent);fixture.detectChanges();const component=fixture.componentInstance;
+    expect(service.getAutomationEvaluations).not.toHaveBeenCalled();
+    component.loadEvaluations(plan);fixture.detectChanges();
+    expect(service.getAutomationEvaluations).toHaveBeenCalledWith(plan);
+    expect(fixture.nativeElement.textContent).toContain('No recorded worker checks in this workspace');
+    service.getAutomationEvaluations.and.returnValue(throwError(()=>new Error('failed')));
+    component.loadEvaluations(plan);fixture.detectChanges();
+    expect(component.evaluations()[plan.plan_id]).toBeUndefined();
+    expect(component.evaluationErrors()[plan.plan_id]).toContain('unavailable');
+    expect(service.changeAutomationPlan).not.toHaveBeenCalled();
   });
 
   it('explains missing execution evidence without claiming no setup or no order', () => {

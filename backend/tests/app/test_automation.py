@@ -55,6 +55,11 @@ def setup(monkeypatch):
         rows[key] = saved
         return copy.deepcopy(saved)
 
+    evaluations = []
+    def put_evaluation(user, evaluation, account_id):
+        evaluations.append({**copy.deepcopy(evaluation), 'account_id':account_id, 'owner':user})
+    monkeypatch.setattr(automation_store, 'put_evaluation', put_evaluation)
+    monkeypatch.setattr(automation_store, 'plan_evaluations', lambda user, plan_id, limit: [row for row in reversed(evaluations) if row['owner']==user and row['plan_id']==plan_id and execution_config.matches_record(row)][:limit])
     monkeypatch.setattr(automation_store, 'put_plan', put)
     monkeypatch.setattr(automation_store, 'get', lambda user, key: copy.deepcopy(rows.get((user, key.removeprefix('PLAN#')))))
     monkeypatch.setattr(automation_store, 'listing', lambda user, prefix: [copy.deepcopy(plan) for (owner, _), plan in rows.items() if owner == user and prefix == 'PLAN#'])
@@ -99,6 +104,75 @@ def arm(client, plan):
     response = client.post(f"/api/automation/plans/{plan['plan_id']}/arm", json={'confirm_practice': True})
     assert response.status_code == 200, response.text
     return response.json()
+
+
+def test_evaluation_store_is_bounded_scoped_and_readonly_guarded(monkeypatch):
+    from unittest.mock import MagicMock
+    from app import execution_diagnostics
+    table=MagicMock()
+    rows=[{'PK':'AUTOMATION#owner','SK':'EVALUATION#p#1','broker':'oanda','environment':'practice','account_id':'expected'},
+          {'PK':'AUTOMATION#owner','SK':'EVALUATION#p#2','broker':'capital','environment':'practice','account_id':'expected'},
+          {'PK':'AUTOMATION#owner','SK':'EVALUATION#p#3','broker':'oanda','environment':'live','account_id':'expected'},
+          {'PK':'AUTOMATION#owner','SK':'EVALUATION#p#4','broker':'oanda','environment':'practice','account_id':'other'}]
+    table.query.return_value={'Items':rows}
+    monkeypatch.setattr(automation_store,'table',lambda:table)
+    monkeypatch.setenv('OANDA_TRADING_ACCOUNT_ID','expected')
+    with execution_config.use_environment('practice'),execution_config.use_broker('oanda'):
+        result=automation_store.plan_evaluations('owner','p',50)
+    assert len(result)==1
+    assert table.query.call_args.kwargs['Limit']==50
+    assert table.query.call_args.kwargs['ScanIndexForward'] is False
+    assert table.query.call_args.kwargs['ExpressionAttributeValues'][':prefix']=='EVALUATION#p#'
+    with execution_diagnostics.read_only(),pytest.raises(ValueError):
+        automation_store.put_evaluation('owner',{},'expected')
+    table.put_item.assert_not_called()
+
+
+def test_momentum_execution_rejects_legacy_quality_model():
+    from domain.constants import EXEC_LEVEL_POLICY_VERSION, INTRADAY_MOMENTUM_VERSION
+    quality=SimpleNamespace(model_version='trade-quality-rules-v1')
+    analysis=SimpleNamespace(level_policy_version=EXEC_LEVEL_POLICY_VERSION,strategy_mode=INTRADAY_MOMENTUM_VERSION,
+                             last_updated=datetime.now(timezone.utc).isoformat(),trade_signal=SimpleNamespace(trade_quality=quality))
+    with pytest.raises(ValueError,match='matching versioned'):
+        practice_execution.require_analysis_context(analysis,None)
+    quality.model_version=INTRADAY_MOMENTUM_VERSION
+    practice_execution.require_analysis_context(analysis,None)
+
+
+def test_momentum_draft_is_explicit_and_legacy_mode_is_unchanged(setup):
+    client, rows, calls = setup
+    original=draft(client,mode='intraday')
+    candidate=draft(client,mode='intraday_momentum_v1')
+    assert candidate['mode']=='intraday_momentum_v1'
+    assert candidate['state']=='DRAFT'
+    assert rows[('owner',original['plan_id'])]['mode']=='intraday'
+    assert calls==[]
+
+
+def test_worker_records_plan_evaluations_without_claiming_a_broker_fill(setup):
+    client, rows, calls = setup
+    plan=arm(client,draft(client))
+    asyncio.run(automation.run_environment_cycle())
+    response=client.get(f"/api/automation/plans/{plan['plan_id']}/evaluations")
+    assert response.status_code==200
+    records=response.json()['evaluations']
+    assert any(row['stage']=='execution_assessment' for row in records)
+    submission=next(row for row in records if row['stage']=='submission')
+    assert submission['request_id']==calls[0]['request_id']
+    assert submission['checks'][0]['status']=='unknown'
+    assert 'account_id' not in submission
+    assert response.json()['complete_history'] is False
+
+
+def test_failed_evaluation_persistence_prevents_submission(setup,monkeypatch):
+    client, rows, calls = setup
+    arm(client,draft(client))
+    def fail(*args):
+        raise RuntimeError('storage unavailable')
+    monkeypatch.setattr(automation_store,'put_evaluation',fail)
+    with pytest.raises(RuntimeError,match='storage unavailable'):
+        asyncio.run(automation.run_environment_cycle())
+    assert calls==[]
 
 
 @pytest.mark.parametrize('environment,currency', [('practice', 'USD'), ('live', 'SGD')])

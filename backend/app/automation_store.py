@@ -64,6 +64,22 @@ def put_plan(user_id, plan, expected_version=None):
     return clean(item)
 
 
+def put_evaluation(user_id, evaluation, account_id):
+    from .execution_diagnostics import require_writable
+    require_writable()
+    suffix = f"EVALUATION#{evaluation['plan_id']}#{evaluation['checked_at']}#{evaluation['evaluation_id']}"
+    item = {**key(user_id, suffix), **evaluation, 'account_id': account_id}
+    table().put_item(Item=db._convert_value(item), ConditionExpression='attribute_not_exists(PK)')
+
+
+def plan_evaluations(user_id, plan_id, limit):
+    prefix = f'EVALUATION#{plan_id}#'
+    page = table().query(KeyConditionExpression='PK = :pk AND begins_with(SK, :prefix)',
+                         ExpressionAttributeValues={':pk': f'AUTOMATION#{user_id}', ':prefix': prefix},
+                         ConsistentRead=True, ScanIndexForward=False, Limit=limit)
+    return [clean(item) for item in page.get('Items', []) if execution_config.matches_record(clean(item))]
+
+
 def claim_attempt(user_id, request_id, decision):
     try:
         table().put_item(Item=db._convert_value({**key(user_id, f'ATTEMPT#{request_id}'), **decision}),

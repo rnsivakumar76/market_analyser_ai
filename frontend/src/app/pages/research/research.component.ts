@@ -2,9 +2,9 @@ import { Component, OnInit, OnDestroy, inject, signal, computed } from '@angular
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router } from '@angular/router';
-import { Subject, forkJoin, takeUntil, timeout, finalize } from 'rxjs';
+import { Subject, forkJoin, takeUntil, timeout, finalize, range, concatMap, map, last } from 'rxjs';
 import { MarketAnalyzerService, AutomationPlan, StrategySettings } from '../../services/market-analyzer.service';
-import { ResearchService, ResearchDraftStore, ReplayParameters, ReplayPoint, ReplayResult, ReplaySession, replayParameters } from '../../services/research.service';
+import { ResearchService, ResearchDraftStore, ReplayParameters, ReplayPoint, ReplayResult, ReplayRequest, ReplaySession, SimulationSettings, mergeReplaySlices, replayParameters } from '../../services/research.service';
 import { apiErrorMessage } from '../../services/api-error';
 
 @Component({
@@ -22,10 +22,10 @@ import { apiErrorMessage } from '../../services/api-error';
         <label>Strategy source<select [(ngModel)]="planId" (ngModelChange)="selectSource()" [disabled]="!loaded() || busy() || applying()">
           <option value="">Current shared Strategy defaults</option>@for (plan of plans(); track plan.plan_id) {
           <option [value]="plan.plan_id">{{plan.name}} · {{plan.symbol}} · v{{plan.version}} · {{plan.state}}</option>}</select></label>
-        <label>Instrument<input [(ngModel)]="symbol" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()" maxlength="12"></label>
+        <label>Instrument<input [(ngModel)]="symbol" (ngModelChange)="simulationEdited()" [disabled]="!!planId || busy() || applying()" maxlength="12"></label>
         <label>Strategy mode<select [(ngModel)]="mode" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()">
-          <option value="long_term">Long-term · monthly / weekly / daily</option><option value="short_term">Short-term · daily / 4h / hourly</option><option value="intraday">Intraday · 4h / hourly / 15m</option></select></label>
-        <label>Compare a different strategy (research only)<select [(ngModel)]="comparisonMode" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"><option value="">Not run</option><option value="short_term">Short-term</option><option value="intraday">Intraday</option><option value="long_term">Long-term</option></select></label>
+          <option value="long_term">Long-term · monthly / weekly / daily</option><option value="short_term">Short-term · daily / 4h / hourly</option><option value="intraday">Intraday · 4h / hourly / 15m</option><option value="intraday_momentum_v1">Intraday Momentum v1 · experimental hourly / 15m</option><option value="intraday_fast_v1">Intraday Fast v1 · research only 15m / 5m</option></select></label>
+        <label>Compare a different strategy (research only)<select [(ngModel)]="comparisonMode" (ngModelChange)="invalidate()" [disabled]="busy() || applying()"><option value="">Not run</option><option value="short_term">Short-term</option><option value="intraday">Intraday</option><option value="intraday_momentum_v1">Intraday Momentum v1 · experimental</option><option value="intraday_fast_v1">Intraday Fast v1 · research only 15m / 5m</option><option value="long_term">Long-term</option></select></label>
         <label>Period<select aria-label="Replay period" [(ngModel)]="period" (ngModelChange)="selectPeriod()" [disabled]="busy() || applying()">
           @for (preset of periods; track preset.hours) { <option [value]="preset.hours" [disabled]="preset.hours > maxPeriodHours()">{{preset.label}}{{preset.hours > maxPeriodHours() ? ' — exceeds current replay limit' : ''}}</option> }
           <option value="custom">Custom dates</option></select></label>
@@ -36,7 +36,7 @@ import { apiErrorMessage } from '../../services/api-error';
       </div>
       <p class="muted">Selected interval · UTC: {{start}} → {{end}}. Presets refresh when you run and end within the last two minutes to avoid double-counting candle boundaries. Missing history is never replaced with older dates.</p>
 
-      <p class="muted">Up to 64 execution-candle closes per run; choose a shorter interval for Intraday. Data availability depends on the configured analysis provider, not the selected execution broker.</p>
+      <p class="muted">Up to 14 days, processed sequentially in bounded chunks of at most 64 checks. Progress counts completed chunks, not simulated trades. Missing history is not substituted. Data availability depends on the analysis provider, not the execution broker. Fast v1 is research-only: 1h context, 15m direction, 5m confirmation.</p>
       <div class="grid">
         <label>Session timezone<input [(ngModel)]="session.timezone" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()"></label>
         <label>Session starts<input type="time" [(ngModel)]="session.start_time" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()"></label>
@@ -44,8 +44,25 @@ import { apiErrorMessage } from '../../services/api-error';
         <label>Minimum quality<input type="number" min="0" max="100" [(ngModel)]="session.minimum_quality" (ngModelChange)="invalidate()" [disabled]="!!planId || busy() || applying()"></label>
       </div>
       <p class="muted">Days: {{session.weekdays.join(', ')}} (Mon=0). Direction: {{session.direction}}. Saved-plan sessions are preserved. Without a saved plan, research uses every day / either direction.</p>
+      <label class="ack"><input type="checkbox" [(ngModel)]="simulationEnabled" (ngModelChange)="simulationEdited()" [disabled]="busy() || applying()">Include hypothetical positions and P/L</label>
+      @if (simulationEnabled) {
+        <fieldset [disabled]="busy() || applying()"><legend>Research assumptions only · no trading settings change</legend><div class="grid">
+          <label>Starting capital<input type="number" min="0.01" [(ngModel)]="simulationSettings.capital" (ngModelChange)="simulationEdited()"></label>
+          <label>Allocation / maximum notional<input type="number" min="0.01" [(ngModel)]="simulationSettings.allocation" (ngModelChange)="simulationEdited()"></label>
+          <label>Allocation risk (%) · max 0.25<input type="number" min="0.01" max="0.25" step="0.01" [(ngModel)]="simulationSettings.risk_pct" (ngModelChange)="simulationEdited()"></label>
+          <label>Account AND quote currency<input maxlength="3" [(ngModel)]="simulationSettings.currency" (ngModelChange)="simulationEdited()"></label>
+          <label>Contract multiplier · verify for instrument<input type="number" min="0.000001" [(ngModel)]="simulationSettings.contract_multiplier" (ngModelChange)="simulationEdited()"></label>
+          <label>Unit / contract step<input type="number" min="0.000001" step="0.01" [(ngModel)]="simulationSettings.unit_step" (ngModelChange)="simulationEdited()"></label>
+          <label>Full spread · price units<input type="number" min="0" step="0.01" [(ngModel)]="simulationSettings.spread" (ngModelChange)="simulationEdited()"></label>
+          <label>Slippage per side · price units<input type="number" min="0" step="0.01" [(ngModel)]="simulationSettings.slippage" (ngModelChange)="simulationEdited()"></label>
+          <label>Commission per unit per side<input type="number" min="0" step="0.01" [(ngModel)]="simulationSettings.commission_per_unit" (ngModelChange)="simulationEdited()"></label>
+        </div>
+        <p class="notice">Defaults are illustrative, NOT broker contract rules or quotes. Verify multiplier, unit step, costs and currency. No currency conversion, margin, financing, partial exits or account eligibility are reconstructed. One position per variant, original stop and final target only; positions can remain open after the session.</p>
+        <label class="ack"><input type="checkbox" [(ngModel)]="simulationAcknowledged" (ngModelChange)="invalidate()">I reviewed these assumptions and accept that account and quote currency must match. Results are hypothetical, not verified fills or profitability.</label></fieldset>
+      }
       <button class="primary" (click)="run(false)" [disabled]="!loaded() || busy() || applying()">{{busy() ? 'Replaying…' : 'Run baseline replay'}}</button>
     </div>
+    @if (progress()) { <p role="status">{{progress()}} @if (busy()) { <button (click)="cancelRun()">Cancel research run</button> }</p> }
     @if (error()) { <p class="error" role="alert">{{error()}}</p> }
     @if (feedback()) { <p class="notice" role="status">{{feedback()}}</p> }
     @if (loaded()) {
@@ -61,6 +78,29 @@ import { apiErrorMessage } from '../../services/api-error';
     </div> }
     @if (result(); as replay) {
     <div class="panel">
+      @for (row of simulationRows(); track row.name) {
+        <section aria-label="Hypothetical positions">
+          <h2>Simulated entries · {{row.name}}</h2>
+          <p><strong>{{row.value.trades.length}} positions · {{row.value.state.closed_trades}} closed</strong> · Estimated realized net P/L {{row.value.realized_pl | number:'1.2-2'}} {{row.value.settings.currency}} · Open-position net estimate {{row.value.unrealized_pl == null ? 'Not available / no open position' : (row.value.unrealized_pl | number:'1.2-2')}}</p>
+          @if (row.value.unrealized_pl != null) { <p>Open-position estimate uses the last processed candle, opened {{row.value.state.last_bar | date:'medium':'UTC'}} UTC. Missing later candles may make this mark stale; positions are not forced closed at the period end.</p> }
+          <p class="notice">Simulation only, not broker-confirmed trades. Read coverage warnings before interpreting P/L. Entries require a subsequent completed bar; exit timestamps are candle completion bounds. Same-bar stop/target ambiguity uses stop-first. Costs are assumptions; financing, margin and conversion are omitted. Gross uses mid-price movement; displayed entry/exit prices include spread/slippage. Net subtracts total costs once.</p>
+          <div class="table-wrap"><table><thead><tr><th>Direction / signal UTC</th><th>Entry UTC / price</th><th>Units / notional / risk</th><th>Stop / final target</th><th>Exit UTC / price / reason</th><th>Gross / costs / net P/L</th></tr></thead><tbody>
+            @for (trade of row.value.trades; track trade.entry_time) { <tr>
+              <td>{{trade.direction | uppercase}}<br>{{trade.signal_time | date:'MMM d HH:mm':'UTC'}}</td>
+              <td>{{trade.entry_time | date:'MMM d HH:mm':'UTC'}}<br>{{trade.entry | number:'1.2-6'}}</td>
+              <td>{{trade.units | number:'1.0-8'}}<br>{{trade.notional | number:'1.2-2'}} / {{trade.risk_amount | number:'1.2-2'}}</td>
+              <td>{{trade.stop | number:'1.2-6'}} / {{trade.target | number:'1.2-6'}}</td>
+              <td>{{trade.exit_time ? (trade.exit_time | date:'MMM d HH:mm':'UTC') : 'OPEN — not forced closed'}}<br>{{trade.exit == null ? '—' : (trade.exit | number:'1.2-6')}} · {{trade.exit_reason}} @if (trade.ambiguous) { <strong>Ambiguous path</strong> }</td>
+              <td>{{trade.gross_pl == null ? 'Unrealized' : (trade.gross_pl | number:'1.2-2')}} / {{trade.costs | number:'1.2-2'}} / {{trade.net_pl == null ? (trade.unrealized_pl | number:'1.2-2') : (trade.net_pl | number:'1.2-2')}}</td>
+            </tr> } @empty { <tr><td colspan="6">No simulated entry. Review rule failures and sizing skips; this is not proof the live worker could not trade.</td></tr> }
+          </tbody></table></div>
+          <details><summary>Simulation assumptions and skipped entries</summary>
+            @for (entry of row.value.settings | keyvalue; track entry.key) { <p>{{entry.key}}: {{entry.value}}</p> }
+            @for (skip of row.value.skipped | keyvalue; track skip.key) { <p>{{skip.key}} · {{skip.value}} skipped</p> }
+            @for (limitation of row.value.limitations; track limitation) { <p>{{limitation}}</p> }
+          </details>
+        </section>
+      }
       <section aria-label="Rules not met">
         <h2>Rules not met</h2>
         <p>{{blockedCount()}} of {{replay.baseline_points.length}} available baseline checks had blockers. These are replay checks—not recorded worker decisions or trades.</p>
@@ -73,6 +113,13 @@ import { apiErrorMessage } from '../../services/api-error';
       @for (warning of replay.coverage_warnings; track warning) { <p class="notice" role="alert">{{warning}}</p> }
       @if (!replay.source_version) { <p class="notice">Current shared Strategy research—not a saved-plan replay. Session and timezone may differ from your enabled plan.</p> }
       <h3>Actual data coverage · UTC</h3>
+      @if ((replay.chunks?.length ?? 0) > 1) {
+        <p>Coverage and identities are retained per chunk; no continuous coverage is assumed.</p>
+        @for (chunk of replay.chunks; track $index) { <details><summary>{{chunk.start}} → {{chunk.end}} · {{chunk.run_id}}</summary>
+          @for (entry of chunk.coverage | keyvalue; track entry.key) { <p>{{entry.key}} · {{entry.value.timeframe}} · {{entry.value.first_candle}} → {{entry.value.last_candle}} · warmup {{entry.value.completed_warmup_bars}} · evaluation {{entry.value.evaluation_bars}} · gap {{entry.value.gap_assessment}}</p> }
+          @for (entry of chunk.dataset_ids | keyvalue; track entry.key) { <p class="identity">{{entry.key}}: {{entry.value}}</p> }
+        </details> }
+      }
       @for (entry of replay.coverage | keyvalue; track entry.key) { <p>{{entry.key}} · {{entry.value.timeframe}}: {{entry.value.first_candle}} → {{entry.value.last_candle}} · warmup {{entry.value.completed_warmup_bars}} · evaluation {{entry.value.evaluation_bars}} · largest opening gap {{entry.value.largest_opening_gap_seconds}} seconds · {{entry.value.gap_assessment || 'none observed'}}</p> }
       @if (replay.session_coverage; as sessionCoverage) {
         <h3>Session coverage · {{replay.baseline_session.timezone}}</h3>
@@ -84,7 +131,7 @@ import { apiErrorMessage } from '../../services/api-error';
       <details><summary>View check-by-check details and chart</summary>
       <h2>Decision timeline · {{replay.source}} @if (replay.source_version) { · v{{replay.source_version}} }</h2>
       <p>{{replay.symbol}} · {{replay.mode}} · {{replay.broker}} / {{replay.environment}} · provider {{replay.provider}}</p>
-      <div class="metrics"><div><strong>{{replay.baseline_points.length}}</strong><span>Candle-close checks</span></div><div><strong>{{replay.session_coverage?.inside_session ?? 'Unknown'}}/{{replay.session_coverage?.total_checks ?? replay.baseline_points.length}}</strong><span>Checks inside session</span></div><div><strong>{{blockedCount()}}</strong><span>Baseline blocked checks</span></div><div><strong>Not evaluated</strong><span>Fills, costs and profitability</span></div></div>
+      <div class="metrics"><div><strong>{{replay.baseline_points.length}}</strong><span>Candle-close checks</span></div><div><strong>{{replay.session_coverage?.inside_session ?? 'Unknown'}}/{{replay.session_coverage?.total_checks ?? replay.baseline_points.length}}</strong><span>Checks inside session</span></div><div><strong>{{blockedCount()}}</strong><span>Baseline blocked checks</span></div><div><strong>{{replay.simulation ? 'Hypothetical only' : 'Not evaluated'}}</strong><span>Trade simulation · profitability unverified</span></div></div>
       <svg viewBox="0 0 800 180" role="img" aria-label="Historical execution candle closing prices"><polyline [attr.points]="chartPoints()" fill="none" stroke="currentColor" stroke-width="2"/></svg>
       <p class="muted">Chart shows sampled candle-close prices; not intrabar highs/lows or broker fills. All timeline times below are UTC.</p>
       <div class="table-wrap"><table><thead><tr><th>UTC check</th><th>Plan-local check</th><th>Close</th><th>Baseline score / ADX / quality</th><th>Baseline</th><th>Candidate</th><th></th></tr></thead><tbody>
@@ -95,7 +142,7 @@ import { apiErrorMessage } from '../../services/api-error';
         @if (point.effective_conviction_threshold !== null && point.effective_conviction_threshold !== undefined) { <p><strong>Effective conviction threshold:</strong> {{point.effective_conviction_threshold}}; baseline setting {{replay.baseline.conviction_threshold}}.</p> }
         @for (check of point.checks; track check.name) { <p><strong>{{check.status | uppercase}} · {{check.name}}</strong> — {{check.detail}}</p> }
         <h3>Exact signal blockers</h3>@for (blocker of point.entry_blockers; track $index) { <p>{{blocker}}</p> }
-        <p>Entry-reference distance: {{point.entry_distance}} · allowed price distance: {{point.entry_tolerance}}. Later reference touch: {{point.reference_reached_later === null || point.reference_reached_later === undefined ? 'Unknown / no later completed candles' : point.reference_reached_later ? 'Yes' : 'Not observed'}}. Hindsight only—not a fill or an entry signal.</p>
+        <p>Entry-reference distance: {{point.entry_distance}} · allowed price distance: {{point.entry_tolerance}}. Later reference touch: {{point.reference_reached_later === null || point.reference_reached_later === undefined ? 'Unknown / beyond chunk or no later completed candles' : point.reference_reached_later ? 'Yes' : 'Not observed'}}. Hindsight only—not a fill or an entry signal.</p>
         <details><summary>Signal evidence</summary>@for (reason of point.reasons; track $index) { <p>{{reason}}</p> }</details>
         @if (replay.candidate_points[selectedIndex()]; as other) { <h3>Candidate · same timestamp</h3>@for (check of other.checks; track check.name) { <p><strong>{{check.status | uppercase}} · {{check.name}}</strong> — {{check.detail}}</p> } }
       }
@@ -148,7 +195,18 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
   periods = [{hours:16,label:'Last 16 hours'}, {hours:24,label:'Last 24 hours'}, {hours:48,label:'Last 2 days'}, {hours:168,label:'Last week'}];
   end = new Date().toISOString().slice(0,16);
   start = new Date(Date.now() - 16 * 3600000).toISOString().slice(0,16);
-  maxPeriodHours() { return [this.mode, this.comparisonMode].includes('intraday') ? 16 : [this.mode, this.comparisonMode].includes('short_term') ? 63 : 336; }
+  maxPeriodHours() { return 336; }
+  progress = signal('');
+  simulationEnabled = false;
+  simulationAcknowledged = false;
+  simulationSettings:Omit<SimulationSettings,'acknowledged'> = {capital:10000,allocation:1000,risk_pct:0.25,currency:'USD',contract_multiplier:1,unit_step:0.01,spread:1,slippage:0.25,commission_per_unit:0};
+  simulationRows = computed(()=>{
+    const result=this.result();
+    return [{name:`Baseline · ${result?.mode}`,value:result?.simulation},
+      {name:'Parameter candidate',value:result?.candidate_simulation},
+      {name:`Different strategy · ${result?.strategy_comparison?.mode}`,value:result?.strategy_comparison?.simulation}]
+      .filter((row):row is {name:string;value:NonNullable<typeof row.value>}=>!!row.value);
+  });
   selectPeriod() {
     this.invalidate();
     if (this.period === 'custom') return;
@@ -208,7 +266,9 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
   ngOnDestroy() { this.workspaceChanged$.next(); this.workspaceChanged$.complete(); this.destroyed$.next(); this.destroyed$.complete(); }
   selectedPlan() { return this.plans().find(plan => plan.plan_id === this.planId); }
   private scope() { const [broker,environmentName] = this.workspace.split(':'); return {broker, environmentName}; }
-  invalidate() { this.result.set(null); this.review.set(false); this.acknowledged = false; this.feedback.set(''); }
+  invalidate() { this.result.set(null); this.review.set(false); this.acknowledged = false; this.feedback.set(''); this.progress.set(''); }
+  simulationEdited() { this.simulationAcknowledged=false;this.invalidate(); }
+  cancelRun() {this.workspaceChanged$.next();this.result.set(null);this.error.set('Research run cancelled. Partial results discarded; no settings or plan changed.');}
   loadWorkspace() {
     this.workspaceChanged$.next(); this.invalidate(); this.loaded.set(false); this.shared=null; this.plans.set([]); this.planId=''; this.error.set(''); this.loading.set(true);
     const {broker,environmentName} = this.scope();
@@ -217,7 +277,7 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
     },error:err => this.error.set(apiErrorMessage(err,'Cannot load this research workspace. No settings changed.'))});
   }
   selectSource() {
-    this.invalidate(); const plan=this.selectedPlan(); if (!this.shared) return;
+    this.simulationAcknowledged=false;this.invalidate(); const plan=this.selectedPlan(); if (!this.shared) return;
     if (plan) {this.symbol=plan.symbol;this.mode=plan.mode;this.session={timezone:plan.timezone,weekdays:[...plan.weekdays],start_time:plan.start_time,end_time:plan.end_time,direction:plan.direction,minimum_quality:plan.minimum_quality};}
     if (!plan) this.session={timezone:'UTC',weekdays:[0,1,2,3,4,5,6],start_time:'08:00',end_time:'17:00',minimum_quality:60,direction:'either'};
     this.baseline.set(replayParameters(plan?.strategy_settings ?? this.shared)); this.candidate={...this.baseline()};
@@ -230,8 +290,27 @@ export class ResearchPageComponent implements OnInit, OnDestroy {
     const start=new Date(`${this.start}Z`),end=new Date(`${this.end}Z`);
     if (end.getTime() - start.getTime() > this.maxPeriodHours() * 3600000) {this.error.set('This period exceeds the current replay limit for the selected modes. Choose a shorter period.');return;}
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start>=end) {this.error.set('Select a valid UTC interval.');return;}
+    if (this.simulationEnabled && !this.simulationAcknowledged) {this.error.set('Review and acknowledge simulation assumptions first.');return;}
     const {broker,environmentName}=this.scope(); this.busy.set(true);
-    this.research.replay({symbol:this.symbol.toUpperCase(),mode:this.mode,start:start.toISOString(),end:end.toISOString(),plan_id:this.planId || undefined,session:{...this.session},comparison_mode:this.comparisonMode || undefined,candidate:compare ? {...this.candidate} : undefined},broker,environmentName).pipe(timeout(30000),takeUntil(this.workspaceChanged$),takeUntil(this.destroyed$),finalize(() => this.busy.set(false))).subscribe({next:result=>{this.result.set(result);this.selectedIndex.set(0);},error:err=>this.error.set(apiErrorMessage(err,'Replay failed; no settings or plan changed.'))});
+    const minutes=(mode:string)=>mode==='intraday_fast_v1'?5:mode.startsWith('intraday')?15:mode==='short_term'?60:1440;
+    const step=63*Math.min(minutes(this.mode),this.comparisonMode?minutes(this.comparisonMode):Infinity)*60000;
+    const total=Math.ceil((end.getTime()-start.getTime())/step);
+    const body:ReplayRequest={symbol:this.symbol.toUpperCase(),mode:this.mode,start:start.toISOString(),end:end.toISOString(),plan_id:this.planId||undefined,session:{...this.session},comparison_mode:this.comparisonMode||undefined,candidate:compare?{...this.candidate}:undefined,
+      simulation:this.simulationEnabled?{...this.simulationSettings,acknowledged:true}:undefined};
+    let previous:ReplayResult|null=null,combined:ReplayResult|null=null;
+    this.progress.set(`Completed 0 of ${total} chunks`);
+    range(0,total).pipe(concatMap(index=>{
+      const simulation_states:ReplayRequest['simulation_states']={};
+      if(previous?.simulation) simulation_states.baseline=previous.simulation.state;
+      if(previous?.candidate_simulation) simulation_states.candidate=previous.candidate_simulation.state;
+      if(previous?.strategy_comparison?.simulation) simulation_states.strategy=previous.strategy_comparison.simulation.state;
+      return this.research.replay({...body,start:new Date(start.getTime()+index*step).toISOString(),end:new Date(Math.min(end.getTime(),start.getTime()+(index+1)*step)).toISOString(),exclude_start:index>0,allow_empty:total>1,simulation_states},broker,environmentName).pipe(timeout(30000),map(result=>{
+        combined=mergeReplaySlices(combined,result);previous=result;this.progress.set(`Completed ${index+1} of ${total} chunks`);return combined;
+      }));
+    }),last(),takeUntil(this.workspaceChanged$),takeUntil(this.destroyed$),finalize(()=>this.busy.set(false))).subscribe({
+      next:result=>{this.result.set(result);this.selectedIndex.set(0);},
+      error:err=>{this.result.set(null);this.error.set(apiErrorMessage(err,'Research run incomplete; no combined P/L is displayed. No settings or plan changed.'));},
+    });
   }
   apply() {
     const candidate=this.result()?.candidate;

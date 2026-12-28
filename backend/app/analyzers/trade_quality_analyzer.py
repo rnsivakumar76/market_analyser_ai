@@ -7,7 +7,7 @@ the domain inputs and wraps the result in the API model.
 
 from typing import Optional
 
-from domain.ai.trade_quality import score_trade_quality as _score
+from domain.ai.trade_quality import score_trade_quality as _score, TRADE_QUALITY_MODEL_VERSION
 
 from ..models import TradeQuality
 
@@ -24,6 +24,8 @@ def analyze_trade_quality(
     pullback_warning: bool = False,
     is_outperforming: bool = False,
     data_sufficient: bool = True,
+    model_version: str = TRADE_QUALITY_MODEL_VERSION,
+    momentum_direction: str = 'neutral',
 ) -> TradeQuality:
     """
     Assess candidate signal quality (SRS V0.2 AI-FR-03).
@@ -43,6 +45,8 @@ def analyze_trade_quality(
         pullback_warning=pullback_warning,
         is_outperforming=is_outperforming,
         data_sufficient=data_sufficient,
+        model_version=model_version,
+        momentum_direction=momentum_direction,
     )
     return TradeQuality(
         quality_score=assessment.quality_score,

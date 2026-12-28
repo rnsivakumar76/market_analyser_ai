@@ -520,7 +520,7 @@ export interface ExpertTradePlan {
   or_broken: 'bullish' | 'bearish' | 'none';
 }
 
-export type StrategyMode = 'long_term' | 'short_term' | 'intraday';
+export type StrategyMode = 'long_term' | 'short_term' | 'intraday' | 'intraday_momentum_v1';
 
 export interface PositionExitAnalysis {
   position_confirmed?: boolean;
@@ -671,6 +671,12 @@ export interface AutomationPlanInput {
   start_time: string;
   end_time: string;
   expires_hours: number;
+}
+
+export interface AutomationEvaluation {
+  evaluation_id: string; plan_id: string; plan_version: number; checked_at: string;
+  broker: 'oanda' | 'capital'; environment: 'practice' | 'live'; mode: string; stage: string; request_id?: string;
+  checks: {name:string; status:'passed'|'blocked'|'unknown'; detail:string}[];
 }
 
 export interface AutomationPlan extends AutomationPlanInput {
@@ -1104,6 +1110,10 @@ export class MarketAnalyzerService {
 
   getAutomationPlans(environment?: string, broker?: string): Observable<{ plans: AutomationPlan[] }> {
     return this.http.get<{ plans: AutomationPlan[] }>(`${this.apiUrl}/automation/plans${this.tradingQuery(environment, broker)}`);
+  }
+
+  getAutomationEvaluations(plan: AutomationPlan) {
+    return this.http.get<{evaluations:AutomationEvaluation[];limit:number;complete_history:false}>(`${this.apiUrl}/automation/plans/${encodeURIComponent(plan.plan_id)}/evaluations${this.tradingQuery(plan.environment, plan.broker)}`);
   }
 
   deleteUnusedAutomationPlan(plan: AutomationPlan, confirmName: string): Observable<AutomationPlan> {
